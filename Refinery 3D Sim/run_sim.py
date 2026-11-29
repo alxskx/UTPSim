@@ -20,6 +20,9 @@ PLAYER_COLORS = ["#facc15", "#fb923c", "#38bdf8", "#e879f9", "#34d399", "#f87171
 PLAYER_TIMEOUT_SEC = 10.0
 ROOM_TTL_SEC = 1800.0
 MAX_POST_BYTES = 262144
+MAX_VOICE_B64 = 240000  # ~15 s of Opus audio
+VOICE_KEEP_SEC = 60.0
+VOICE_MIME_PREFIXES = ("audio/webm", "audio/ogg", "audio/mp4", "audio/mpeg", "audio/aac")
 
 COOP_LOCK = threading.Lock()
 COOP_ROOMS: dict[str, dict] = {}
@@ -52,18 +55,26 @@ def _prune_rooms_locked(now: float) -> None:
         ]
         for pid in stale_ids:
             left = room["players"].pop(pid)
-            room["chat"].append({
-                "time": now,
-                "from": "SYSTEM",
-                "callsign": "SYS",
-                "text": f"{left['callsign']} ({left['name']}) disconnected.",
-            })
+            _add_chat_locked(room, now, "SYSTEM", "SYS", f"{left['callsign']} ({left['name']}) disconnected.")
         if room["hostId"] not in room["players"]:
             room["hostId"] = next(iter(room["players"]), None)
         if not room["players"] and now - room["lastActivity"] > ROOM_TTL_SEC:
             empty_codes.append(code)
     for code in empty_codes:
         COOP_ROOMS.pop(code, None)
+
+
+def _add_chat_locked(room: dict, now: float, sender: str, callsign: str, text: str, player_id: str | None = None) -> None:
+    room["nextMsgId"] = room.get("nextMsgId", 0) + 1
+    room["chat"].append({
+        "id": room["nextMsgId"],
+        "time": now,
+        "from": sender,
+        "callsign": callsign,
+        "playerId": player_id,
+        "text": text,
+    })
+    room["chat"] = room["chat"][-40:]
 
 
 def _public_players(room: dict) -> list[dict]:
@@ -102,17 +113,14 @@ def coop_join(payload: dict) -> tuple[int, dict]:
                 "simSnapshot": None,
                 "pendingActions": [],
                 "players": {},
-                "chat": [
-                    {
-                        "time": now,
-                        "from": "SYSTEM",
-                        "callsign": "SYS",
-                        "text": f"Co-op Shift Room {code} opened.",
-                    }
-                ],
+                "chat": [],
+                "nextMsgId": 0,
+                "voice": [],
+                "nextVoiceId": 0,
                 "lastActivity": now,
             }
             COOP_ROOMS[code] = room
+            _add_chat_locked(room, now, "SYSTEM", "SYS", f"Co-op Shift Room {code} opened.")
 
         seat = room["nextSeat"]
         room["nextSeat"] += 1
@@ -129,16 +137,10 @@ def coop_join(payload: dict) -> tuple[int, dict]:
             "role": role,
             "color": color,
             "lastSeen": now,
-            "pose": {"x": 7.5, "z": 10.5, "rotY": 3.14, "moving": False, "activeRoom": None},
+            "pose": {"x": 4.0, "z": 12.0, "rotY": 3.14, "moving": False, "talking": False, "activeRoom": None},
         }
         room["lastActivity"] = now
-        room["chat"].append({
-            "time": now,
-            "from": "SYSTEM",
-            "callsign": "SYS",
-            "text": f"{callsign} ({name} · {role}) joined the shift.",
-        })
-        room["chat"] = room["chat"][-40:]
+        _add_chat_locked(room, now, "SYSTEM", "SYS", f"{callsign} ({name} · {role}) joined the shift.")
 
         return 200, {
             "room": code,
@@ -151,6 +153,7 @@ def coop_join(payload: dict) -> tuple[int, dict]:
             "simSnapshot": room["simSnapshot"],
             "players": _public_players(room),
             "chat": room["chat"],
+            "voiceLatestId": room.get("nextVoiceId", 0),
         }
 
 
@@ -176,6 +179,7 @@ def coop_sync(payload: dict) -> tuple[int, dict]:
                 "z": float(pose.get("z", 10.5)),
                 "rotY": float(pose.get("rotY", 0.0)),
                 "moving": bool(pose.get("moving", False)),
+                "talking": bool(pose.get("talking", False)),
                 "activeRoom": pose.get("activeRoom"),
             }
 
@@ -184,13 +188,7 @@ def coop_sync(payload: dict) -> tuple[int, dict]:
             for msg in chat_out[:5]:
                 txt = str(msg or "").strip()[:180]
                 if txt:
-                    room["chat"].append({
-                        "time": now,
-                        "from": player["name"],
-                        "callsign": player["callsign"],
-                        "text": txt,
-                    })
-            room["chat"] = room["chat"][-40:]
+                    _add_chat_locked(room, now, player["name"], player["callsign"], txt, player_id)
 
         is_host = player_id == room["hostId"]
         pending_for_host = []
@@ -213,10 +211,24 @@ def coop_sync(payload: dict) -> tuple[int, dict]:
                             "payload": act.get("payload"),
                         })
 
+        # Walkie-talkie clips newer than what this client already heard (never echo own clips)
+        try:
+            voice_since = int(payload.get("voiceSince") or 0)
+        except (TypeError, ValueError):
+            voice_since = 0
+        room["voice"] = [v for v in room.get("voice", []) if now - v["time"] <= VOICE_KEEP_SEC]
+        voice_out = [
+            {k: v[k] for k in ("id", "playerId", "callsign", "name", "mime", "audio", "durationMs")}
+            for v in room["voice"]
+            if v["id"] > voice_since and v["playerId"] != player_id
+        ]
+
         return 200, {
             "room": code,
             "hostId": room["hostId"],
             "isHost": is_host,
+            "voice": voice_out,
+            "voiceLatestId": room.get("nextVoiceId", 0),
             "rev": room["rev"],
             "simSnapshot": None if is_host else room["simSnapshot"],
             "pendingActions": pending_for_host,
@@ -234,17 +246,52 @@ def coop_leave(payload: dict) -> tuple[int, dict]:
         room = COOP_ROOMS.get(code)
         if room and player_id in room["players"]:
             left = room["players"].pop(player_id)
-            room["chat"].append({
-                "time": now,
-                "from": "SYSTEM",
-                "callsign": "SYS",
-                "text": f"{left['callsign']} ({left['name']}) left the shift.",
-            })
-            room["chat"] = room["chat"][-40:]
+            _add_chat_locked(room, now, "SYSTEM", "SYS", f"{left['callsign']} ({left['name']}) left the shift.")
             if room["hostId"] == player_id:
                 room["hostId"] = next(iter(room["players"]), None)
             room["lastActivity"] = now
         return 200, {"ok": True}
+
+
+def coop_voice(payload: dict) -> tuple[int, dict]:
+    """Store a push-to-talk walkie-talkie clip (base64 audio) for the room."""
+    now = time.time()
+    code = str(payload.get("room") or "").strip().upper()
+    player_id = str(payload.get("playerId") or "").strip()
+    audio = payload.get("audio")
+    mime = str(payload.get("mime") or "audio/webm").split(";", 1)[0].strip().lower()
+    if not isinstance(audio, str) or not audio or len(audio) > MAX_VOICE_B64:
+        return 400, {"error": "Missing or oversized audio clip"}
+    if not mime.startswith(VOICE_MIME_PREFIXES):
+        return 400, {"error": "Unsupported audio type"}
+    try:
+        duration_ms = max(0, min(20000, int(payload.get("durationMs") or 0)))
+    except (TypeError, ValueError):
+        duration_ms = 0
+
+    with COOP_LOCK:
+        room = COOP_ROOMS.get(code)
+        if room is None or player_id not in room["players"]:
+            return 404, {"error": "Room or player session not found"}
+        player = room["players"][player_id]
+        player["lastSeen"] = now
+        room["lastActivity"] = now
+        room["nextVoiceId"] = room.get("nextVoiceId", 0) + 1
+        clip = {
+            "id": room["nextVoiceId"],
+            "time": now,
+            "playerId": player_id,
+            "callsign": player["callsign"],
+            "name": player["name"],
+            "mime": mime,
+            "audio": audio,
+            "durationMs": duration_ms,
+        }
+        room.setdefault("voice", []).append(clip)
+        room["voice"] = room["voice"][-8:]
+        secs = max(1, round(duration_ms / 1000))
+        _add_chat_locked(room, now, player["name"], player["callsign"], f"📻 voice message ({secs}s)", player_id)
+        return 200, {"ok": True, "id": clip["id"]}
 
 
 class ReusableThreadingHTTPServer(ThreadingHTTPServer):
@@ -321,6 +368,8 @@ class SimHandler(SimpleHTTPRequestHandler):
             status, res = coop_sync(payload)
         elif path == "/api/coop/leave":
             status, res = coop_leave(payload)
+        elif path == "/api/coop/voice":
+            status, res = coop_voice(payload)
         else:
             status, res = 404, {"error": "Unknown Co-op route"}
         self._send_json(status, res)

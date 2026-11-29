@@ -1,0 +1,288 @@
+/**
+ * Articulated 3D field engineer (OP-01 and co-op teammates).
+ *
+ * Human proportions (~1.78 m) built from capsules/spheres with real joints:
+ * hips → knees → ankles, shoulders → elbows → wrists, spine and neck.
+ * PPE: FR coveralls with reflective bands, hi-vis vest, hard hat with headlamp,
+ * safety glasses, gloves, safety boots, radio and gas detector.
+ * Forward is +Z, up is +Y.
+ */
+import * as THREE from 'three';
+
+let M = null;
+function materials() {
+  if (M) return M;
+  const std = (color, metalness = 0, roughness = 0.7, extra = {}) =>
+    new THREE.MeshStandardMaterial({ color, metalness, roughness, ...extra });
+  M = {
+    coverall: std('#1f3a68', 0, 0.78),
+    vest: std('#c8f531', 0, 0.55, { emissive: '#4d6b00', emissiveIntensity: 0.18, side: THREE.DoubleSide }),
+    reflective: std('#e5e7eb', 0.6, 0.22, { emissive: '#8b95a3', emissiveIntensity: 0.35, side: THREE.DoubleSide }),
+    skin: std('#c99a76', 0, 0.62),
+    lip: std('#a8695a', 0, 0.6),
+    hair: std('#2b1d14', 0, 0.9),
+    eyeWhite: std('#f5f5f4', 0, 0.3),
+    pupil: std('#1c1917', 0, 0.3),
+    glasses: std('#334155', 0.4, 0.08, { transparent: true, opacity: 0.55 }),
+    boot: std('#3b2a1c', 0.05, 0.65),
+    sole: std('#111111', 0, 0.9),
+    glove: std('#d4a22a', 0, 0.75),
+    belt: std('#111827', 0.3, 0.5),
+    buckle: std('#cbd5e1', 0.9, 0.25),
+    radio: std('#111827', 0.3, 0.5),
+    detector: std('#facc15', 0.1, 0.5),
+    tablet: std('#1f2937', 0.4, 0.4),
+    screen: new THREE.MeshStandardMaterial({ color: '#0c4a6e', emissive: '#38bdf8', emissiveIntensity: 0.6 }),
+    lamp: new THREE.MeshBasicMaterial({ color: '#e0f2fe' }),
+  };
+  return M;
+}
+
+function mesh(geo, mat, x = 0, y = 0, z = 0) {
+  const m = new THREE.Mesh(geo, mat);
+  m.position.set(x, y, z);
+  m.castShadow = true;
+  return m;
+}
+const capsule = (r, len, mat, x, y, z, seg = 10) => mesh(new THREE.CapsuleGeometry(r, len, 4, seg), mat, x, y, z);
+const sphere = (r, mat, x, y, z, seg = 14) => mesh(new THREE.SphereGeometry(r, seg, Math.max(6, seg >> 1)), mat, x, y, z);
+const band = (r, h, mat, y, sz = 1) => {
+  const m = mesh(new THREE.CylinderGeometry(r, r, h, 16, 1, true), mat, 0, y, 0);
+  m.scale.z = sz;
+  return m;
+};
+
+function buildLeg(side) {
+  const m = materials();
+  const hip = new THREE.Group();
+  hip.position.set(side * 0.1, 0.95, 0);
+  hip.add(capsule(0.085, 0.3, m.coverall, 0, -0.22, 0));
+  hip.add(band(0.09, 0.04, m.reflective, -0.34));
+  const knee = new THREE.Group();
+  knee.position.y = -0.45;
+  hip.add(knee);
+  knee.add(capsule(0.072, 0.3, m.coverall, 0, -0.2, 0));
+  knee.add(band(0.077, 0.035, m.reflective, -0.3));
+  const ankle = new THREE.Group();
+  ankle.position.y = -0.42;
+  knee.add(ankle);
+  const boot = capsule(0.062, 0.15, m.boot, 0, -0.035, 0.05);
+  boot.rotation.x = Math.PI / 2;
+  boot.scale.set(1.05, 1, 0.8);
+  ankle.add(boot);
+  ankle.add(mesh(new THREE.BoxGeometry(0.13, 0.03, 0.3), m.sole, 0, -0.085, 0.05));
+  ankle.add(mesh(new THREE.CylinderGeometry(0.068, 0.07, 0.1, 12), m.boot, 0, 0.02, 0));
+  return { hip, knee, ankle };
+}
+
+function buildArm(side, extra) {
+  const m = materials();
+  const shoulder = new THREE.Group();
+  shoulder.position.set(side * 0.225, 0.43, 0);
+  shoulder.rotation.z = side * 0.08;
+  shoulder.add(sphere(0.07, m.coverall, 0, -0.01, 0, 12));
+  shoulder.add(capsule(0.055, 0.22, m.coverall, 0, -0.15, 0));
+  shoulder.add(band(0.059, 0.035, m.reflective, -0.2));
+  const elbow = new THREE.Group();
+  elbow.position.y = -0.3;
+  shoulder.add(elbow);
+  elbow.add(capsule(0.048, 0.2, m.coverall, 0, -0.13, 0));
+  elbow.add(band(0.05, 0.03, m.reflective, -0.2));
+  const wrist = new THREE.Group();
+  wrist.position.y = -0.27;
+  elbow.add(wrist);
+  const palm = sphere(0.045, m.glove, 0, -0.045, 0.005, 12);
+  palm.scale.set(0.85, 1.15, 0.6);
+  wrist.add(palm);
+  const thumb = capsule(0.014, 0.04, m.glove, side * -0.035, -0.03, 0.025, 6);
+  thumb.rotation.z = side * 0.6;
+  wrist.add(thumb);
+  if (extra) extra(wrist);
+  return { shoulder, elbow, wrist };
+}
+
+/**
+ * @param {{ helmetHex?: string, ringHex?: string, withTablet?: boolean }} opts
+ */
+export function buildEngineerAvatar({ helmetHex = '#facc15', ringHex = '#0284c7', withTablet = true } = {}) {
+  const m = materials();
+  const group = new THREE.Group();
+
+  const ringMat = new THREE.MeshBasicMaterial({ color: ringHex, transparent: true, opacity: 0.7, side: THREE.DoubleSide, depthWrite: false });
+  const ring = new THREE.Mesh(new THREE.RingGeometry(0.5, 0.64, 32), ringMat);
+  ring.rotation.x = -Math.PI / 2;
+  ring.position.y = 0.04;
+  group.add(ring);
+
+  const body = new THREE.Group();
+  group.add(body);
+
+  // Pelvis & belt
+  const pelvis = capsule(0.13, 0.16, m.coverall, 0, 0.98, 0);
+  pelvis.rotation.z = Math.PI / 2;
+  pelvis.scale.set(1, 1, 0.78);
+  body.add(pelvis);
+  const belt = band(0.172, 0.06, m.belt, 1.06, 0.78);
+  belt.material = m.belt;
+  body.add(belt);
+  body.add(mesh(new THREE.BoxGeometry(0.06, 0.045, 0.02), m.buckle, 0, 1.06, 0.137));
+
+  const legL = buildLeg(-1);
+  const legR = buildLeg(1);
+  body.add(legL.hip, legR.hip);
+
+  // Spine / torso
+  const spine = new THREE.Group();
+  spine.position.y = 1.06;
+  body.add(spine);
+  const chest = capsule(0.165, 0.3, m.coverall, 0, 0.27, 0, 14);
+  chest.scale.set(1.18, 1, 0.74);
+  spine.add(chest);
+  const vest = mesh(new THREE.CylinderGeometry(0.205, 0.198, 0.38, 22, 1, true), m.vest, 0, 0.25, 0);
+  vest.scale.z = 0.76;
+  spine.add(vest);
+  for (const y of [0.15, 0.31]) {
+    const s = band(0.208, 0.035, m.reflective, y, 0.765);
+    spine.add(s);
+  }
+  for (const sx of [-0.1, 0.1]) {
+    const strap = mesh(new THREE.BoxGeometry(0.05, 0.16, 0.25), m.vest, sx, 0.47, 0);
+    spine.add(strap);
+  }
+  // Radio & gas detector clipped to the vest
+  const chestRadio = mesh(new THREE.BoxGeometry(0.05, 0.11, 0.03), m.radio, -0.1, 0.36, 0.145);
+  spine.add(chestRadio);
+  const chestAntenna = mesh(new THREE.CylinderGeometry(0.006, 0.006, 0.08, 6), m.radio, -0.115, 0.45, 0.145);
+  spine.add(chestAntenna);
+  spine.add(mesh(new THREE.BoxGeometry(0.05, 0.07, 0.025), m.detector, 0.1, 0.36, 0.145));
+
+  // Neck & head
+  spine.add(mesh(new THREE.CylinderGeometry(0.05, 0.058, 0.1, 12), m.skin, 0, 0.5, 0));
+  const head = new THREE.Group();
+  head.position.y = 0.56;
+  spine.add(head);
+  const skull = sphere(0.108, m.skin, 0, 0.08, 0, 20);
+  skull.scale.set(0.9, 1.08, 1.0);
+  head.add(skull);
+  const jaw = sphere(0.075, m.skin, 0, 0.025, 0.025, 14);
+  jaw.scale.set(1, 0.8, 1);
+  head.add(jaw);
+  for (const s of [-1, 1]) {
+    const ear = sphere(0.022, m.skin, s * 0.097, 0.075, -0.005, 8);
+    ear.scale.set(0.5, 1, 0.8);
+    head.add(ear);
+    head.add(sphere(0.014, m.eyeWhite, s * 0.036, 0.09, 0.094, 8));
+    head.add(sphere(0.0075, m.pupil, s * 0.036, 0.09, 0.106, 6));
+    head.add(mesh(new THREE.BoxGeometry(0.035, 0.008, 0.01), m.hair, s * 0.037, 0.115, 0.1));
+    head.add(mesh(new THREE.BoxGeometry(0.006, 0.01, 0.1), m.glasses, s * 0.088, 0.09, 0.05));
+  }
+  const nose = mesh(new THREE.ConeGeometry(0.016, 0.045, 8), m.skin, 0, 0.068, 0.112);
+  nose.rotation.x = Math.PI / 2;
+  head.add(nose);
+  head.add(mesh(new THREE.BoxGeometry(0.035, 0.008, 0.01), m.lip, 0, 0.035, 0.1));
+  head.add(mesh(new THREE.BoxGeometry(0.18, 0.04, 0.012), m.glasses, 0, 0.09, 0.104));
+  const hair = sphere(0.11, m.hair, 0, 0.09, -0.012, 16);
+  hair.scale.set(0.93, 0.9, 1.0);
+  head.add(hair);
+  // Hard hat
+  const helmetMat = new THREE.MeshStandardMaterial({ color: helmetHex, roughness: 0.32, metalness: 0.05 });
+  const dome = mesh(new THREE.SphereGeometry(0.128, 20, 10, 0, Math.PI * 2, 0, Math.PI / 2), helmetMat, 0, 0.125, 0);
+  dome.scale.y = 0.85;
+  head.add(dome);
+  const brim = mesh(new THREE.CylinderGeometry(0.145, 0.15, 0.014, 22), helmetMat, 0, 0.128, 0.018);
+  brim.scale.z = 1.12;
+  head.add(brim);
+  head.add(mesh(new THREE.BoxGeometry(0.022, 0.03, 0.22), helmetMat, 0, 0.228, 0));
+  head.add(mesh(new THREE.CylinderGeometry(0.018, 0.018, 0.03, 10), m.radio, 0, 0.175, 0.125));
+  const lamp = mesh(new THREE.CircleGeometry(0.015, 10), m.lamp, 0, 0.175, 0.141);
+  head.add(lamp);
+
+  // Arms (right hand carries a tablet, left hand gets a radio while talking)
+  const handRadio = mesh(new THREE.BoxGeometry(0.045, 0.1, 0.03), m.radio, 0.0, -0.06, 0.04);
+  handRadio.visible = false;
+  const armL = buildArm(-1, (wrist) => wrist.add(handRadio));
+  const armR = buildArm(1, (wrist) => {
+    if (!withTablet) return;
+    const tab = mesh(new THREE.BoxGeometry(0.15, 0.2, 0.012), m.tablet, -0.02, -0.08, 0.05);
+    tab.rotation.set(-0.3, 0.2, 0);
+    const scr = mesh(new THREE.PlaneGeometry(0.13, 0.17), m.screen, 0, 0, 0.007);
+    tab.add(scr);
+    wrist.add(tab);
+  });
+  spine.add(armL.shoulder, armR.shoulder);
+
+  const joints = {
+    hipL: legL.hip, kneeL: legL.knee, ankleL: legL.ankle,
+    hipR: legR.hip, kneeR: legR.knee, ankleR: legR.ankle,
+    shoulderL: armL.shoulder, elbowL: armL.elbow,
+    shoulderR: armR.shoulder, elbowR: armR.elbow,
+    spine, head,
+  };
+  return {
+    group,
+    body,
+    joints,
+    ringMat,
+    helmetMat,
+    handRadio,
+    chestRadio,
+    phase: Math.random() * Math.PI * 2,
+    idleT: Math.random() * 10,
+  };
+}
+
+const damp = (cur, target, k) => cur + (target - cur) * k;
+
+/**
+ * Procedural walk / run / idle / talk-on-radio animation.
+ * @param {*} av avatar from buildEngineerAvatar
+ * @param {{ moving: boolean, running?: boolean, talking?: boolean, dt: number }} st
+ */
+export function animateAvatar(av, { moving, running = false, talking = false, dt }) {
+  const j = av.joints;
+  const k = Math.min(1, dt * 12);
+  av.idleT += dt;
+  if (moving) av.phase += dt * (running ? 10.5 : 7.2);
+  const s = Math.sin(av.phase);
+  const c = Math.cos(av.phase);
+  const amp = moving ? (running ? 0.75 : 0.5) : 0;
+
+  const t = {
+    hipL: s * amp, hipR: -s * amp,
+    kneeL: moving ? 0.08 + Math.max(0, -c) * (running ? 1.3 : 0.85) : 0.04,
+    kneeR: moving ? 0.08 + Math.max(0, c) * (running ? 1.3 : 0.85) : 0.04,
+    shoulderL: -s * amp * 0.85, shoulderR: s * amp * 0.85,
+    elbowL: moving ? -(running ? 1.25 : 0.35) - Math.max(0, s) * 0.3 : -0.18,
+    elbowR: moving ? -(running ? 1.25 : 0.55) - Math.max(0, -s) * 0.3 : -0.5,
+    spineX: moving ? (running ? 0.16 : 0.05) : 0.015 * Math.sin(av.idleT * 1.7),
+    spineY: moving ? s * 0.09 : 0.04 * Math.sin(av.idleT * 0.4),
+    headY: moving ? -s * 0.05 : 0.25 * Math.sin(av.idleT * 0.35),
+    bob: moving ? Math.abs(c) * (running ? 0.06 : 0.035) - 0.015 : 0.006 * Math.sin(av.idleT * 1.7),
+    shoulderLZ: -0.08,
+  };
+  if (talking) {
+    // Bring the radio up to the mouth with the left hand
+    t.shoulderL = -0.55;
+    t.shoulderLZ = 0.35;
+    t.elbowL = -2.25;
+    t.headY = 0.12;
+  }
+
+  j.hipL.rotation.x = damp(j.hipL.rotation.x, t.hipL, k);
+  j.hipR.rotation.x = damp(j.hipR.rotation.x, t.hipR, k);
+  j.kneeL.rotation.x = damp(j.kneeL.rotation.x, t.kneeL, k);
+  j.kneeR.rotation.x = damp(j.kneeR.rotation.x, t.kneeR, k);
+  j.ankleL.rotation.x = -(j.hipL.rotation.x * 0.25) - j.kneeL.rotation.x * 0.3;
+  j.ankleR.rotation.x = -(j.hipR.rotation.x * 0.25) - j.kneeR.rotation.x * 0.3;
+  j.shoulderL.rotation.x = damp(j.shoulderL.rotation.x, t.shoulderL, k);
+  j.shoulderL.rotation.z = damp(j.shoulderL.rotation.z, t.shoulderLZ, k);
+  j.shoulderR.rotation.x = damp(j.shoulderR.rotation.x, t.shoulderR, k);
+  j.elbowL.rotation.x = damp(j.elbowL.rotation.x, t.elbowL, k);
+  j.elbowR.rotation.x = damp(j.elbowR.rotation.x, t.elbowR, k);
+  j.spine.rotation.x = damp(j.spine.rotation.x, t.spineX, k);
+  j.spine.rotation.y = damp(j.spine.rotation.y, t.spineY, k);
+  j.head.rotation.y = damp(j.head.rotation.y, t.headY, k * 0.5);
+  av.body.position.y = damp(av.body.position.y, t.bob, k);
+  av.handRadio.visible = talking;
+  av.chestRadio.visible = !talking;
+}

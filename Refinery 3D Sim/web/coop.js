@@ -11,12 +11,14 @@ export function createCoopClient({
   onHostActions,
   onChatUpdate,
   onStatusChange,
+  onVoiceClips,
 } = {}) {
   let session = null; // { room, playerId, callsign, color, isHost, players, chat }
   let syncTimer = null;
   let syncInFlight = false;
   let syncTick = 0;
   let lastRevApplied = -1;
+  let lastVoiceId = 0;
   const actionQueue = [];
   const chatQueue = [];
 
@@ -56,7 +58,8 @@ export function createCoopClient({
       const payload = {
         room: session.room,
         playerId: session.playerId,
-        pose: getPose ? getPose() : { x: 7.5, z: 10.5, rotY: 3.14, moving: false },
+        pose: getPose ? getPose() : { x: 4, z: 12, rotY: 3.14, moving: false },
+        voiceSince: lastVoiceId,
       };
       if (session.isHost && syncTick % 2 === 1 && getSimSnapshot) {
         payload.simSnapshot = getSimSnapshot();
@@ -81,6 +84,12 @@ export function createCoopClient({
         onStateSync?.(data.simSnapshot);
       }
 
+      if (Array.isArray(data.voice) && data.voice.length > 0) {
+        const fresh = data.voice.filter((v) => v.id > lastVoiceId);
+        if (fresh.length) onVoiceClips?.(fresh);
+      }
+      if (typeof data.voiceLatestId === 'number') lastVoiceId = Math.max(lastVoiceId, data.voiceLatestId);
+
       onRemotePlayers?.(session.players, session.playerId);
       onChatUpdate?.(session.chat);
       emitStatus();
@@ -95,6 +104,7 @@ export function createCoopClient({
     if (session) await leave();
     const data = await postJson('/api/coop/join', { room, name, role });
     lastRevApplied = -1;
+    lastVoiceId = Number(data.voiceLatestId || 0);
     session = {
       room: data.room,
       playerId: data.playerId,
@@ -152,6 +162,30 @@ export function createCoopClient({
     return true;
   }
 
+  /** Upload a push-to-talk clip (Blob from MediaRecorder). */
+  async function sendVoice(blob, durationMs) {
+    if (!session || !blob || blob.size === 0) return false;
+    const buf = new Uint8Array(await blob.arrayBuffer());
+    let bin = '';
+    for (let i = 0; i < buf.length; i += 0x8000) {
+      bin += String.fromCharCode.apply(null, buf.subarray(i, i + 0x8000));
+    }
+    try {
+      await postJson('/api/coop/voice', {
+        room: session.room,
+        playerId: session.playerId,
+        mime: blob.type || 'audio/webm',
+        audio: btoa(bin),
+        durationMs: Math.round(durationMs),
+      });
+      void doSync();
+      return true;
+    } catch (err) {
+      console.warn('Voice upload failed:', err);
+      return false;
+    }
+  }
+
   window.addEventListener('beforeunload', () => {
     if (!session) return;
     const blob = new Blob(
@@ -166,6 +200,7 @@ export function createCoopClient({
     leave,
     sendAction,
     sendChat,
+    sendVoice,
     isConnected: () => Boolean(session),
     isHost: () => Boolean(session?.isHost),
     getSession: () => session,

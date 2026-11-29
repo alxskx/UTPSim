@@ -174,6 +174,20 @@
   <!-- Radio Toast for incoming Co-op teammate messages -->
   <div id="radio-toast" class="radio-toast hidden"></div>
 
+  <!-- In-game crew chat (co-op) -->
+  <div id="game-chat" class="game-chat hidden">
+    <div class="gc-head">
+      <span>📻 CREW RADIO · <strong id="gc-room">----</strong></span>
+      <span class="gc-hint"><kbd>Enter</kbd> chat · hold <kbd>Tab</kbd> talk</span>
+    </div>
+    <div id="gc-log" class="gc-log"></div>
+    <div class="gc-input-row">
+      <input id="gc-input" type="text" maxlength="160" placeholder="Press Enter to chat with crew…" autocomplete="off" />
+      <button id="gc-ptt" class="gc-ptt" title="Hold to talk on the radio (or hold Tab)">🎙</button>
+    </div>
+  </div>
+  <div id="ptt-indicator" class="ptt-indicator hidden"></div>
+
   <!-- Cooperative Multiplayer & Walkie-Talkie Modal -->
   <div id="coop-overlay" class="modal-overlay hidden">
     <div class="modal-card coop-card">

@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { buildPlant } from './plant.js';
+import { buildEngineerAvatar, animateAvatar } from './avatar.js';
 
 export const CAMERA_PRESETS = Object.freeze({
   overview:    { pos: [62, 52, 74], target: [0, 4, -4], label: 'Overview' },
@@ -200,111 +201,12 @@ export function createRefineryScene(
   const { equipGroups, labelAnchors, enterableRooms, lampMaterials, floodLights } = plant;
   const darkSteelMat = new THREE.MeshStandardMaterial({ color: '#374151', metalness: 0.52, roughness: 0.5 });
 
-  // Reusable Articulated 3D Engineer Builder (used for local OP-01 & Co-op teammates)
-  const coverallMat = new THREE.MeshStandardMaterial({ color: '#1e3a8a', roughness: 0.65 });
-  const vestMat = new THREE.MeshStandardMaterial({ color: '#84cc16', roughness: 0.45 });
-  const stripeMat = new THREE.MeshStandardMaterial({ color: '#f1f5f9', emissive: '#64748b', emissiveIntensity: 0.2 });
-  const bootMat = new THREE.MeshStandardMaterial({ color: '#18181b', roughness: 0.85 });
-  const skinMat = new THREE.MeshStandardMaterial({ color: '#e2b18d', roughness: 0.7 });
-
-  function makeLeg(xOff) {
-    const hip = new THREE.Group();
-    hip.position.set(xOff, 0.78, 0);
-    const legMesh = new THREE.Mesh(new THREE.BoxGeometry(0.2, 0.66, 0.22), coverallMat);
-    legMesh.position.y = -0.34;
-    legMesh.castShadow = true;
-    hip.add(legMesh);
-    const boot = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.14, 0.3), bootMat);
-    boot.position.set(0, -0.71, 0.04);
-    boot.castShadow = true;
-    hip.add(boot);
-    return hip;
-  }
-
-  function makeArm(xOff, withTablet) {
-    const shoulder = new THREE.Group();
-    shoulder.position.set(xOff, 1.36, 0);
-    const sleeve = new THREE.Mesh(new THREE.BoxGeometry(0.15, 0.52, 0.16), coverallMat);
-    sleeve.position.y = -0.26;
-    sleeve.castShadow = true;
-    shoulder.add(sleeve);
-    const hand = new THREE.Mesh(new THREE.BoxGeometry(0.13, 0.12, 0.13), skinMat);
-    hand.position.y = -0.55;
-    shoulder.add(hand);
-    if (withTablet) {
-      const tablet = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.22, 0.18), darkSteelMat);
-      tablet.position.set(-0.04, -0.54, 0.12);
-      shoulder.add(tablet);
-    }
-    return shoulder;
-  }
-
-  function buildEngineerAvatar(helmetHex = '#facc15', ringHex = '#0284c7') {
-    const group = new THREE.Group();
-    const ringMat = new THREE.MeshBasicMaterial({
-      color: ringHex,
-      transparent: true,
-      opacity: 0.78,
-      side: THREE.DoubleSide,
-    });
-    const ring = new THREE.Mesh(new THREE.RingGeometry(0.55, 0.72, 28), ringMat);
-    ring.rotation.x = -Math.PI / 2;
-    ring.position.y = 0.045;
-    group.add(ring);
-
-    const engBody = new THREE.Group();
-    group.add(engBody);
-
-    const hipL = makeLeg(-0.13);
-    const hipR = makeLeg(0.13);
-    engBody.add(hipL, hipR);
-
-    const torso = new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.62, 0.28), vestMat);
-    torso.position.y = 1.1;
-    torso.castShadow = true;
-    engBody.add(torso);
-
-    const reflBand = new THREE.Mesh(new THREE.BoxGeometry(0.52, 0.08, 0.3), stripeMat);
-    reflBand.position.y = 1.02;
-    engBody.add(reflBand);
-
-    const shoulderL = makeArm(-0.34, false);
-    const shoulderR = makeArm(0.34, true);
-    engBody.add(shoulderL, shoulderR);
-
-    const head = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.3, 0.28), skinMat);
-    head.position.y = 1.58;
-    head.castShadow = true;
-    engBody.add(head);
-
-    const visor = new THREE.Mesh(new THREE.BoxGeometry(0.27, 0.08, 0.06), darkSteelMat);
-    visor.position.set(0, 1.61, 0.14);
-    engBody.add(visor);
-
-    const helmetMat = new THREE.MeshStandardMaterial({ color: helmetHex, roughness: 0.32, metalness: 0.1 });
-    const helmet = new THREE.Mesh(new THREE.SphereGeometry(0.2, 16, 12, 0, Math.PI * 2, 0, Math.PI / 2), helmetMat);
-    helmet.position.y = 1.68;
-    helmet.castShadow = true;
-    engBody.add(helmet);
-
-    const brim = new THREE.Mesh(new THREE.CylinderGeometry(0.24, 0.24, 0.03, 16), helmetMat);
-    brim.position.set(0, 1.69, 0.03);
-    engBody.add(brim);
-
-    const headlamp = new THREE.Mesh(
-      new THREE.BoxGeometry(0.08, 0.06, 0.05),
-      new THREE.MeshBasicMaterial({ color: '#e0f2fe' })
-    );
-    headlamp.position.set(0, 1.77, 0.19);
-    engBody.add(headlamp);
-
-    return { group, engBody, hipL, hipR, shoulderL, shoulderR, ringMat, helmetMat };
-  }
-
   // Local Field Engineer (OP-01)
-  const localAvatar = buildEngineerAvatar('#facc15', '#0284c7');
+  const localAvatar = buildEngineerAvatar({ helmetHex: '#facc15', ringHex: '#0284c7' });
   const engineerGroup = localAvatar.group;
-  const { engBody, hipL, hipR, shoulderL, shoulderR, ringMat: engRingMat } = localAvatar;
+  const engRingMat = localAvatar.ringMat;
+  let localTalking = false;
+  void darkSteelMat;
   engineerGroup.position.set(4, 0, 12);
   engineerGroup.rotation.y = Math.PI;
 
@@ -322,7 +224,7 @@ export function createRefineryScene(
       activeIds.add(p.playerId);
       let entry = remoteAvatars.get(p.playerId);
       if (!entry) {
-        const av = buildEngineerAvatar(p.color || '#fb923c', p.color || '#fb923c');
+        const av = buildEngineerAvatar({ helmetHex: p.color || '#fb923c', ringHex: p.color || '#fb923c' });
         const pose = p.pose || { x: 7.5, z: 10.5, rotY: 3.14, moving: false };
         av.group.position.set(pose.x, 0, pose.z);
         av.group.rotation.y = pose.rotY || 0;
@@ -344,6 +246,7 @@ export function createRefineryScene(
         entry.targetPos.set(Number(p.pose.x || 7.5), 0, Number(p.pose.z || 10.5));
         entry.targetYaw = Number(p.pose.rotY || 0);
         entry.moving = Boolean(p.pose.moving);
+        entry.talking = Boolean(p.pose.talking);
       }
       entry.callsign = p.callsign || entry.callsign;
       entry.name = p.name || entry.name;
@@ -922,21 +825,7 @@ export function createRefineryScene(
       }
     }
 
-    if (isMoving) {
-      walkCycle += dtReal * (speed > 6 ? 13 : 9);
-      const swing = Math.sin(walkCycle) * 0.55;
-      hipL.rotation.x = swing;
-      hipR.rotation.x = -swing;
-      shoulderL.rotation.x = -swing * 0.7;
-      shoulderR.rotation.x = swing * 0.5;
-      engBody.position.y = Math.abs(Math.sin(walkCycle)) * 0.05;
-    } else {
-      hipL.rotation.x *= 0.85;
-      hipR.rotation.x *= 0.85;
-      shoulderL.rotation.x *= 0.85;
-      shoulderR.rotation.x *= 0.85;
-      engBody.position.y *= 0.85;
-    }
+    animateAvatar(localAvatar, { moving: isMoving, running: isMoving && speed > 6, talking: localTalking, dt: dtReal });
 
     lastMoving = isMoving;
 
@@ -947,21 +836,8 @@ export function createRefineryScene(
       while (diff > Math.PI) diff -= Math.PI * 2;
       while (diff < -Math.PI) diff += Math.PI * 2;
       r.group.rotation.y += diff * Math.min(1, dtReal * 10);
-      if (r.moving) {
-        r.walkCycle += dtReal * 9.5;
-        const swing = Math.sin(r.walkCycle) * 0.55;
-        r.hipL.rotation.x = swing;
-        r.hipR.rotation.x = -swing;
-        r.shoulderL.rotation.x = -swing * 0.7;
-        r.shoulderR.rotation.x = swing * 0.5;
-        r.engBody.position.y = Math.abs(Math.sin(r.walkCycle)) * 0.05;
-      } else {
-        r.hipL.rotation.x *= 0.85;
-        r.hipR.rotation.x *= 0.85;
-        r.shoulderL.rotation.x *= 0.85;
-        r.shoulderR.rotation.x *= 0.85;
-        r.engBody.position.y *= 0.85;
-      }
+      const remoteRunning = r.group.position.distanceTo(r.targetPos) > 1.2;
+      animateAvatar(r, { moving: r.moving, running: remoteRunning, talking: Boolean(r.talking), dt: dtReal });
     }
 
     // Detect if OP-01 is inside an enterable room & toggle roof cutaway
@@ -1055,6 +931,7 @@ export function createRefineryScene(
       const proj = anchor.project(camera);
       out.push({
         id: `remote:${r.playerId}`,
+        playerId: r.playerId,
         label: `${r.callsign} · ${r.name}`,
         color: r.color,
         isRemote: true,
@@ -1106,9 +983,13 @@ export function createRefineryScene(
       z: Number(engineerGroup.position.z.toFixed(2)),
       rotY: Number(engineerGroup.rotation.y.toFixed(2)),
       moving: lastMoving,
+      talking: localTalking,
       activeRoom: activeRoom?.id || null,
     }),
     getProjectedLabels,
+    setLocalTalking: (flag) => { localTalking = Boolean(flag); },
+    getRenderInfo: () => ({ calls: renderer.info.render.calls, triangles: renderer.info.render.triangles, pixelRatio: renderer.getPixelRatio() }),
+    setPixelRatio: (pr) => { renderer.setPixelRatio(pr); resize(); },
     dispose,
   };
 }

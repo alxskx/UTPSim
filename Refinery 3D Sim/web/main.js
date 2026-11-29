@@ -19,6 +19,7 @@ import {
 } from './sim.js';
 import { createRefineryScene } from './scene.js';
 import { createCoopClient } from './coop.js';
+import { createCrewComms } from './crewchat.js';
 
 const CONTROL_DEFS = [
   { key: 'feedValve',    tag: 'FV-101', label: 'Crude Feed Valve' },
@@ -276,7 +277,8 @@ function updateCamButtons(engineerActive, presetName = null) {
 function syncMovementLock() {
   const modalVisible = !modalOverlay.classList.contains('hidden');
   const coopVisible = !coopOverlay.classList.contains('hidden');
-  sceneCtrl?.setMovementEnabled(!dcsOpen && !modalVisible && !coopVisible);
+  const chatTyping = comms?.isTyping() ?? false;
+  sceneCtrl?.setMovementEnabled(!dcsOpen && !modalVisible && !coopVisible && !chatTyping);
 }
 
 function executeAction(type, payload) {
@@ -303,6 +305,10 @@ function dispatchAction(type, payload) {
 }
 
 let lastChatCount = 0;
+let comms = null;
+function escapeHtml(text) {
+  return String(text ?? '').replace(/[&<>"']/g, (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch]));
+}
 let radioToastTimer = null;
 function showRadioToast(msg) {
   radioToastEl.textContent = `📻 ${msg.callsign} (${msg.from}): ${msg.text}`;
@@ -327,10 +333,11 @@ const coop = createCoopClient({
   },
   onRemotePlayers: (players, selfId) => {
     sceneCtrl?.syncRemotePlayers(players, selfId);
+    comms?.onPlayers(players, selfId);
     coopRosterEl.innerHTML = (players || [])
       .map(
         (p) =>
-          `<span class="crew-chip"><i class="crew-dot" style="background:${p.color}"></i>${p.callsign} · ${p.name}${p.isHost ? ' ★' : ''}</span>`
+          `<span class="crew-chip"><i class="crew-dot" style="background:${escapeHtml(p.color)}"></i>${escapeHtml(p.callsign)} · ${escapeHtml(p.name)}${p.isHost ? ' ★' : ''}</span>`
       )
       .join('');
   },
@@ -342,19 +349,15 @@ const coop = createCoopClient({
   },
   onChatUpdate: (chat) => {
     coopChatLogEl.innerHTML = (chat || [])
-      .map((m) => `<div class="${m.from === 'SYSTEM' ? 'ev-info' : 'ev-ok'}">[${m.callsign}] ${m.from === 'SYSTEM' ? m.text : `${m.from}: ${m.text}`}</div>`)
+      .map((m) => `<div class="${m.from === 'SYSTEM' ? 'ev-info' : 'ev-ok'}">[${escapeHtml(m.callsign)}] ${escapeHtml(m.from === 'SYSTEM' ? m.text : `${m.from}: ${m.text}`)}</div>`)
       .join('');
     coopChatLogEl.scrollTop = coopChatLogEl.scrollHeight;
-    if (chat && chat.length > lastChatCount) {
-      const latest = chat[chat.length - 1];
-      const selfCallsign = coop.getSession()?.callsign;
-      if (lastChatCount > 0 && latest && latest.from !== 'SYSTEM' && latest.callsign !== selfCallsign) {
-        showRadioToast(latest);
-      }
-      lastChatCount = chat.length;
-    }
+    lastChatCount = (chat || []).length;
+    comms?.onChat(chat);
   },
+  onVoiceClips: (clips) => comms?.onVoice(clips),
   onStatusChange: (status) => {
+    comms?.onStatus(status);
     if (status.connected) {
       btnCoop.textContent = `🤝 ${status.room} (${status.players.length})`;
       btnCoop.classList.add('active');
@@ -392,6 +395,23 @@ function closeDcsComputer() {
 
 // Initialize 3D scene
 let sceneCtrl = null;
+function toggleDcs() {
+  if (!coopOverlay.classList.contains('hidden')) {
+    coopOverlay.classList.add('hidden');
+    syncMovementLock();
+    return;
+  }
+  if (dcsOpen) closeDcsComputer();
+  else openDcsComputer();
+}
+comms = createCrewComms({
+  coop,
+  getScene: () => sceneCtrl,
+  ensureAudio,
+  labelsLayer,
+  onTypingChange: () => syncMovementLock(),
+  onTapTab: () => toggleDcs(),
+});
 try {
   sceneCtrl = createRefineryScene(viewport, {
     onSelectEquipment: (id) => showInspector(id),
@@ -961,13 +981,17 @@ window.addEventListener('keydown', (e) => {
   if (e.target && (e.target.tagName === 'INPUT' || e.target.tagName === 'SELECT' || e.target.tagName === 'TEXTAREA')) return;
   if (e.code === 'Tab') {
     e.preventDefault();
-    if (!coopOverlay.classList.contains('hidden')) {
-      coopOverlay.classList.add('hidden');
-      syncMovementLock();
+    // In co-op: tap Tab = DCS computer, hold Tab = walkie-talkie push-to-talk
+    if (comms.isActive() && coopOverlay.classList.contains('hidden')) {
+      comms.tabDown(e.repeat);
       return;
     }
-    if (dcsOpen) closeDcsComputer();
-    else openDcsComputer();
+    if (!e.repeat) toggleDcs();
+    return;
+  }
+  if (e.code === 'Enter' && comms.isActive() && !dcsOpen && coopOverlay.classList.contains('hidden')) {
+    e.preventDefault();
+    comms.startTyping();
     return;
   }
   if (e.code === 'Escape') {
@@ -1005,6 +1029,13 @@ window.addEventListener('keydown', (e) => {
   }
 });
 
+window.addEventListener('keyup', (e) => {
+  if (e.code === 'Tab') {
+    e.preventDefault();
+    comms.tabUp();
+  }
+});
+
 // Initialize default scenario & handle ?room=XXXX invite links
 const urlRoom = new URLSearchParams(window.location.search).get('room');
 switchScenario('live_plant');
@@ -1017,12 +1048,40 @@ if (urlRoom) {
 
 // Test hook, only with ?debug in the URL
 if (new URLSearchParams(window.location.search).has('debug')) {
-  window.__cdu = { sim, sceneCtrl, triggerProximityAction };
+  window.__cdu = { sim, sceneCtrl, triggerProximityAction, coop, comms, fps: () => lastFps };
 }
 
 const remoteLabelEls = new Map();
 let lastTime = performance.now();
 let hudAccum = 0;
+
+// Adaptive resolution: keep the frame rate smooth on slower PCs/laptops
+const PR_MAX = Math.min(window.devicePixelRatio || 1, 1.25);
+const PR_MIN = 0.6;
+let pixelRatio = PR_MAX;
+let fpsTime = 0;
+let fpsFrames = 0;
+let lastFps = 60;
+function adaptQuality(dtReal) {
+  if (!sceneCtrl || document.hidden) return;
+  fpsTime += dtReal;
+  fpsFrames += 1;
+  if (fpsTime < 2) return;
+  lastFps = fpsFrames / fpsTime;
+  fpsTime = 0;
+  fpsFrames = 0;
+  let next = pixelRatio;
+  // Below ~18 fps the browser is usually throttling a hidden/background window,
+  // not the GPU struggling, so only scale down in the 18-40 fps band.
+  if (lastFps >= 18 && lastFps < 40) next = Math.max(PR_MIN, pixelRatio - 0.15);
+  else if (lastFps > 55) next = Math.min(PR_MAX, pixelRatio + 0.1);
+  if (Math.abs(next - pixelRatio) > 0.001) {
+    pixelRatio = next;
+    sceneCtrl.setPixelRatio(pixelRatio);
+  }
+}
+let dcsSkipAccum = 0;
+let dcsFrame = 0;
 
 function animate(now) {
   requestAnimationFrame(animate);
@@ -1081,12 +1140,22 @@ function animate(now) {
     playAlarmTone(unacked.some((a) => a.severity === 'CRIT'));
   }
 
+  adaptQuality(dtReal);
+
   if (sceneCtrl) {
-    sceneCtrl.update(sim, dtReal, now / 1000);
+    // While the DCS computer covers the screen, redraw the 3D plant at ~1/3 rate
+    dcsFrame += 1;
+    dcsSkipAccum += dtReal;
+    if (dcsOpen && dcsFrame % 3 !== 0) return;
+    const sceneDt = dcsSkipAccum;
+    dcsSkipAccum = 0;
+    sceneCtrl.update(sim, sceneDt, now / 1000);
+    const projected = sceneCtrl.getProjectedLabels();
+    comms.updateBubbles(projected, dcsOpen);
     if (showLabels && !dcsOpen) {
       const alarmTags = new Set(sim.alarms.filter((a) => a.active).map((a) => a.tag));
       const activeRemoteIds = new Set();
-      for (const item of sceneCtrl.getProjectedLabels()) {
+      for (const item of projected) {
         if (item.isRemote) {
           activeRemoteIds.add(item.id);
           let rel = remoteLabelEls.get(item.id);
