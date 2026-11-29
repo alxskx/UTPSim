@@ -530,12 +530,7 @@ export function buildPlant(scene) {
       lamp.position.set(px + dx, 10.75, pz);
       lights.add(lamp);
     }
-    if (poleIdx % 2 === 0) {
-      const pl = new THREE.PointLight('#ffe2a8', 0, 38);
-      pl.position.set(px, 10.4, pz);
-      lights.add(pl);
-      floodLights.push(pl);
-    }
+    void poleIdx;
   });
   optimize(lights);
   scene.add(lights);
@@ -1783,9 +1778,6 @@ export function buildPlant(scene) {
         panel.castShadow = false;
       }
     }
-    const light = new THREE.PointLight('#eef6ff', 5, Math.max(W, D) * 1.2);
-    light.position.set(cx, H - 0.6, cz);
-    g.add(light);
     return { group: g, roof, floor };
   }
 

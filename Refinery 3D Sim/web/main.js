@@ -723,6 +723,9 @@ function triggerProximityAction() {
   } else if (act.startsWith('inspect:')) showInspector(act.split(':')[1]);
 }
 
+  let lastAlarmHtml = '';
+  let lastEventHtml = '';
+
 function renderHud() {
   const pv = sim.pvs;
   const sc = SCENARIOS[sim.scenarioId];
@@ -755,21 +758,6 @@ function renderHud() {
   btnRandomFaults.textContent = `Upsets: ${sim.randomFaultsEnabled ? 'ON' : 'OFF'}`;
   btnRandomFaults.classList.toggle('active', sim.randomFaultsEnabled);
 
-  for (const def of KPI_DEFS) {
-    const val = pv[def.key];
-    kpiValueEls[def.key].textContent = def.fmt(val);
-    const isCrit = def.crit(val);
-    const isWarn = !isCrit && def.warn(val);
-    kpiCardEls[def.key].classList.toggle('crit', isCrit);
-    kpiCardEls[def.key].classList.toggle('warn', isWarn);
-  }
-
-  btnStandbyPump.disabled = sim.equipment.pumpBRunning || sim.equipment.esdActive || sim.outcome !== 'running';
-  btnStandbyPump.textContent = sim.equipment.pumpBRunning ? 'P-101B Running' : 'Start Standby P-101B';
-
-  btnBackupFan.disabled = !sim.equipment.condenserTripped || sim.equipment.standbyFanReady || sim.equipment.esdActive || sim.outcome !== 'running';
-  btnBackupFan.textContent = sim.equipment.standbyFanReady ? 'E-102 Spinning Up...' : 'Engage Backup E-102 Fan';
-
   const activeAlarms = sim.alarms.filter((a) => a.active);
   const hasCrit = activeAlarms.some((a) => a.severity === 'CRIT') || sim.outcome === 'trip_failure';
   const hasWarn = activeAlarms.length > 0;
@@ -780,30 +768,55 @@ function renderHud() {
   btnAlarmPill.classList.toggle('has-crit', hasCrit);
   btnAlarmPill.classList.toggle('has-warn', !hasCrit && hasWarn);
 
-  alarmCountEl.textContent = String(activeAlarms.length);
-  if (sim.alarms.length === 0) {
-    alarmList.innerHTML = '<div class="empty-msg">No active process alarms</div>';
-  } else {
-    alarmList.innerHTML = sim.alarms
-      .map((a) => `<div class="alarm-item ${a.severity === 'CRIT' ? 'crit' : ''} ${a.acked ? 'acked' : ''}">[${a.tag}] ${a.message}</div>`)
-      .join('');
-  }
-
   const scoreColor =
     sim.metrics.shiftScore >= 80 ? 'var(--ok)' : sim.metrics.shiftScore >= 55 ? 'var(--warn)' : 'var(--crit)';
-  scoreValEl.textContent = String(sim.metrics.shiftScore);
-  scoreValEl.style.color = scoreColor;
   topScoreValEl.textContent = String(sim.metrics.shiftScore);
   topScoreValEl.style.color = scoreColor;
-  scoreSubEl.textContent = `· Safety ${Math.round(sim.metrics.safetyScore)}% · Spec ${Math.round(sim.metrics.specQuality)}% · ${Math.round(sim.metrics.throughputBph)} bbl/h`;
 
-  eventLogEl.innerHTML = sim.eventLog
-    .slice(0, 18)
-    .map((ev) => `<div class="ev-${ev.level}">[${ev.time.toFixed(0)}s] ${ev.message}</div>`)
-    .join('');
+  if (dcsOpen) {
+    for (const def of KPI_DEFS) {
+      const val = pv[def.key];
+      kpiValueEls[def.key].textContent = def.fmt(val);
+      const isCrit = def.crit(val);
+      const isWarn = !isCrit && def.warn(val);
+      kpiCardEls[def.key].classList.toggle('crit', isCrit);
+      kpiCardEls[def.key].classList.toggle('warn', isWarn);
+    }
 
-  updatePidStrip();
-  syncSliders();
+    btnStandbyPump.disabled = sim.equipment.pumpBRunning || sim.equipment.esdActive || sim.outcome !== 'running';
+    btnStandbyPump.textContent = sim.equipment.pumpBRunning ? 'P-101B Running' : 'Start Standby P-101B';
+
+    btnBackupFan.disabled = !sim.equipment.condenserTripped || sim.equipment.standbyFanReady || sim.equipment.esdActive || sim.outcome !== 'running';
+    btnBackupFan.textContent = sim.equipment.standbyFanReady ? 'E-102 Spinning Up...' : 'Engage Backup E-102 Fan';
+
+    alarmCountEl.textContent = String(activeAlarms.length);
+    const nextAlarmHtml = sim.alarms.length === 0
+      ? '<div class="empty-msg">No active process alarms</div>'
+      : sim.alarms
+          .map((a) => `<div class="alarm-item ${a.severity === 'CRIT' ? 'crit' : ''} ${a.acked ? 'acked' : ''}">[${a.tag}] ${a.message}</div>`)
+          .join('');
+    if (nextAlarmHtml !== lastAlarmHtml) {
+      lastAlarmHtml = nextAlarmHtml;
+      alarmList.innerHTML = nextAlarmHtml;
+    }
+
+    scoreValEl.textContent = String(sim.metrics.shiftScore);
+    scoreValEl.style.color = scoreColor;
+    scoreSubEl.textContent = `· Safety ${Math.round(sim.metrics.safetyScore)}% · Spec ${Math.round(sim.metrics.specQuality)}% · ${Math.round(sim.metrics.throughputBph)} bbl/h`;
+
+    const nextEventHtml = sim.eventLog
+      .slice(0, 18)
+      .map((ev) => `<div class="ev-${ev.level}">[${ev.time.toFixed(0)}s] ${ev.message}</div>`)
+      .join('');
+    if (nextEventHtml !== lastEventHtml) {
+      lastEventHtml = nextEventHtml;
+      eventLogEl.innerHTML = nextEventHtml;
+    }
+
+    updatePidStrip();
+    syncSliders();
+  }
+
   updateProximityPrompt();
 }
 
@@ -1088,8 +1101,7 @@ function animate(now) {
           const inView = item.visible && item.x >= 24 && item.x <= window.innerWidth - 24 && item.y >= 60 && item.y <= window.innerHeight - 60;
           rel.classList.toggle('hidden', !inView);
           if (inView) {
-            rel.style.left = `${item.x.toFixed(1)}px`;
-            rel.style.top = `${item.y.toFixed(1)}px`;
+            rel.style.transform = `translate3d(${item.x.toFixed(0)}px, ${item.y.toFixed(0)}px, 0) translate(-50%, -100%)`;
           }
           continue;
         }
@@ -1100,8 +1112,7 @@ function animate(now) {
           el.classList.add('hidden');
         } else {
           el.classList.remove('hidden');
-          el.style.left = `${item.x.toFixed(1)}px`;
-          el.style.top = `${item.y.toFixed(1)}px`;
+          el.style.transform = `translate3d(${item.x.toFixed(0)}px, ${item.y.toFixed(0)}px, 0) translate(-50%, -100%)`;
           const metaTags = EQUIPMENT_META[item.id]?.tags || [];
           const hasAlarm = metaTags.some((t) => alarmTags.has(t));
           el.classList.toggle('alarm', hasAlarm);

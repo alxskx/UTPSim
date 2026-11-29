@@ -86,10 +86,12 @@ export function createRefineryScene(
   { onSelectEquipment, onOpenComputer, onEngineerModeChange } = {}
 ) {
   const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
-  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.25));
   renderer.setSize(container.clientWidth || window.innerWidth, container.clientHeight || window.innerHeight);
   renderer.shadowMap.enabled = true;
-  renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+  renderer.shadowMap.type = THREE.PCFShadowMap;
+  renderer.shadowMap.autoUpdate = false;
+  renderer.shadowMap.needsUpdate = true;
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
   renderer.toneMappingExposure = 1.12;
   container.appendChild(renderer.domElement);
@@ -145,12 +147,10 @@ export function createRefineryScene(
   );
   scene.add(moonDisc);
 
-  const cloudMat = new THREE.MeshStandardMaterial({
+  const cloudMat = new THREE.MeshBasicMaterial({
     color: '#f8fafc',
-    roughness: 0.95,
-    metalness: 0.0,
     transparent: true,
-    opacity: 0.88,
+    opacity: 0.85,
     fog: false,
   });
   const clouds = [];
@@ -176,7 +176,7 @@ export function createRefineryScene(
   const sun = new THREE.DirectionalLight('#fff8ea', 2.45);
   sun.position.set(48, 68, 36);
   sun.castShadow = true;
-  sun.shadow.mapSize.set(2048, 2048);
+  sun.shadow.mapSize.set(1024, 1024);
   sun.shadow.camera.near = 5;
   sun.shadow.camera.far = 240;
   const d = 42;
@@ -578,8 +578,8 @@ export function createRefineryScene(
     }
 
     const isDark = worldTimeHours >= 18.0 || worldTimeHours <= 6.35;
+    if (isDark) hemi.intensity = Math.max(hemi.intensity, 1.05);
     for (const lMat of lampMaterials) lMat.emissiveIntensity = isDark ? 1.8 : 0.15;
-    for (const pLight of floodLights) pLight.intensity = isDark ? 6.5 : 0.0;
     return worldTimeHours;
   }
 
@@ -856,6 +856,7 @@ export function createRefineryScene(
   window.addEventListener('resize', resize);
 
   let lastMoving = false;
+  let shadowAccum = 0;
   function update(simState, rawDtReal, elapsed) {
     const dtReal = Math.max(0, Number(rawDtReal) || 0);
     const pv = simState.pvs;
@@ -1007,7 +1008,7 @@ export function createRefineryScene(
       controls.update();
     }
 
-    if (selectedId && equipGroups[selectedId]) {
+    if (selectedId === 'OP-01') {
       selectBox.update();
     }
 
@@ -1024,6 +1025,12 @@ export function createRefineryScene(
       sun.shadow.camera.top = wantSpan;
       sun.shadow.camera.bottom = -wantSpan;
       sun.shadow.camera.updateProjectionMatrix();
+      renderer.shadowMap.needsUpdate = true;
+    }
+    shadowAccum += dtReal;
+    if (shadowAccum >= 0.08) {
+      shadowAccum = 0;
+      renderer.shadowMap.needsUpdate = true;
     }
 
     renderer.render(scene, camera);
