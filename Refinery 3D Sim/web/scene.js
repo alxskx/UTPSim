@@ -221,10 +221,12 @@ export function createRefineryScene(
   { onSelectEquipment, onOpenComputer, onEngineerModeChange } = {}
 ) {
   const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
-  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.25));
   renderer.setSize(container.clientWidth || window.innerWidth, container.clientHeight || window.innerHeight);
   renderer.shadowMap.enabled = true;
-  renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+  renderer.shadowMap.type = THREE.PCFShadowMap;
+  renderer.shadowMap.autoUpdate = false;
+  renderer.shadowMap.needsUpdate = true;
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
   renderer.toneMappingExposure = 1.12;
   container.appendChild(renderer.domElement);
@@ -276,12 +278,10 @@ export function createRefineryScene(
   );
   scene.add(moonDisc);
 
-  const cloudMat = new THREE.MeshStandardMaterial({
+  const cloudMat = new THREE.MeshBasicMaterial({
     color: '#f8fafc',
-    roughness: 0.95,
-    metalness: 0.0,
     transparent: true,
-    opacity: 0.88,
+    opacity: 0.85,
     fog: false,
   });
   const clouds = [];
@@ -307,7 +307,7 @@ export function createRefineryScene(
   const sun = new THREE.DirectionalLight('#fff8ea', 2.45);
   sun.position.set(48, 68, 36);
   sun.castShadow = true;
-  sun.shadow.mapSize.set(2048, 2048);
+  sun.shadow.mapSize.set(1024, 1024);
   sun.shadow.camera.near = 5;
   sun.shadow.camera.far = 160;
   const d = 48;
@@ -325,8 +325,8 @@ export function createRefineryScene(
   // Materials
   const steelMat = new THREE.MeshStandardMaterial({ color: '#7f8c9a', metalness: 0.6, roughness: 0.38 });
   const darkSteelMat = new THREE.MeshStandardMaterial({ color: '#374151', metalness: 0.52, roughness: 0.5 });
-  const concreteMat = new THREE.MeshStandardMaterial({ color: '#9ca3af', metalness: 0.04, roughness: 0.86 });
-  const wallExtMat = new THREE.MeshStandardMaterial({ color: '#cbd5e1', metalness: 0.05, roughness: 0.8 });
+  const concreteMat = new THREE.MeshLambertMaterial({ color: '#9ca3af' });
+  const wallExtMat = new THREE.MeshLambertMaterial({ color: '#cbd5e1' });
   const roofMat = new THREE.MeshStandardMaterial({ color: '#64748b', metalness: 0.25, roughness: 0.65 });
   const cladMat = new THREE.MeshStandardMaterial({ color: '#cdd6df', metalness: 0.45, roughness: 0.34 });
   const tankWhiteMat = new THREE.MeshStandardMaterial({ color: '#eef2f6', metalness: 0.2, roughness: 0.42 });
@@ -342,7 +342,7 @@ export function createRefineryScene(
   // Earth Terrain Ground, Rolling Hills & Foliage
   const outerGround = new THREE.Mesh(
     new THREE.PlaneGeometry(360, 360),
-    new THREE.MeshStandardMaterial({ map: createEarthTerrainTexture(), roughness: 0.94, metalness: 0.02 })
+    new THREE.MeshLambertMaterial({ map: createEarthTerrainTexture() })
   );
   outerGround.rotation.x = -Math.PI / 2;
   outerGround.position.y = -0.08;
@@ -350,8 +350,8 @@ export function createRefineryScene(
   scene.add(outerGround);
 
   // Rolling distant hills on Earth horizon
-  const hillMat = new THREE.MeshStandardMaterial({ color: '#4f7349', roughness: 0.95 });
-  const farHillMat = new THREE.MeshStandardMaterial({ color: '#648272', roughness: 0.96 });
+  const hillMat = new THREE.MeshLambertMaterial({ color: '#4f7349' });
+  const farHillMat = new THREE.MeshLambertMaterial({ color: '#648272' });
   for (let i = 0; i < 20; i++) {
     const ang = (i / 20) * Math.PI * 2;
     const dist = 115 + (i % 3) * 20;
@@ -370,7 +370,7 @@ export function createRefineryScene(
   // Gravel apron + Weathered Concrete Refinery Pad
   const gravelApron = new THREE.Mesh(
     new THREE.BoxGeometry(78, 0.14, 58),
-    new THREE.MeshStandardMaterial({ color: '#6e726b', roughness: 0.95 })
+    new THREE.MeshLambertMaterial({ color: '#6e726b' })
   );
   gravelApron.position.set(-2, -0.05, 0);
   gravelApron.receiveShadow = true;
@@ -378,7 +378,7 @@ export function createRefineryScene(
 
   const pad = new THREE.Mesh(
     new THREE.BoxGeometry(70, 0.22, 48),
-    new THREE.MeshStandardMaterial({ map: createConcretePadTexture(), roughness: 0.86, metalness: 0.05 })
+    new THREE.MeshLambertMaterial({ map: createConcretePadTexture() })
   );
   pad.position.set(-2, -0.09, 0);
   pad.receiveShadow = true;
@@ -452,10 +452,10 @@ export function createRefineryScene(
   addFenceRun(12, 22, 32, 22);
 
   // Trees outside the refinery perimeter fence
-  const trunkMat = new THREE.MeshStandardMaterial({ color: '#6b4c35', roughness: 0.9 });
+  const trunkMat = new THREE.MeshLambertMaterial({ color: '#6b4c35' });
   const leafMats = [
-    new THREE.MeshStandardMaterial({ color: '#3b6e34', roughness: 0.88 }),
-    new THREE.MeshStandardMaterial({ color: '#4c843c', roughness: 0.88 }),
+    new THREE.MeshLambertMaterial({ color: '#3b6e34' }),
+    new THREE.MeshLambertMaterial({ color: '#4c843c' }),
   ];
   const treeCoords = [
     [-44, -20], [-46, -6], [-45, 10], [-43, 24], [-28, 30], [-14, 32],
@@ -479,9 +479,8 @@ export function createRefineryScene(
     scene.add(tGrp);
   });
 
-  // Floodlight Poles (auto-illuminate at dusk/night)
+  // Floodlight Poles (emissive lamp heads at dusk/night, zero extra fragment PointLights)
   const lampMaterials = [];
-  const floodLights = [];
   for (const [px, pz] of [[-26, 13.4], [-4, 13.4], [18, 13.4], [25, -14], [-26, -18]]) {
     const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.1, 0.14, 11, 8), darkSteelMat);
     pole.position.set(px, 5.5, pz);
@@ -496,11 +495,6 @@ export function createRefineryScene(
     const lamp = new THREE.Mesh(new THREE.BoxGeometry(0.75, 0.22, 0.38), lMat);
     lamp.position.set(px, 11.0, pz);
     scene.add(lamp);
-
-    const pLight = new THREE.PointLight('#ffe2a8', 0, 26);
-    pLight.position.set(px, 10.6, pz);
-    scene.add(pLight);
-    floodLights.push(pLight);
   }
 
   // Multi-Level Steel Pipe Rack along z = -7.5
@@ -881,7 +875,7 @@ export function createRefineryScene(
 
   const crGlass = new THREE.Mesh(
     new THREE.BoxGeometry(6.0, 2.7, 0.08),
-    new THREE.MeshPhysicalMaterial({ color: '#bae6fd', transparent: true, opacity: 0.22, roughness: 0.08 })
+    new THREE.MeshLambertMaterial({ color: '#bae6fd', transparent: true, opacity: 0.25 })
   );
   crGlass.position.set(20.65, 2.4, -7.1);
   crGroup.add(crGlass);
@@ -912,9 +906,12 @@ export function createRefineryScene(
   crWallBoard.position.set(17.8, 2.2, -13.72);
   crGroup.add(crWallBoard);
 
-  const crInteriorLight = new THREE.PointLight('#e0f2fe', 4.5, 12);
-  crInteriorLight.position.set(19.1, 3.3, -10.5);
-  crGroup.add(crInteriorLight);
+  const crCeilingStrip = new THREE.Mesh(
+    new THREE.BoxGeometry(4.2, 0.08, 0.6),
+    new THREE.MeshBasicMaterial({ color: '#e0f2fe' })
+  );
+  crCeilingStrip.position.set(19.1, 3.72, -10.5);
+  crGroup.add(crCeilingStrip);
 
   // Removable Roof for indoor cutaway
   const crRoofGroup = new THREE.Group();
@@ -1030,9 +1027,12 @@ export function createRefineryScene(
     mccBreakerLeds[ledLabels[i]] = ledMat;
   }
 
-  const mccLight = new THREE.PointLight('#fef9c3', 3.5, 10);
-  mccLight.position.set(-12.0, 3.0, -14.1);
-  mccGroup.add(mccLight);
+  const mccCeilingStrip = new THREE.Mesh(
+    new THREE.BoxGeometry(3.2, 0.08, 0.5),
+    new THREE.MeshBasicMaterial({ color: '#fef9c3' })
+  );
+  mccCeilingStrip.position.set(-12.0, 3.42, -14.1);
+  mccGroup.add(mccCeilingStrip);
 
   const mccRoof = new THREE.Mesh(new THREE.BoxGeometry(7.3, 0.28, 5.7), roofMat);
   mccRoof.position.set(-12.0, 3.64, -14.1);
@@ -1111,9 +1111,12 @@ export function createRefineryScene(
   showerPole.position.set(18.8, 1.35, 9.3);
   labGroup.add(showerPole);
 
-  const labLight = new THREE.PointLight('#f0f9ff', 3.5, 10);
-  labLight.position.set(23.0, 3.0, 7.0);
-  labGroup.add(labLight);
+  const labCeilingStrip = new THREE.Mesh(
+    new THREE.BoxGeometry(3.2, 0.08, 0.5),
+    new THREE.MeshBasicMaterial({ color: '#f0f9ff' })
+  );
+  labCeilingStrip.position.set(23.0, 3.42, 7.0);
+  labGroup.add(labCeilingStrip);
 
   const labRoof = new THREE.Mesh(new THREE.BoxGeometry(7.3, 0.28, 5.9), roofMat);
   labRoof.position.set(23.0, 3.64, 7.0);
@@ -1159,14 +1162,15 @@ export function createRefineryScene(
     for (let i = 0; i < points.length - 1; i++) {
       curve.add(new THREE.LineCurve3(new THREE.Vector3(...points[i]), new THREE.Vector3(...points[i + 1])));
     }
+    const samples = curve.getPoints(48);
     const beads = [];
     const mat = new THREE.MeshBasicMaterial({ color });
     for (let i = 0; i < count; i++) {
-      const m = new THREE.Mesh(new THREE.SphereGeometry(0.24, 8, 8), mat);
+      const m = new THREE.Mesh(new THREE.SphereGeometry(0.24, 6, 6), mat);
       scene.add(m);
       beads.push({ mesh: m, t: i / count });
     }
-    return { curve, beads, mat };
+    return { samples, beads, mat };
   }
 
   const flowGroups = {
@@ -1447,8 +1451,8 @@ export function createRefineryScene(
     }
 
     const isDark = worldTimeHours >= 18.0 || worldTimeHours <= 6.35;
+    if (isDark) hemi.intensity = Math.max(hemi.intensity, 1.05);
     for (const lMat of lampMaterials) lMat.emissiveIntensity = isDark ? 1.8 : 0.15;
-    for (const pLight of floodLights) pLight.intensity = isDark ? 6.5 : 0.0;
     return worldTimeHours;
   }
 
@@ -1757,6 +1761,7 @@ export function createRefineryScene(
   window.addEventListener('resize', resize);
 
   let lastMoving = false;
+  let shadowAccum = 0;
   function update(simState, rawDtReal, elapsed) {
     const dtReal = Math.max(0, Number(rawDtReal) || 0);
     const pv = simState.pvs;
@@ -1825,12 +1830,13 @@ export function createRefineryScene(
     const speeds = { feed: feedSpeed, hot: feedSpeed * 1.15, overhead: ohSpeed, reflux: refSpeed, flare: flareSpeed };
     for (const [key, grp] of Object.entries(flowGroups)) {
       const sp = speeds[key];
+      const len = grp.samples.length;
       for (const b of grp.beads) {
         b.mesh.visible = sp > 0.015;
         if (b.mesh.visible) {
           b.t = (((b.t + dtReal * sp) % 1) + 1) % 1;
-          const pt = grp.curve.getPointAt(b.t);
-          if (pt) b.mesh.position.copy(pt);
+          const idx = Math.floor(b.t * len) % len;
+          b.mesh.position.copy(grp.samples[idx]);
         }
       }
     }
@@ -1967,8 +1973,14 @@ export function createRefineryScene(
       controls.update();
     }
 
-    if (selectedId && equipGroups[selectedId]) {
+    if (selectedId === 'OP-01') {
       selectBox.update();
+    }
+
+    shadowAccum += dtReal;
+    if (shadowAccum >= 0.08) {
+      shadowAccum = 0;
+      renderer.shadowMap.needsUpdate = true;
     }
 
     renderer.render(scene, camera);

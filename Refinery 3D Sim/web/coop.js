@@ -113,7 +113,7 @@ export function createCoopClient({
     emitStatus();
 
     if (syncTimer) clearInterval(syncTimer);
-    syncTimer = setInterval(doSync, 160);
+    syncTimer = setInterval(doSync, 250);
     return session;
   }
 

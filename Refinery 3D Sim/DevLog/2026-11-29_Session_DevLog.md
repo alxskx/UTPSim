@@ -70,3 +70,19 @@ status: completed
 - Live two-tab browser WebGL check for the new Co-op UI & continuous 24h sky arc was skipped after earlier task cancellation; JS syntax, 9/9 physics tests, `/healthz`, and `tests/test_coop_api.py` all verified passing.
 
 ---
+
+### ⏱️ Session: 16:25
+- **Summary:** Diagnosed and fixed 3D WebGL/DOM frame lag after Render deployment (`https://cdu-101-refinery-sim.onrender.com`).
+- **Route:** T1 Standard (targeted shader, shadow, light, and DOM optimizations + syntax/unit checks)
+
+#### Technical Achievements & Decisions
+- **GPU & Shader Reduction (`web/scene.js`):** Reduced dynamic `PointLight` count from 10 down to 2 (`furnaceLight`, `flareLight`), replacing 5 yard floodlight PointLights + 3 room interior PointLights with emissive lamp/ceiling strips and night-boosted hemisphere fill. Capped DPR to `1.25`, switched to `PCFShadowMap` (`1024×1024`) updated at ~12 Hz (`autoUpdate = false`), converted matte environment/terrain/glass/cloud materials to `MeshLambertMaterial` / `MeshBasicMaterial`, pre-sampled `buildFlowBeads` points (`48` samples) for `O(1)` lookup, and skipped `selectBox.update()` for static assets.
+- **DOM & Co-op Polling (`web/styles.css`, `web/main.js`, `web/coop.js`):** Switched floating 3D tags to GPU `translate3d`, gated hidden DCS DOM updates behind `dcsOpen`, cached `alarmList`/`eventLog` HTML diffs, and increased Co-op sync interval from `160 ms` to `250 ms`.
+
+#### Next Steps
+- [ ] Push the 4 updated `web/` files (`scene.js`, `main.js`, `styles.css`, `coop.js`) to `alxskx/UTPSim` so Render redeploys the optimized build.
+
+#### Gotchas
+- None.
+
+---

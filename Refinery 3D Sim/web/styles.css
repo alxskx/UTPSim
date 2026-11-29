@@ -22,7 +22,7 @@ html, body {
 #labels-layer { position: fixed; inset: 0; pointer-events: none; z-index: 4; }
 
 .tag-3d {
-  position: absolute; transform: translate(-50%, -100%);
+  position: absolute; left: 0; top: 0; will-change: transform;
   padding: 2px 7px; border-radius: 4px; font-family: var(--font-mono); font-size: 11px; font-weight: 700;
   background: rgba(10, 17, 28, 0.85); border: 1px solid rgba(56, 189, 248, 0.55); color: #e0f2fe;
   white-space: nowrap; pointer-events: auto; cursor: pointer;
