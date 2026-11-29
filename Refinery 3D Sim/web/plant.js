@@ -686,7 +686,12 @@ export function buildPlant(scene) {
   }
 
   // ---- valves & instruments ------------------------------------------------
-  function gateValve(p, pos, dir, up, r) {
+  const fieldValves = {};
+  /**
+   * Gate (block) valve. With opts.id it becomes an operable field valve:
+   * the handwheel turns when it is opened/closed and a lamp shows the position.
+   */
+  function gateValve(p, pos, dir, up, r, opts = {}) {
     const g = new THREE.Group();
     cyl(g, r * 1.35, r * 3.0, M.valve, 0, 0, 0, 'x', 16);
     for (const s of [-1, 1]) cyl(g, r * 1.85, 0.08, M.flange, s * r * 1.55, 0, 0, 'x', 16);
@@ -694,12 +699,34 @@ export function buildPlant(scene) {
     box(g, r * 2.0, 0.06, r * 1.1, M.valve, 0, r * 3.5, 0);
     cyl(g, 0.022, r * 2.0, M.steel, 0, r * 4.4, 0, 'y', 6);
     const wr = Math.max(0.16, r * 1.5);
-    torus(g, wr, 0.026, M.wheel, 0, r * 5.2, 0);
-    box(g, wr * 2, 0.03, 0.03, M.wheel, 0, r * 5.2, 0);
-    box(g, 0.03, 0.03, wr * 2, M.wheel, 0, r * 5.2, 0);
+    const wheel = new THREE.Group();
+    wheel.position.y = r * 5.2;
+    torus(wheel, wr, 0.026, M.wheel, 0, 0, 0);
+    box(wheel, wr * 2, 0.03, 0.03, M.wheel, 0, 0, 0);
+    box(wheel, 0.03, 0.03, wr * 2, M.wheel, 0, 0, 0);
+    box(wheel, 0.05, 0.05, 0.05, M.guard, wr * 0.9, 0.03, 0);
+    g.add(wheel);
     g.position.copy(toV(pos));
     orient(g, dir, up);
     p.add(g);
+    if (opts.id) {
+      wheel.userData.dynamic = true;
+      const lampMat = new THREE.MeshStandardMaterial({ color: '#22c55e', emissive: '#22c55e', emissiveIntensity: 1.0 });
+      const lamp = new THREE.Mesh(new THREE.SphereGeometry(0.06, 10, 8), lampMat);
+      lamp.position.set(r * 1.2, r * 3.6, 0);
+      g.add(lamp);
+      const c = makeCanvas(256, 80);
+      const ctx = c.getContext('2d');
+      ctx.fillStyle = '#facc15'; ctx.fillRect(0, 0, 256, 80);
+      ctx.fillStyle = '#111'; ctx.font = 'bold 40px Arial'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+      ctx.fillText(opts.tag || opts.id, 128, 42, 240);
+      const tagMat = new THREE.MeshStandardMaterial({ map: canvasTex(c), side: THREE.DoubleSide });
+      const plate = new THREE.Mesh(new THREE.PlaneGeometry(0.34, 0.11), tagMat);
+      plate.position.set(0, r * 3.0, r * 1.0 + 0.02);
+      g.add(plate);
+      fieldValves[opts.id] = { wheel, lampMat, open: true, spin: 0, label: opts.label || opts.id, tag: opts.tag || opts.id };
+      proximity.push({ id: opts.id, kind: 'valve', pos: V(opts.stand[0], 0, opts.stand[1]), radius: 1.5 });
+    }
     return g;
   }
 
@@ -1157,8 +1184,8 @@ export function buildPlant(scene) {
   proximity.push({ id: 'TK-6001', pos: V(-39, 0, -0.5), radius: 6 });
 
   // Tank outlet valves and suction header
-  gateValve(pipeGroup, [-42.6, 1.12, -4.6], V(1, 0, 0), V(0, 1, 0), 0.2);
-  gateValve(pipeGroup, [-42.6, 1.12, 6.0], V(1, 0, 0), V(0, 1, 0), 0.2);
+  gateValve(pipeGroup, [-38.8, 1.12, -4.6], V(1, 0, 0), V(0, 1, 0), 0.2, { id: 'TKA', tag: 'XV-TKA', label: 'TK-6001A outlet valve', stand: [-38.8, -5.9] });
+  gateValve(pipeGroup, [-38.8, 1.12, 6.0], V(1, 0, 0), V(0, 1, 0), 0.2, { id: 'TKB', tag: 'XV-TKB', label: 'TK-6001B outlet valve', stand: [-38.8, 7.3] });
   pipe([[-43.2, 1.12, -4.6], [-37.5, 1.12, -4.6], [-37.5, 1.12, 3.5]], 0.2, { label: 'CRUDE FROM TK-6001A', style: 'hc' });
   pipe([[-43.2, 1.12, 6.0], [-37.5, 1.12, 6.0], [-37.5, 1.12, 3.5]], 0.2, { label: 'CRUDE FROM TK-6001B', style: 'hc', flanges: false });
 
@@ -1173,14 +1200,14 @@ export function buildPlant(scene) {
     addCollider(PX - 2.3, PX + 2.3, pz - 0.8, pz + 0.8);
     // Suction: header branch -> suction block valve -> strainer -> pump
     pipe([[-37.5, 1.12, pz], [pmp.suction.x, 1.12, pz]], 0.18, { label: 'SUCTION', style: 'hc', flanges: false, noSupports: true });
-    gateValve(pumpGroup, [-35.9, 1.12, pz], V(1, 0, 0), V(0, 1, 0), 0.18);
+    gateValve(pumpGroup, [-35.9, 1.12, pz], V(1, 0, 0), V(0, 1, 0), 0.18, { id: `SUC${pid}`, tag: `HV-${pid}1`, label: `P-6001${pid} suction block valve`, stand: [-35.9, pz + 1.15] });
     strainer(pumpGroup, [-34.6, 1.12, pz], V(1, 0, 0), 0.18);
     const gS = pressureGauge(pumpGroup, -33.5, 1.55, pz + 0.2, 0, 6);
     // Discharge: nozzle -> check valve -> discharge block valve -> header
     const d = pmp.discharge;
     pipe([[d.x, d.y, pz], [d.x, 3.9, pz]], 0.15, { flanges: false });
     checkValve(pumpGroup, [d.x, 2.45, pz], V(0, 1, 0), V(1, 0, 0), 0.15);
-    gateValve(pumpGroup, [d.x, 3.2, pz], V(0, 1, 0), V(0, 0, 1), 0.15);
+    gateValve(pumpGroup, [d.x, 3.2, pz], V(0, 1, 0), V(0, 0, 1), 0.15, { id: `DIS${pid}`, tag: `HV-${pid}2`, label: `P-6001${pid} discharge block valve`, stand: [d.x, pz + 1.25] });
     const gD = pressureGauge(pumpGroup, d.x + 0.22, 2.15, pz + 0.05, Math.PI / 2, 25);
     const lcs = buildLCS(pumpGroup, PX + 1.6, pz + 1.3, 0, `P-6001${pid}`);
     addCollider(PX + 1.45, PX + 1.75, pz + 1.15, pz + 1.45);
@@ -1197,11 +1224,11 @@ export function buildPlant(scene) {
     [-18.6, 1.3, -3.2], [-18.6, 3.2, -3.2], [-15.0, 3.2, -3.2], [-15.0, 1.6, -3.2], [-14.55, 1.6, -3.2],
   ], 0.18, { label: 'CRUDE CHARGE 16"-P-6001', style: 'hc', maxLabels: 3 });
   const fcvGroup = new THREE.Group();
-  gateValve(fcvGroup, [-26.9, 1.3, -3.2], V(1, 0, 0), V(0, 1, 0), 0.18);
+  gateValve(fcvGroup, [-26.9, 1.3, -3.2], V(1, 0, 0), V(0, 1, 0), 0.18, { id: 'FVIN', tag: 'HV-092A', label: 'FV-092 upstream isolation valve', stand: [-26.9, -1.9] });
   const fv101 = controlValve(fcvGroup, [-24.6, 1.3, -3.2], V(1, 0, 0), V(0, 1, 0), 0.18, 'FV-092');
-  gateValve(fcvGroup, [-22.3, 1.3, -3.2], V(1, 0, 0), V(0, 1, 0), 0.18);
+  gateValve(fcvGroup, [-22.3, 1.3, -3.2], V(1, 0, 0), V(0, 1, 0), 0.18, { id: 'FVOUT', tag: 'HV-092B', label: 'FV-092 downstream isolation valve', stand: [-22.3, -1.9] });
   pipe([[-27.7, 1.3, -3.2], [-27.7, 1.3, -4.4], [-21.5, 1.3, -4.4], [-21.5, 1.3, -3.2]], 0.12, { label: 'BYPASS', style: 'hc', flanges: false, noSupports: true });
-  gateValve(fcvGroup, [-24.6, 1.3, -4.4], V(1, 0, 0), V(0, 1, 0), 0.12);
+  gateValve(fcvGroup, [-24.6, 1.3, -4.4], V(1, 0, 0), V(0, 1, 0), 0.12, { id: 'FVBYP', tag: 'HV-092C', label: 'FV-092 bypass valve', stand: [-24.6, -5.7] });
   const ft101 = orificeMeter(fcvGroup, [-20.2, 1.3, -3.2], 0.18, 'FT-069');
   const fvLcd = makeLcd('FV-092 OUT', '% open');
   const fvPanel = new THREE.Mesh(new THREE.PlaneGeometry(0.42, 0.24), fvLcd.mat);
@@ -2011,6 +2038,15 @@ export function buildPlant(scene) {
     dyn.flareTip.scale.set(0.7 + flareScale * 0.35, flareScale * flicker, 0.7 + flareScale * 0.35);
     dyn.flareLight.intensity = 2.0 + flareScale * 4.5 * flicker;
 
+    // Field block valves: lamp + handwheel turning towards the new position
+    for (const [id, fv] of Object.entries(fieldValves)) {
+      const open = v.fv ? !!v.fv[id] : true;
+      if (open !== fv.open) { fv.open = open; fv.lampMat.color.set(open ? '#22c55e' : '#ef4444'); fv.lampMat.emissive.set(open ? '#22c55e' : '#ef4444'); }
+      const target = open ? 0 : Math.PI * 6;
+      fv.spin += (target - fv.spin) * Math.min(1, dt * 1.6);
+      fv.wheel.rotation.y = fv.spin;
+    }
+
     // Field LCDs: FI-069 charge and FV-092 output
     lcdAccum += dt;
     if (lcdAccum >= 0.3) {
@@ -2042,6 +2078,7 @@ export function buildPlant(scene) {
     update,
     pressPumpButton,
     getPumpPositions,
+    fieldValves: Object.fromEntries(Object.entries(fieldValves).map(([k, f]) => [k, { label: f.label, tag: f.tag }])),
     bounds: { minX: -61, maxX: 65, minZ: -45, maxZ: 41 },
   };
 }

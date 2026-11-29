@@ -10,6 +10,9 @@ import { createRefineryScene } from './scene.js';
 import { createCoopClient } from './coop.js';
 import { createCrewComms } from './crewchat.js';
 import { createCduBridge } from './cdubridge.js';
+import {
+  ROLES, ROLE_KEYS, SKIN_TONES, HAIR_STYLES, HAIR_COLORS, BUILDS, canSendDcs, canDoField, loadProfile, saveProfile,
+} from './roles.js';
 
 const $ = (id) => document.getElementById(id);
 const IS_TOUCH = window.matchMedia('(pointer: coarse)').matches || 'ontouchstart' in window;
@@ -58,7 +61,6 @@ const coopOverlay = $('coop-overlay');
 const coopSetupView = $('coop-setup-view');
 const coopActiveView = $('coop-active-view');
 const coopNameInput = $('coop-name');
-const coopRoleSelect = $('coop-role');
 const coopRoomInput = $('coop-room-input');
 const coopRoomBadge = $('coop-room-badge');
 const coopRoleBadge = $('coop-role-badge');
@@ -81,6 +83,9 @@ let dcsOpen = false;
 let sceneCtrl = null;
 let comms = null;
 let lastAlertShown = 0;
+const profile = loadProfile();
+const isSolo = () => !coop.isConnected();
+const fieldAllowed = () => canDoField(profile.role, isSolo());
 
 // ---------------------------------------------------------------------------
 // Audio: alarm horn, pump motor start/stop, running hum
@@ -223,6 +228,8 @@ const S = () => bridge.getS();
 const cmd = (c) => bridge.cmd(c);
 
 let isCoopClient = false;
+let lastRosterKey = '';
+let lastStatusKey = '';
 const coop = createCoopClient({
   getPose: () => sceneCtrl?.getEngineerPose() || { x: 4, z: 12, rotY: 3.14, moving: false },
   getSimSnapshot: () => {
@@ -237,6 +244,9 @@ const coop = createCoopClient({
   onRemotePlayers: (players, selfId) => {
     sceneCtrl?.syncRemotePlayers(players, selfId);
     comms?.onPlayers(players, selfId);
+    const rosterKey = (players || []).map((p) => `${p.playerId}|${p.name}|${p.role}|${p.isHost}`).join(',');
+    if (rosterKey === lastRosterKey) return;
+    lastRosterKey = rosterKey;
     bridge.setNames(Object.fromEntries((players || []).map((p) => [p.callsign, p.name])));
     coopRosterEl.innerHTML = (players || [])
       .map((p) => `<span class="crew-chip"><i class="crew-dot" style="background:${escapeHtml(p.color)}"></i>${escapeHtml(p.callsign)} · ${escapeHtml(p.name)}${p.isHost ? ' ★' : ''}</span>`)
@@ -256,7 +266,15 @@ const coop = createCoopClient({
     comms?.onChat(chat);
   },
   onVoiceClips: (clips) => comms?.onVoice(clips),
+  onProfileError: (msg) => {
+    fieldToast(msg);
+    const me = (coop.getSession()?.players || []).find((p) => p.playerId === coop.getSession()?.playerId);
+    if (me?.roleKey && me.roleKey !== profile.role) { profile.role = me.roleKey; applyProfile(); }
+  },
   onStatusChange: (status) => {
+    const statusKey = `${status.connected}|${status.isHost}|${status.room}|${status.players.length}|${status.callsign}`;
+    if (statusKey === lastStatusKey) return;
+    lastStatusKey = statusKey;
     comms?.onStatus(status);
     isCoopClient = status.connected && !status.isHost;
     bridge.setRole(status.connected ? (status.isHost ? 'host' : 'op') : 'solo');
@@ -278,31 +296,41 @@ const coop = createCoopClient({
   },
 });
 bridge.attachCoop(coop);
+bridge.setRoleFilter((c) => {
+  if (c && c.src && String(c.src).startsWith('FIELD')) return true;
+  const ok = canSendDcs(profile.role, c, isSolo());
+  if (!ok) fieldToast(`${ROLES[profile.role].label}: the DCS is view-only for your role — ask a board operator or engineer.`);
+  return ok;
+});
 
 // ---------------------------------------------------------------------------
 // DCS overlay (iframe with your DCS pages)
 // ---------------------------------------------------------------------------
 function syncMovementLock() {
   const modalVisible = !modalOverlay.classList.contains('hidden');
-  const coopVisible = !coopOverlay.classList.contains('hidden');
+  const coopVisible = !coopOverlay.classList.contains('hidden') || !$('crew-overlay').classList.contains('hidden');
   const typing = comms?.isTyping() ?? false;
   sceneCtrl?.setMovementEnabled(!dcsOpen && !modalVisible && !coopVisible && !typing);
 }
 
 function openDcs(page = 'index') {
   dcsOpen = true;
+  sceneCtrl?.releaseMouseLook();
+  document.body.classList.add('dcs-open');
   const url = bridge.dcsUrl(page);
   if (!dcsFrame.src.endsWith(url)) dcsFrame.src = url;
   dcsOverlay.classList.remove('hidden');
   btnOpenDcs.classList.add('active');
   walkHint.classList.add('hidden');
-  dcsRoleEl.textContent = isCoopClient ? 'Crew view — host runs the plant' : coop.isConnected() ? 'Host' : '';
+  const r = ROLES[profile.role];
+  dcsRoleEl.textContent = isSolo() ? '' : `${r.short}${r.dcs ? '' : ' · VIEW ONLY'}${isCoopClient ? ' · host runs the plant' : ''}`;
   syncMovementLock();
   setTimeout(() => dcsFrame.focus(), 50);
 }
 
 function closeDcs() {
   dcsOpen = false;
+  document.body.classList.remove('dcs-open');
   dcsOverlay.classList.add('hidden');
   btnOpenDcs.classList.remove('active');
   dcsFrame.src = 'about:blank';   // unload: saves CPU/GPU, especially on phones
@@ -341,8 +369,14 @@ try {
     onSelectEquipment: (id) => showInspector(id),
     onOpenComputer: () => openDcs(),
     onEngineerModeChange: (active) => updateCamButtons(active),
+    onMouseLookChange: (on) => {
+      $('crosshair').classList.toggle('hidden', !on);
+      $('look-hint').classList.toggle('hidden', !on);
+      walkHint.classList.toggle('hidden', on || IS_TOUCH || dcsOpen);
+    },
     mobile: IS_TOUCH,
   });
+  sceneCtrl.setLocalLook(profile.role, profile.look);
 } catch (err) {
   console.error('3D scene init failed:', err);
   $('cdn-banner').classList.remove('hidden');
@@ -375,7 +409,8 @@ function showBriefingModal() {
   modalTag.textContent = 'SHIFT BRIEFING';
   modalTitle.textContent = s?.session?.title || 'CDU Unit 11 — normal operation';
   modalBody.textContent = s?.session?.brief || 'Unit lined out at design charge. Walk the plant, check the field equipment and keep the products on spec from the DCS.';
-  const steps = s?.proc ? CDU.PROCS[s.proc.id]?.steps || [] : [];
+  const steps = s?.proc ? [...(CDU.PROCS[s.proc.id]?.steps || [])] : [];
+  if (s?.session?.mode === 'startup') steps.splice(1, 0, ['FIELD: trace the crude line and open the block valves (tank outlet, P-6001 suction + discharge, FV-092 isolations) — the DCS cannot start P-6001 before this']);
   const items = steps.length
     ? steps.slice(0, 6).map((st, i) => `${i + 1}. ${st[0]}`).concat(steps.length > 6 ? [`… ${steps.length - 6} more steps — follow the step tracker in the DCS`] : [])
     : [
@@ -530,10 +565,17 @@ function updateProximityPrompt() {
   } else if (near.id === 'LAB-101') {
     text = `${near.inside ? 'Inside LAB-101' : 'LAB-101 door'} · [E] Take spot samples & read results`;
     action = 'lab';
+  } else if (near.kind === 'valve') {
+    const open = !!v?.fv?.[near.id];
+    const lbl = bridge.valveLabel(near.id);
+    text = fieldAllowed()
+      ? `${lbl} · ${open ? 'OPEN' : 'CLOSED'} · [E] ${open ? 'CLOSE' : 'OPEN'} valve`
+      : `${lbl} · ${open ? 'OPEN' : 'CLOSED'} · field operators / engineers operate valves`;
+    action = fieldAllowed() ? `valve:${near.id}` : '';
   } else if (near.kind === 'pump_lcs') {
     const running = v?.pumps[near.pump];
-    text = `P-6001${near.pump} local station · ${running ? 'RUNNING' : v?.dutyUnit === near.pump ? 'STOPPED (duty)' : 'STANDBY'} · [E] ${running ? 'STOP' : 'START'}`;
-    action = `lcs:${near.pump}`;
+    text = `P-6001${near.pump} local station · ${running ? 'RUNNING' : v?.dutyUnit === near.pump ? 'STOPPED (duty)' : 'STANDBY'} · ${fieldAllowed() ? `[E] ${running ? 'STOP' : 'START'}` : 'field crew only'}`;
+    action = fieldAllowed() ? `lcs:${near.pump}` : '';
   } else if (near.id === 'FV-092') {
     text = `FV-092 crude feed valve · PIC-011 OP ${fmt(s.ctl['PIC-011'].op, 0)} % · desalter ${fmt(s.p.Pd, 2)} kg/cm²g · [E] DCS`;
     action = 'dcs:preheat';
@@ -565,7 +607,14 @@ function triggerProximityAction() {
   const s = S();
   if (kind === 'dcs') openDcs(arg);
   else if (kind === 'inspect') showInspector(arg);
-  else if (kind === 'motor') fieldCmd({ type: 'motor', eq: arg, on: true }, `${CDU.EQ[arg].tag} start requested`);
+  else if (kind === 'motor') {
+    if (!fieldAllowed()) { fieldToast('Only field operators / engineers restart motors in the field.'); return; }
+    fieldCmd({ type: 'motor', eq: arg, on: true }, `${CDU.EQ[arg].tag} start requested`);
+  } else if (kind === 'valve') {
+    const open = !!bridge.view()?.fv?.[arg];
+    bridge.setValve(arg, !open);
+    fieldToast(`${bridge.valveLabel(arg)} ${open ? 'closing' : 'opening'}…`);
+  }
   else if (kind === 'lab') {
     fieldCmd({ type: 'spot' }, 'Spot samples taken — results below');
     showInspector('LAB-101');
@@ -575,6 +624,7 @@ function triggerProximityAction() {
     sceneCtrl?.pressPumpButton(arg, running ? 'stop' : 'start');
     if (running) fieldCmd({ type: 'motor', eq: 'P6001', on: false }, `P-6001${arg} STOP`);
     else if (s.eq.P6001) fieldToast(`P-6001${v.dutyUnit} is already running — stop it first`);
+    else if (s.fail.p6001Trip && v.fv.tripped === arg) fieldToast(`P-6001${arg} is tripped (out for repair) — start the standby P-6001${arg === 'A' ? 'B' : 'A'}`);
     else {
       bridge.setDuty(arg);
       fieldCmd({ type: 'motor', eq: 'P6001', on: true }, `P-6001${arg} START`);
@@ -632,7 +682,35 @@ function renderHud() {
     plantAlertEl.classList.add('hidden');
   }
   if (!inspectorToast.classList.contains('hidden') && inspLive.dataset.equip) inspLive.textContent = liveSummary(inspLive.dataset.equip);
+  renderLineup(s);
   updateProximityPrompt();
+}
+
+/** Field line-up checklist: trace the line tank → pump → FV-092 before starting P-6001. */
+function renderLineup(s) {
+  const panel = $('lineup-panel');
+  const v = bridge.view();
+  if (!v || dcsOpen) { panel.classList.add('hidden'); return; }
+  const ep = sceneCtrl?.getEngineerPosition();
+  const nearBay = ep && ep.x < -15 && ep.x > -46 && ep.z > -9 && ep.z < 10;
+  const show = !s.eq.P6001 && (v.lineupMissing.length > 0 || nearBay || s.session?.mode === 'startup');
+  if (!show && !(nearBay && v.lineupMissing.length)) { panel.classList.add('hidden'); return; }
+  const u = v.dutyUnit;
+  const f = v.fv;
+  const rows = [
+    ['Tank outlet XV-TKA or XV-TKB', f.TKA || f.TKB],
+    [`P-6001${u} suction HV-${u}1`, f[`SUC${u}`]],
+    [`P-6001${u} discharge HV-${u}2`, f[`DIS${u}`]],
+    ['FV-092 isolations HV-092A/B (or bypass C)', (f.FVIN && f.FVOUT) || f.FVBYP],
+  ];
+  const ready = v.lineupMissing.length === 0;
+  panel.classList.toggle('ready', ready);
+  panel.innerHTML = `<h4>${ready ? '✔ LINE-UP READY' : '⚠ P-6001 LINE-UP'} · duty P-6001${u}</h4>`
+    + rows.map(([n, ok]) => `<div class="lu"><span>${n}</span><span class="${ok ? 'ok' : 'no'}">${ok ? 'OPEN' : 'CLOSED'}</span></div>`).join('')
+    + `<p>${ready
+      ? (s.eq.P6001 ? 'Pump running.' : 'Field: start at the local station, or the board operator starts P-6001 from the DCS (Q) and sets PIC-011 / FV-092.')
+      : 'Field operator: walk the line and open the red valves (E). The DCS cannot start P-6001 until the line-up is complete.'}</p>`;
+  panel.classList.remove('hidden');
 }
 plantAlertEl.addEventListener('click', (e) => {
   const id = e.target?.dataset?.id;
@@ -672,20 +750,76 @@ $('btn-more').addEventListener('click', () => document.querySelector('.topbar').
 
 btnCoop.addEventListener('click', () => { coopOverlay.classList.toggle('hidden'); syncMovementLock(); });
 $('coop-close').addEventListener('click', () => { coopOverlay.classList.add('hidden'); syncMovementLock(); });
-$('btn-coop-host').addEventListener('click', async () => {
-  await coop.join({ name: coopNameInput.value.trim() || 'Operator', role: coopRoleSelect.value });
+async function joinRoom(room) {
+  const err = $('coop-error');
+  err.classList.add('hidden');
+  profile.name = coopNameInput.value.trim() || 'Operator';
+  saveProfile(profile);
+  try {
+    await coop.join({ room, name: profile.name, roleKey: profile.role, look: profile.look });
+  } catch (e) {
+    err.textContent = `${e.message} Pick another role with “Choose role & look”.`;
+    err.classList.remove('hidden');
+    return;
+  }
   coopOverlay.classList.add('hidden');
   modalOverlay.classList.add('hidden');
   syncMovementLock();
-});
-$('btn-coop-join').addEventListener('click', async () => {
+}
+coopNameInput.value = profile.name;
+$('btn-coop-host').addEventListener('click', () => joinRoom(''));
+$('btn-coop-join').addEventListener('click', () => {
   const code = coopRoomInput.value.trim().toUpperCase();
-  if (!code) return;
-  await coop.join({ room: code, name: coopNameInput.value.trim() || 'Operator', role: coopRoleSelect.value });
-  coopOverlay.classList.add('hidden');
-  modalOverlay.classList.add('hidden');
-  syncMovementLock();
+  if (code) joinRoom(code);
 });
+$('btn-coop-character').addEventListener('click', () => openCrewPicker());
+
+// ---- Role & character picker ----
+const crewOverlay = $('crew-overlay');
+function renderCrewPicker() {
+  const slots = coop.getSession()?.slots;
+  $('role-grid').innerHTML = ROLE_KEYS.map((k) => {
+    const r = ROLES[k];
+    const used = slots?.[k]?.used ?? 0;
+    const mine = profile.role === k;
+    const full = slots && !mine && used >= r.max;
+    return `<button class="role-card${mine ? ' active' : ''}${full ? ' full' : ''}" data-role="${k}" ${full ? 'disabled' : ''}>
+      <span class="slots">${slots ? `${used}/${r.max}` : `${r.max} seats`}</span>
+      <b><i style="background:${r.outfit.helmet}"></i>${escapeHtml(r.label)}</b><small>${escapeHtml(r.desc)}</small></button>`;
+  }).join('');
+  $('sw-skin').innerHTML = SKIN_TONES.map((c, i) => `<span class="swatch${profile.look.skin === i ? ' active' : ''}" data-skin="${i}" style="background:${c}"></span>`).join('');
+  $('sw-hair').innerHTML = HAIR_COLORS.map((c, i) => `<span class="swatch${profile.look.hairColor === i ? ' active' : ''}" data-hc="${i}" style="background:${c}"></span>`).join('');
+  $('sel-hair').innerHTML = Object.entries(HAIR_STYLES).map(([k, n]) => `<option value="${k}"${profile.look.hair === k ? ' selected' : ''}>${n}</option>`).join('');
+  $('sel-build').innerHTML = Object.entries(BUILDS).map(([k, n]) => `<option value="${k}"${profile.look.build === k ? ' selected' : ''}>${n}</option>`).join('');
+  $('crew-role-label').textContent = ROLES[profile.role].short;
+}
+function applyProfile() {
+  saveProfile(profile);
+  sceneCtrl?.setLocalLook(profile.role, profile.look);
+  coop.updateProfile({ roleKey: profile.role, look: profile.look });
+  renderCrewPicker();
+}
+function openCrewPicker() {
+  sceneCtrl?.releaseMouseLook();
+  renderCrewPicker();
+  crewOverlay.classList.remove('hidden');
+  syncMovementLock();
+}
+$('role-grid').addEventListener('click', (e) => {
+  const b = e.target.closest('[data-role]');
+  if (!b || b.disabled) return;
+  profile.role = b.dataset.role;
+  applyProfile();
+});
+$('sw-skin').addEventListener('click', (e) => { const i = e.target.dataset.skin; if (i != null) { profile.look.skin = Number(i); applyProfile(); } });
+$('sw-hair').addEventListener('click', (e) => { const i = e.target.dataset.hc; if (i != null) { profile.look.hairColor = Number(i); applyProfile(); } });
+$('sel-hair').addEventListener('change', (e) => { profile.look.hair = e.target.value; applyProfile(); });
+$('sel-build').addEventListener('change', (e) => { profile.look.build = e.target.value; applyProfile(); });
+const closeCrew = () => { crewOverlay.classList.add('hidden'); syncMovementLock(); };
+$('crew-close').addEventListener('click', closeCrew);
+$('crew-done').addEventListener('click', closeCrew);
+$('btn-crew').addEventListener('click', () => openCrewPicker());
+renderCrewPicker();
 $('btn-coop-leave').addEventListener('click', () => coop.leave());
 $('btn-coop-copy').addEventListener('click', async (e) => {
   const room = coop.getSession()?.room;
@@ -716,12 +850,13 @@ window.addEventListener('keydown', (e) => {
     return;
   }
   if (e.code === 'KeyQ' && !e.repeat && !e.ctrlKey && !e.metaKey) {
-    if (!coopOverlay.classList.contains('hidden')) return;
+    if (!coopOverlay.classList.contains('hidden') || !$('crew-overlay').classList.contains('hidden')) return;
     toggleDcs();
     return;
   }
   if (e.code === 'Escape') {
     if (!coopOverlay.classList.contains('hidden')) { coopOverlay.classList.add('hidden'); syncMovementLock(); return; }
+    if (!$('crew-overlay').classList.contains('hidden')) { closeCrew(); return; }
     if (dcsOpen) { closeDcs(); return; }
     inspectorToast.classList.add('hidden');
   }

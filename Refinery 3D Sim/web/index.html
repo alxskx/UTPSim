@@ -46,6 +46,7 @@
       <div class="score-pill" title="Products on-spec this session">On-spec: <strong id="top-score-val">100</strong>%</div>
       <button class="btn btn-primary" id="btn-open-dcs" title="Open the CDU DCS (Q)">🖥 DCS [Q]</button>
       <button class="btn" id="btn-coop" title="Co-op crew &amp; radio">🤝 Co-op</button>
+      <button class="btn" id="btn-crew" title="Choose your role and character">👷 <span id="crew-role-label">Field Op</span></button>
       <button class="btn optional" id="btn-time" title="Plant clock (24 h in 20 min) — click +4 h">☀ 08:00</button>
       <button class="btn optional" id="btn-labels" title="Show / hide 3D equipment tags">Tags</button>
       <button class="btn optional" id="btn-sound" title="Alarm horn on / off">Sound: Off</button>
@@ -70,7 +71,7 @@
   <!-- Proximity prompt & controls hint -->
   <button id="proximity-hint" class="proximity-hint hidden"></button>
   <div id="walk-hint" class="walk-hint">
-    <strong>WASD</strong> walk · <strong>Shift</strong> run · <strong>Drag</strong> look · <strong>Scroll</strong> zoom · <strong>E</strong> use · <strong>Q</strong> DCS · <strong>Enter</strong> chat · hold <strong>Tab</strong> radio
+    <strong>Click</strong> view = mouse-look · <strong>WASD</strong> walk · <strong>Shift</strong> run · <strong>Scroll</strong> zoom · <strong>E</strong> use · <strong>Q</strong> DCS · <strong>Enter</strong> chat · hold <strong>Tab</strong> radio
   </div>
 
   <!-- Alert banner (SIS trips, PSV lifts …) -->
@@ -143,15 +144,11 @@
           <label>Operator Name
             <input type="text" id="coop-name" value="Engineer" maxlength="24" />
           </label>
-          <label>Shift Role
-            <select id="coop-role">
-              <option value="Board Operator (CR-101)">Board Operator (CR-101)</option>
-              <option value="Field Operator (Plant)" selected>Field Operator (Plant)</option>
-              <option value="Shift Supervisor">Shift Supervisor</option>
-              <option value="HSE / Lab Engineer">HSE / Lab Engineer</option>
-            </select>
+          <label>Your role / character
+            <button class="btn" id="btn-coop-character" type="button">👷 Choose role &amp; look…</button>
           </label>
         </div>
+        <div class="coop-error hidden" id="coop-error"></div>
         <div class="coop-join-row">
           <button class="btn btn-primary" id="btn-coop-host">Host New Shift Room</button>
           <span class="coop-or">or</span>
@@ -177,6 +174,33 @@
       <div class="modal-note">The host runs the CDU plant (sessions, drills, speed). Everyone else sees the same plant live in 3D and in the DCS, and can operate it; instructor actions stay with the host.</div>
     </div>
   </div>
+
+  <!-- Role & character picker -->
+  <div id="crew-overlay" class="modal-overlay hidden">
+    <div class="modal-card crew-card">
+      <div class="coop-head">
+        <div>
+          <div class="modal-tag">CREW · 7 SEATS</div>
+          <h2>Choose your role &amp; character</h2>
+        </div>
+        <button class="btn-mini" id="crew-close">✕</button>
+      </div>
+      <div class="role-grid" id="role-grid"></div>
+      <div class="look-grid">
+        <div class="look-row"><span>Skin tone</span><div class="swatches" id="sw-skin"></div></div>
+        <div class="look-row"><span>Hair</span><select id="sel-hair"></select></div>
+        <div class="look-row"><span>Hair colour</span><div class="swatches" id="sw-hair"></div></div>
+        <div class="look-row"><span>Build</span><select id="sel-build"></select></div>
+      </div>
+      <div class="modal-note">Your character updates live in the plant behind this window. In co-op each role has its own job: board operators run the DCS, field operators work the valves and pumps, engineers do both, the HSE officer watches safety and can trip the ESD.</div>
+      <div class="modal-actions"><button class="btn btn-primary" id="crew-done">Done</button></div>
+    </div>
+  </div>
+
+  <!-- Field line-up checklist (shown while P-6001 is lined up wrong / stopped) -->
+  <div id="lineup-panel" class="lineup-panel hidden"></div>
+  <div id="crosshair" class="crosshair hidden"></div>
+  <div id="look-hint" class="look-hint hidden">Mouse-look on · <b>Esc</b> to free the cursor · click = select what is under the cross</div>
 
   <!-- Briefing modal -->
   <div id="modal-overlay" class="modal-overlay">

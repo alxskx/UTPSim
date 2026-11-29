@@ -12,6 +12,7 @@ export function createCoopClient({
   onChatUpdate,
   onStatusChange,
   onVoiceClips,
+  onProfileError,
 } = {}) {
   let session = null; // { room, playerId, callsign, color, isHost, players, chat }
   let syncTimer = null;
@@ -19,8 +20,10 @@ export function createCoopClient({
   let syncTick = 0;
   let lastRevApplied = -1;
   let lastVoiceId = 0;
+  let lastChatId = -1;
   const actionQueue = [];
   const chatQueue = [];
+  let pendingProfile = null;
 
   async function postJson(url, body) {
     const resp = await fetch(url, {
@@ -60,12 +63,18 @@ export function createCoopClient({
         playerId: session.playerId,
         pose: getPose ? getPose() : { x: 4, z: 12, rotY: 3.14, moving: false },
         voiceSince: lastVoiceId,
+        knownRev: lastRevApplied,
+        chatLatest: lastChatId,
       };
       if (session.isHost && syncTick % 2 === 1 && getSimSnapshot) {
         payload.simSnapshot = getSimSnapshot();
       }
       if (!session.isHost && actionQueue.length > 0) {
         payload.actions = actionQueue.splice(0, actionQueue.length);
+      }
+      if (pendingProfile) {
+        payload.profile = pendingProfile;
+        pendingProfile = null;
       }
       if (chatQueue.length > 0) {
         payload.chatOut = chatQueue.splice(0, chatQueue.length);
@@ -74,7 +83,13 @@ export function createCoopClient({
       const data = await postJson('/api/coop/sync', payload);
       session.isHost = Boolean(data.isHost);
       session.players = data.players || [];
-      session.chat = data.chat || [];
+      session.slots = data.slots || session.slots;
+      if (data.profileError) onProfileError?.(data.profileError);
+      const chatChanged = Array.isArray(data.chat);
+      if (chatChanged) {
+        session.chat = data.chat;
+        lastChatId = Number(data.chatLatest ?? -1);
+      }
 
       if (session.isHost && Array.isArray(data.pendingActions) && data.pendingActions.length > 0) {
         onHostActions?.(data.pendingActions);
@@ -91,7 +106,7 @@ export function createCoopClient({
       if (typeof data.voiceLatestId === 'number') lastVoiceId = Math.max(lastVoiceId, data.voiceLatestId);
 
       onRemotePlayers?.(session.players, session.playerId);
-      onChatUpdate?.(session.chat);
+      if (chatChanged) onChatUpdate?.(session.chat);
       emitStatus();
     } catch (err) {
       console.warn('Co-op sync error:', err);
@@ -100,11 +115,18 @@ export function createCoopClient({
     }
   }
 
-  async function join({ room = '', name = 'Operator', role = 'Field Operator' } = {}) {
+  async function join({ room = '', name = 'Operator', roleKey = 'field', look = null } = {}) {
     if (session) await leave();
-    const data = await postJson('/api/coop/join', { room, name, role });
+    const resp = await fetch('/api/coop/join', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ room, name, roleKey, look }),
+    });
+    const data = await resp.json().catch(() => ({}));
+    if (!resp.ok) throw new Error(data.error || `HTTP ${resp.status}`);
     lastRevApplied = -1;
     lastVoiceId = Number(data.voiceLatestId || 0);
+    lastChatId = -1;
     session = {
       room: data.room,
       playerId: data.playerId,
@@ -112,6 +134,7 @@ export function createCoopClient({
       color: data.color,
       isHost: Boolean(data.isHost),
       players: data.players || [],
+      slots: data.slots || null,
       chat: data.chat || [],
     };
     if (!session.isHost && data.simSnapshot) {
@@ -201,6 +224,7 @@ export function createCoopClient({
     sendAction,
     sendChat,
     sendVoice,
+    updateProfile: (p) => { if (session) { pendingProfile = p; void doSync(); } },
     isConnected: () => Boolean(session),
     isHost: () => Boolean(session?.isHost),
     getSession: () => session,

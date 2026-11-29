@@ -68,6 +68,53 @@ export async function createCduBridge() {
 
   for (const src of SCRIPTS) await loadScript(DCS_BASE + src);
   const CDU = window.CDU;
+
+  // ---- field valves (3D plant) stored in the CDU state so DCS, 3D and co-op all agree ----
+  const FV = {
+    TKA: 'TK-6001A outlet valve XV-TKA', TKB: 'TK-6001B outlet valve XV-TKB',
+    SUCA: 'P-6001A suction HV-A1', DISA: 'P-6001A discharge HV-A2',
+    SUCB: 'P-6001B suction HV-B1', DISB: 'P-6001B discharge HV-B2',
+    FVIN: 'FV-092 upstream isolation HV-092A', FVOUT: 'FV-092 downstream isolation HV-092B', FVBYP: 'FV-092 bypass HV-092C',
+  };
+  function ensureFv(S) {
+    if (S.fv) return S.fv;
+    const lined = !!S.eq.P6001 || (S.p && S.p.F > 50);
+    S.fv = {
+      TKA: lined, TKB: lined, SUCA: lined, DISA: lined, SUCB: lined, DISB: lined,
+      FVIN: lined, FVOUT: lined, FVBYP: false, duty: 'A', bad: 0,
+    };
+    return S.fv;
+  }
+  /** Which valves on the path tank → duty pump → FV-092 are still closed. */
+  function lineupMissing(S, unit) {
+    const f = ensureFv(S);
+    const u = unit || f.duty || 'A';
+    const miss = [];
+    if (!f.TKA && !f.TKB) miss.push('tank outlet (XV-TKA or XV-TKB)');
+    if (!f[`SUC${u}`]) miss.push(FV[`SUC${u}`]);
+    if (!f[`DIS${u}`]) miss.push(FV[`DIS${u}`]);
+    if (!((f.FVIN && f.FVOUT) || f.FVBYP)) miss.push('FV-092 isolations (HV-092A + HV-092B) or bypass HV-092C');
+    return miss;
+  }
+  CDU.permitHook = (S, eq) => {
+    if (eq !== 'P6001') return '';
+    const miss = lineupMissing(S);
+    return miss.length ? `field line-up incomplete for P-6001${ensureFv(S).duty} — closed: ${miss.join(', ')}` : '';
+  };
+  CDU.execHook = (S, c, L) => {
+    if (c.type !== 'fieldValve') return;
+    const f = ensureFv(S);
+    if (c.k === 'duty') {
+      if (c.v === 'A' || c.v === 'B') { f.duty = c.v; L(`P-6001${c.v} selected as duty pump`); }
+      return;
+    }
+    if (!(c.k in FV)) return;
+    f[c.k] = !!c.open;
+    L(`${FV[c.k]} ${c.open ? 'OPENED' : 'CLOSED'} in the field`);
+  };
+  let roleFilter = null;
+  CDU.cmdFilter = (c) => (roleFilter ? roleFilter(c) : true);
+
   CDU.start();
 
   // ---- co-op roles ----
@@ -109,27 +156,52 @@ export async function createCduBridge() {
       const q = JSON.parse(localStorage.getItem(K.QKEY) || '[]');
       if (q.length) {
         localStorage.setItem(K.QKEY, '[]');
-        for (const c of q) CDU.cmd(c);
+        for (const c of q) { if (!CDU.cmdFilter || CDU.cmdFilter(c)) CDU.cmd(c); }
       }
     } catch {
       // storage unavailable: DCS iframe will run its own copy
     }
   }, 400);
 
+  // Plant owner (solo / host): broken line-up trips a running P-6001; spare start swaps duty
+  let lastFailP = false;
+  setInterval(() => {
+    const rt = CDU.rt;
+    const S = rt.S;
+    if (!S || rt.remote || !rt.leader || S.frozen) return;
+    const f = ensureFv(S);
+    if (!lastFailP && S.fail.p6001Trip) f.tripped = f.duty;
+    if (lastFailP && !S.fail.p6001Trip && S.eq.P6001 && f.duty === f.tripped) {
+      f.duty = f.duty === 'A' ? 'B' : 'A';      // DCS START after a trip brings in the spare
+      CDU.log(S, 'FIELD', `Standby P-6001${f.duty} now in service`);
+    }
+    if (!S.fail.p6001Trip) f.tripped = null;
+    lastFailP = !!S.fail.p6001Trip;
+    if (S.eq.P6001 && lineupMissing(S).length) {
+      f.bad = (f.bad || 0) + 1;
+      if (f.bad === 1) CDU.log(S, 'FIELD', `P-6001${f.duty} running against a closed valve — ${lineupMissing(S).join(', ')}`);
+      if (f.bad >= 8) {
+        f.bad = 0;
+        CDU.tripEq(S, 'P6001', `P-6001${f.duty} tripped on low flow / high vibration: running dead-headed or without suction (field valve closed).`);
+        CDU.alert(S, 'trip', 'P-6001', `P-6001${f.duty} TRIPPED`, `Pump ran against a closed block valve: ${lineupMissing(S).join(', ')}. Re-open the line-up before restarting.`);
+      }
+    } else {
+      f.bad = 0;
+    }
+  }, 1000);
+
   function attachCoop(coop) {
     sendCmd = (cmd) => coop.sendAction('cdu', cmd);
   }
 
   // ---- derived values for the 3D plant ----
-  let dutyUnit = 'A';
-  let lastP6001 = null;
   function view() {
     const S = CDU.rt.S;
     if (!S || !S.p) return null;
     const p = S.p;
     const eq = S.eq;
-    if (lastP6001 === true && !eq.P6001 && S.trip && S.trip.P6001 && S.fail.p6001Trip) dutyUnit = dutyUnit === 'A' ? 'B' : 'A';
-    lastP6001 = eq.P6001;
+    const fv = ensureFv(S);
+    const dutyUnit = fv.duty || 'A';
     const active = (S.alarms || []).filter((a) => a.active);
     const pageAlarm = (pg) => active.filter((a) => a.page === pg);
     const fract = pageAlarm('fract');
@@ -158,6 +230,8 @@ export async function createCduBridge() {
         P6001: eq.P6001, P1101: eq.P1101, E1111: eq.E1111, P1110: eq.P1110, B1101: eq.B1101, MAIN: !S.fail.power,
       },
       lpSteamBar: p.lpP,
+      fv,
+      lineupMissing: lineupMissing(S),
     };
   }
 
@@ -200,7 +274,10 @@ export async function createCduBridge() {
     setNames: (map) => { names = map || {}; },
     sessionOptions,
     startSession,
-    setDuty: (unit) => { if (unit === 'A' || unit === 'B') dutyUnit = unit; },
+    setDuty: (unit) => { if (unit === 'A' || unit === 'B') CDU.cmd({ type: 'fieldValve', k: 'duty', v: unit, src: 'FIELD' }); },
+    setValve: (k, open) => CDU.cmd({ type: 'fieldValve', k, open: !!open, src: 'FIELD' }),
+    valveLabel: (k) => FV[k] || k,
+    setRoleFilter: (fn) => { roleFilter = fn; },
     currentSessionValue,
     dcsUrl: (page = 'index') => `${DCS_BASE}${page === 'index' ? 'index' : page}.html`,
   };

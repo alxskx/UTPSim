@@ -8,6 +8,7 @@
  * Forward is +Z, up is +Y.
  */
 import * as THREE from 'three';
+import { ROLES, SKIN_TONES, HAIR_COLORS, sanitizeLook } from './roles.js';
 
 let M = null;
 function materials() {
@@ -46,14 +47,43 @@ function mesh(geo, mat, x = 0, y = 0, z = 0) {
 }
 const capsule = (r, len, mat, x, y, z, seg = 10) => mesh(new THREE.CapsuleGeometry(r, len, 4, seg), mat, x, y, z);
 const sphere = (r, mat, x, y, z, seg = 14) => mesh(new THREE.SphereGeometry(r, seg, Math.max(6, seg >> 1)), mat, x, y, z);
+const matCache = new Map();
+function tinted(kind, color) {
+  const key = `${kind}|${color}`;
+  if (matCache.has(key)) return matCache.get(key);
+  let m;
+  if (kind === 'vest') m = new THREE.MeshStandardMaterial({ color, roughness: 0.55, emissive: color, emissiveIntensity: 0.12, side: THREE.DoubleSide });
+  else if (kind === 'skin') m = new THREE.MeshStandardMaterial({ color, roughness: 0.62 });
+  else if (kind === 'hair') m = new THREE.MeshStandardMaterial({ color, roughness: 0.9 });
+  else m = new THREE.MeshStandardMaterial({ color, roughness: 0.78 });
+  matCache.set(key, m);
+  return m;
+}
+function vestTextMat(color, text) {
+  const key = `vtext|${color}|${text}`;
+  if (matCache.has(key)) return matCache.get(key);
+  const c = document.createElement('canvas');
+  c.width = 512; c.height = 128;
+  const ctx = c.getContext('2d');
+  ctx.fillStyle = color; ctx.fillRect(0, 0, 512, 128);
+  ctx.fillStyle = '#ffffff'; ctx.font = 'bold 54px Arial'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+  // text centred on the back (u = 0.5 faces -Z on a cylinder)
+  ctx.fillText(text, 256, 66);
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  const m = new THREE.MeshStandardMaterial({ map: tex, roughness: 0.55, side: THREE.DoubleSide });
+  matCache.set(key, m);
+  return m;
+}
+
 const band = (r, h, mat, y, sz = 1) => {
   const m = mesh(new THREE.CylinderGeometry(r, r, h, 16, 1, true), mat, 0, y, 0);
   m.scale.z = sz;
   return m;
 };
 
-function buildLeg(side) {
-  const m = materials();
+function buildLeg(side, suit) {
+  const m = { ...materials(), coverall: suit };
   const hip = new THREE.Group();
   hip.position.set(side * 0.1, 0.95, 0);
   hip.add(capsule(0.085, 0.3, m.coverall, 0, -0.22, 0));
@@ -75,8 +105,8 @@ function buildLeg(side) {
   return { hip, knee, ankle };
 }
 
-function buildArm(side, extra) {
-  const m = materials();
+function buildArm(side, extra, suit, glove) {
+  const m = { ...materials(), coverall: suit, glove: glove || materials().glove };
   const shoulder = new THREE.Group();
   shoulder.position.set(side * 0.225, 0.43, 0);
   shoulder.rotation.z = side * 0.08;
@@ -104,8 +134,16 @@ function buildArm(side, extra) {
 /**
  * @param {{ helmetHex?: string, ringHex?: string, withTablet?: boolean }} opts
  */
-export function buildEngineerAvatar({ helmetHex = '#facc15', ringHex = '#0284c7', withTablet = true } = {}) {
-  const m = materials();
+export function buildEngineerAvatar({ helmetHex = null, ringHex = '#0284c7', withTablet = true, role = 'field', look = null } = {}) {
+  const base = materials();
+  const lk = sanitizeLook(look);
+  const outfit = (ROLES[role] || ROLES.field).outfit;
+  const suit = tinted('suit', outfit.coverall);
+  const m = { ...base, coverall: suit, skin: tinted('skin', SKIN_TONES[lk.skin]), hair: tinted('hair', HAIR_COLORS[lk.hairColor]) };
+  m.lip = tinted('skin', new THREE.Color(SKIN_TONES[lk.skin]).multiplyScalar(0.78).getStyle());
+  m.vest = outfit.vest ? tinted('vest', outfit.vest) : null;
+  helmetHex = helmetHex || outfit.helmet;
+  const slim = lk.build === 'f';
   const group = new THREE.Group();
 
   const ringMat = new THREE.MeshBasicMaterial({ color: ringHex, transparent: true, opacity: 0.7, side: THREE.DoubleSide, depthWrite: false });
@@ -127,8 +165,9 @@ export function buildEngineerAvatar({ helmetHex = '#facc15', ringHex = '#0284c7'
   body.add(belt);
   body.add(mesh(new THREE.BoxGeometry(0.06, 0.045, 0.02), m.buckle, 0, 1.06, 0.137));
 
-  const legL = buildLeg(-1);
-  const legR = buildLeg(1);
+  const legL = buildLeg(-1, suit);
+  const legR = buildLeg(1, suit);
+  if (slim) for (const leg of [legL, legR]) leg.hip.position.x *= 0.92;
   body.add(legL.hip, legR.hip);
 
   // Spine / torso
@@ -136,18 +175,33 @@ export function buildEngineerAvatar({ helmetHex = '#facc15', ringHex = '#0284c7'
   spine.position.y = 1.06;
   body.add(spine);
   const chest = capsule(0.165, 0.3, m.coverall, 0, 0.27, 0, 14);
-  chest.scale.set(1.18, 1, 0.74);
+  chest.scale.set(slim ? 1.04 : 1.18, 1, slim ? 0.72 : 0.74);
   spine.add(chest);
-  const vest = mesh(new THREE.CylinderGeometry(0.205, 0.198, 0.38, 22, 1, true), m.vest, 0, 0.25, 0);
-  vest.scale.z = 0.76;
-  spine.add(vest);
-  for (const y of [0.15, 0.31]) {
-    const s = band(0.208, 0.035, m.reflective, y, 0.765);
-    spine.add(s);
-  }
-  for (const sx of [-0.1, 0.1]) {
-    const strap = mesh(new THREE.BoxGeometry(0.05, 0.16, 0.25), m.vest, sx, 0.47, 0);
-    spine.add(strap);
+  if (m.vest) {
+    const vest = mesh(new THREE.CylinderGeometry(0.205, 0.198, 0.38, 22, 1, true), m.vest, 0, 0.25, 0);
+    vest.scale.set(slim ? 0.9 : 1, 1, 0.76);
+    spine.add(vest);
+    for (const y of [0.15, 0.31]) {
+      const s = band(0.208, 0.035, m.reflective, y, 0.765);
+      s.scale.x = slim ? 0.9 : 1;
+      spine.add(s);
+    }
+    for (const sx of [-0.1, 0.1]) {
+      const strap = mesh(new THREE.BoxGeometry(0.05, 0.16, 0.25), m.vest, sx * (slim ? 0.9 : 1), 0.47, 0);
+      spine.add(strap);
+    }
+    if (outfit.vestText) {
+      // "SAFETY" printed on the back panel
+      const back = mesh(new THREE.CylinderGeometry(0.209, 0.209, 0.11, 22, 1, true, Math.PI - 0.8, 1.6), vestTextMat(outfit.vest, outfit.vestText), 0, 0.235, 0);
+      back.scale.set(slim ? 0.9 : 1, 1, 0.77);
+      spine.add(back);
+    }
+  } else {
+    // Board operator: shirt collar + ID lanyard instead of a vest
+    const collar = mesh(new THREE.TorusGeometry(0.07, 0.018, 6, 16), m.coverall, 0, 0.47, 0.01);
+    collar.rotation.x = Math.PI / 2;
+    spine.add(collar);
+    spine.add(mesh(new THREE.BoxGeometry(0.05, 0.07, 0.01), m.white || base.eyeWhite, 0, 0.3, 0.135));
   }
   // Radio & gas detector clipped to the vest
   const chestRadio = mesh(new THREE.BoxGeometry(0.05, 0.11, 0.03), m.radio, -0.1, 0.36, 0.145);
@@ -181,9 +235,18 @@ export function buildEngineerAvatar({ helmetHex = '#facc15', ringHex = '#0284c7'
   head.add(nose);
   head.add(mesh(new THREE.BoxGeometry(0.035, 0.008, 0.01), m.lip, 0, 0.035, 0.1));
   head.add(mesh(new THREE.BoxGeometry(0.18, 0.04, 0.012), m.glasses, 0, 0.09, 0.104));
-  const hair = sphere(0.11, m.hair, 0, 0.09, -0.012, 16);
-  hair.scale.set(0.93, 0.9, 1.0);
-  head.add(hair);
+  if (lk.hair !== 'bald') {
+    const hair = sphere(0.11, m.hair, 0, 0.09, -0.012, 16);
+    hair.scale.set(0.93, 0.9, 1.0);
+    head.add(hair);
+  }
+  if (lk.hair === 'long') {
+    const tail = capsule(0.035, 0.16, m.hair, 0, 0.0, -0.11, 8);
+    tail.rotation.x = 0.35;
+    head.add(tail);
+  } else if (lk.hair === 'bun') {
+    head.add(sphere(0.045, m.hair, 0, 0.07, -0.115, 10));
+  }
   // Hard hat
   const helmetMat = new THREE.MeshStandardMaterial({ color: helmetHex, roughness: 0.32, metalness: 0.05 });
   const dome = mesh(new THREE.SphereGeometry(0.128, 20, 10, 0, Math.PI * 2, 0, Math.PI / 2), helmetMat, 0, 0.125, 0);
@@ -200,7 +263,7 @@ export function buildEngineerAvatar({ helmetHex = '#facc15', ringHex = '#0284c7'
   // Arms (right hand carries a tablet, left hand gets a radio while talking)
   const handRadio = mesh(new THREE.BoxGeometry(0.045, 0.1, 0.03), m.radio, 0.0, -0.06, 0.04);
   handRadio.visible = false;
-  const armL = buildArm(-1, (wrist) => wrist.add(handRadio));
+  const armL = buildArm(-1, (wrist) => wrist.add(handRadio), suit, role === 'board' ? m.skin : null);
   const armR = buildArm(1, (wrist) => {
     if (!withTablet) return;
     const tab = mesh(new THREE.BoxGeometry(0.15, 0.2, 0.012), m.tablet, -0.02, -0.08, 0.05);
@@ -208,7 +271,11 @@ export function buildEngineerAvatar({ helmetHex = '#facc15', ringHex = '#0284c7'
     const scr = mesh(new THREE.PlaneGeometry(0.13, 0.17), m.screen, 0, 0, 0.007);
     tab.add(scr);
     wrist.add(tab);
-  });
+  }, suit, role === 'board' ? m.skin : null);
+  if (slim) {
+    armL.shoulder.position.x *= 0.9;
+    armR.shoulder.position.x *= 0.9;
+  }
   spine.add(armL.shoulder, armR.shoulder);
 
   const joints = {
@@ -218,10 +285,12 @@ export function buildEngineerAvatar({ helmetHex = '#facc15', ringHex = '#0284c7'
     shoulderR: armR.shoulder, elbowR: armR.elbow,
     spine, head,
   };
+  if (slim) body.scale.setScalar(0.96);
   return {
     group,
     body,
     joints,
+    lookKey: `${role}|${JSON.stringify(lk)}|${helmetHex}`,
     ringMat,
     helmetMat,
     handRadio,

@@ -24,6 +24,10 @@ MAX_VOICE_B64 = 240000  # ~15 s of Opus audio
 VOICE_KEEP_SEC = 60.0
 VOICE_MIME_PREFIXES = ("audio/webm", "audio/ogg", "audio/mp4", "audio/mpeg", "audio/aac")
 
+ROLE_LIMITS = {"board": 2, "field": 2, "engineer": 2, "hse": 1}
+ROLE_LABELS = {"board": "Board Operator", "field": "Field Operator", "engineer": "Process Engineer", "hse": "HSE / Safety Officer"}
+MAX_PLAYERS = sum(ROLE_LIMITS.values())  # 7
+
 COOP_LOCK = threading.Lock()
 COOP_ROOMS: dict[str, dict] = {}
 
@@ -77,6 +81,29 @@ def _add_chat_locked(room: dict, now: float, sender: str, callsign: str, text: s
     room["chat"] = room["chat"][-40:]
 
 
+def _clean_look(look) -> dict:
+    """Character look chosen by the player (validated, small ints / short keys only)."""
+    out = {"skin": 1, "hair": "short", "hairColor": 0, "build": "m"}
+    if isinstance(look, dict):
+        if isinstance(look.get("skin"), int) and 0 <= look["skin"] < 5:
+            out["skin"] = look["skin"]
+        if look.get("hair") in ("short", "long", "bun", "bald"):
+            out["hair"] = look["hair"]
+        if isinstance(look.get("hairColor"), int) and 0 <= look["hairColor"] < 5:
+            out["hairColor"] = look["hairColor"]
+        if look.get("build") in ("m", "f"):
+            out["build"] = look["build"]
+    return out
+
+
+def _role_count(room: dict, role_key: str, exclude: str | None = None) -> int:
+    return sum(1 for pid, p in room["players"].items() if p.get("roleKey") == role_key and pid != exclude)
+
+
+def _role_slots(room: dict) -> dict:
+    return {k: {"max": v, "used": _role_count(room, k)} for k, v in ROLE_LIMITS.items()}
+
+
 def _public_players(room: dict) -> list[dict]:
     return [
         {
@@ -84,6 +111,8 @@ def _public_players(room: dict) -> list[dict]:
             "callsign": p["callsign"],
             "name": p["name"],
             "role": p["role"],
+            "roleKey": p.get("roleKey", "field"),
+            "look": p.get("look"),
             "color": p["color"],
             "isHost": p["playerId"] == room["hostId"],
             "pose": p["pose"],
@@ -97,7 +126,11 @@ def coop_join(payload: dict) -> tuple[int, dict]:
     raw_code = str(payload.get("room") or "").strip().upper()
     code = "".join(ch for ch in raw_code if ch.isalnum())[:8]
     name = str(payload.get("name") or "Operator").strip()[:24] or "Operator"
-    role = str(payload.get("role") or "Field Operator").strip()[:32] or "Field Operator"
+    role_key = str(payload.get("roleKey") or "field")
+    if role_key not in ROLE_LIMITS:
+        role_key = "field"
+    role = ROLE_LABELS[role_key]
+    look = _clean_look(payload.get("look"))
 
     with COOP_LOCK:
         _prune_rooms_locked(now)
@@ -122,6 +155,11 @@ def coop_join(payload: dict) -> tuple[int, dict]:
             COOP_ROOMS[code] = room
             _add_chat_locked(room, now, "SYSTEM", "SYS", f"Co-op Shift Room {code} opened.")
 
+        if len(room["players"]) >= MAX_PLAYERS:
+            return 409, {"error": f"Room {code} is full ({MAX_PLAYERS} crew).", "slots": _role_slots(room)}
+        if _role_count(room, role_key) >= ROLE_LIMITS[role_key]:
+            return 409, {"error": f"All {ROLE_LABELS[role_key]} seats are taken in room {code}.", "slots": _role_slots(room)}
+
         seat = room["nextSeat"]
         room["nextSeat"] += 1
         player_id = secrets.token_hex(8)
@@ -135,6 +173,8 @@ def coop_join(payload: dict) -> tuple[int, dict]:
             "callsign": callsign,
             "name": name,
             "role": role,
+            "roleKey": role_key,
+            "look": look,
             "color": color,
             "lastSeen": now,
             "pose": {"x": 4.0, "z": 12.0, "rotY": 3.14, "moving": False, "talking": False, "activeRoom": None},
@@ -152,6 +192,7 @@ def coop_join(payload: dict) -> tuple[int, dict]:
             "rev": room["rev"],
             "simSnapshot": room["simSnapshot"],
             "players": _public_players(room),
+            "slots": _role_slots(room),
             "chat": room["chat"],
             "voiceLatestId": room.get("nextVoiceId", 0),
         }
@@ -182,6 +223,21 @@ def coop_sync(payload: dict) -> tuple[int, dict]:
                 "talking": bool(pose.get("talking", False)),
                 "activeRoom": pose.get("activeRoom"),
             }
+
+        # Role / look change while in the room (role seats still limited)
+        profile = payload.get("profile")
+        profile_error = None
+        if isinstance(profile, dict):
+            if "look" in profile:
+                player["look"] = _clean_look(profile.get("look"))
+            new_role = profile.get("roleKey")
+            if new_role in ROLE_LIMITS and new_role != player.get("roleKey"):
+                if _role_count(room, new_role, exclude=player_id) >= ROLE_LIMITS[new_role]:
+                    profile_error = f"All {ROLE_LABELS[new_role]} seats are taken."
+                else:
+                    player["roleKey"] = new_role
+                    player["role"] = ROLE_LABELS[new_role]
+                    _add_chat_locked(room, now, "SYSTEM", "SYS", f"{player['callsign']} ({player['name']}) is now {ROLE_LABELS[new_role]}.")
 
         chat_out = payload.get("chatOut")
         if isinstance(chat_out, list):
@@ -223,6 +279,18 @@ def coop_sync(payload: dict) -> tuple[int, dict]:
             if v["id"] > voice_since and v["playerId"] != player_id
         ]
 
+        # Only send what changed since the client's last sync (keeps polling light)
+        try:
+            known_rev = int(payload.get("knownRev", -1))
+        except (TypeError, ValueError):
+            known_rev = -1
+        try:
+            chat_latest = int(payload.get("chatLatest", -1))
+        except (TypeError, ValueError):
+            chat_latest = -1
+        latest_msg = room.get("nextMsgId", 0)
+        send_snapshot = (not is_host) and room["rev"] != known_rev
+
         return 200, {
             "room": code,
             "hostId": room["hostId"],
@@ -230,10 +298,13 @@ def coop_sync(payload: dict) -> tuple[int, dict]:
             "voice": voice_out,
             "voiceLatestId": room.get("nextVoiceId", 0),
             "rev": room["rev"],
-            "simSnapshot": None if is_host else room["simSnapshot"],
+            "simSnapshot": room["simSnapshot"] if send_snapshot else None,
             "pendingActions": pending_for_host,
             "players": _public_players(room),
-            "chat": room["chat"],
+            "slots": _role_slots(room),
+            "profileError": profile_error,
+            "chatLatest": latest_msg,
+            "chat": room["chat"] if latest_msg != chat_latest else None,
         }
 
 

@@ -84,7 +84,7 @@ function tagEquipment(group, equipId) {
 
 export function createRefineryScene(
   container,
-  { onSelectEquipment, onOpenComputer, onEngineerModeChange, mobile = false } = {}
+  { onSelectEquipment, onOpenComputer, onEngineerModeChange, onMouseLookChange, mobile = false } = {}
 ) {
   const renderer = new THREE.WebGLRenderer({ antialias: !mobile, powerPreference: 'high-performance' });
   renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, mobile ? 1.0 : 1.25));
@@ -202,9 +202,18 @@ export function createRefineryScene(
   const darkSteelMat = new THREE.MeshStandardMaterial({ color: '#374151', metalness: 0.52, roughness: 0.5 });
 
   // Local Field Engineer (OP-01)
-  const localAvatar = buildEngineerAvatar({ helmetHex: '#facc15', ringHex: '#0284c7' });
+  let localAvatar = buildEngineerAvatar({ ringHex: '#0284c7', role: 'field' });
   const engineerGroup = localAvatar.group;
-  const engRingMat = localAvatar.ringMat;
+  let engRingMat = localAvatar.ringMat;
+  function setLocalLook(role, look) {
+    const next = buildEngineerAvatar({ ringHex: '#0284c7', role, look });
+    if (next.lookKey === localAvatar.lookKey) return;
+    for (const ch of [...engineerGroup.children]) engineerGroup.remove(ch);
+    for (const ch of [...next.group.children]) engineerGroup.add(ch);
+    localAvatar = { ...next, group: engineerGroup };
+    engRingMat = localAvatar.ringMat;
+    tagEquipment(engineerGroup, 'OP-01');
+  }
   let localTalking = false;
   void darkSteelMat;
   engineerGroup.position.set(4, 0, 12);
@@ -223,14 +232,22 @@ export function createRefineryScene(
       if (!p || p.playerId === selfId) continue;
       activeIds.add(p.playerId);
       let entry = remoteAvatars.get(p.playerId);
+      const wantKey = `${p.roleKey || 'field'}|${JSON.stringify(p.look || null)}`;
+      if (entry && entry.wantKey !== wantKey) {
+        // teammate changed role / look: rebuild their character
+        scene.remove(entry.group);
+        remoteAvatars.delete(p.playerId);
+        entry = null;
+      }
       if (!entry) {
-        const av = buildEngineerAvatar({ helmetHex: p.color || '#fb923c', ringHex: p.color || '#fb923c' });
+        const av = buildEngineerAvatar({ ringHex: p.color || '#fb923c', role: p.roleKey || 'field', look: p.look });
         const pose = p.pose || { x: 7.5, z: 10.5, rotY: 3.14, moving: false };
         av.group.position.set(pose.x, 0, pose.z);
         av.group.rotation.y = pose.rotY || 0;
         scene.add(av.group);
         entry = {
           ...av,
+          wantKey,
           playerId: p.playerId,
           callsign: p.callsign || 'OP-02',
           name: p.name || 'Teammate',
@@ -243,7 +260,19 @@ export function createRefineryScene(
         remoteAvatars.set(p.playerId, entry);
       }
       if (p.pose) {
-        entry.targetPos.set(Number(p.pose.x || 7.5), 0, Number(p.pose.z || 10.5));
+        const nx = Number(p.pose.x ?? 4);
+        const nz = Number(p.pose.z ?? 12);
+        const nowT = performance.now() / 1000;
+        if (entry.lastRx != null && (nx !== entry.targetPos.x || nz !== entry.targetPos.z)) {
+          const dtRx = Math.max(0.05, nowT - entry.lastRx);
+          entry.vel = entry.vel || new THREE.Vector3();
+          entry.vel.set((nx - entry.targetPos.x) / dtRx, 0, (nz - entry.targetPos.z) / dtRx);
+          if (entry.vel.length() > 10) entry.vel.setLength(10);
+        } else if (!p.pose.moving && entry.vel) {
+          entry.vel.set(0, 0, 0);
+        }
+        if (nx !== entry.targetPos.x || nz !== entry.targetPos.z || entry.lastRx == null) entry.lastRx = nowT;
+        entry.targetPos.set(nx, 0, nz);
         entry.targetYaw = Number(p.pose.rotY || 0);
         entry.moving = Boolean(p.pose.moving);
         entry.talking = Boolean(p.pose.talking);
@@ -668,7 +697,32 @@ export function createRefineryScene(
     return true;
   }
 
+  // Mouse-look (desktop): click the 3D view to capture the mouse; Esc releases it
+  let mouseLook = false;
+  const canLock = !mobile && 'requestPointerLock' in renderer.domElement;
+  document.addEventListener('pointerlockchange', () => {
+    mouseLook = document.pointerLockElement === renderer.domElement;
+    onMouseLookChange?.(mouseLook);
+  });
+  document.addEventListener('mousemove', (e) => {
+    if (!mouseLook || !engineerMode) return;
+    engYaw -= e.movementX * 0.0032;
+    engPitch = THREE.MathUtils.clamp(engPitch + e.movementY * 0.0026, 0.05, 1.2);
+  });
+  function releaseMouseLook() {
+    if (document.pointerLockElement) document.exitPointerLock();
+  }
+
   function onPointerDown(e) {
+    if (mouseLook) {
+      // In mouse-look the click acts on whatever is under the crosshair
+      if (e.button === 0) pickAt(0, 0);
+      return;
+    }
+    if (canLock && engineerMode && e.button === 0 && e.pointerType === 'mouse' && !e.shiftKey) {
+      renderer.domElement.requestPointerLock();
+      return;
+    }
     touches.set(e.pointerId, { x: e.clientX, y: e.clientY });
     if (touches.size === 2) {
       const [a, b] = [...touches.values()];
@@ -718,8 +772,12 @@ export function createRefineryScene(
     if (moved > (e.pointerType === 'touch' ? 12 : 5)) return;
 
     const rect = renderer.domElement.getBoundingClientRect();
-    pointer.x = ((e.clientX - rect.left) / rect.width) * 2 - 1;
-    pointer.y = -((e.clientY - rect.top) / rect.height) * 2 + 1;
+    pickAt(((e.clientX - rect.left) / rect.width) * 2 - 1, -((e.clientY - rect.top) / rect.height) * 2 + 1, true);
+  }
+
+  /** Select equipment (or walk to the ground) under normalised screen point (x, y). */
+  function pickAt(x, y, allowWalk = false) {
+    pointer.set(x, y);
     raycaster.setFromCamera(pointer, camera);
 
     const hits = raycaster
@@ -731,8 +789,8 @@ export function createRefineryScene(
       const id = hitObj.userData.equipId;
       // Clicking the floor inside an enterable room walks there instead of treating it as a wall click
       const isRoomFloor = plant.roomFloors.has(hitObj);
-      if (isRoomFloor && engineerMode) {
-        walkTo(hits[0].point);
+      if (isRoomFloor) {
+        if (allowWalk && engineerMode) walkTo(hits[0].point);
         return;
       }
       if (id) {
@@ -745,7 +803,7 @@ export function createRefineryScene(
       }
     }
 
-    if (engineerMode) {
+    if (engineerMode && allowWalk) {
       const targetPt = new THREE.Vector3();
       if (raycaster.ray.intersectPlane(groundPlane, targetPt)) {
         walkTo(targetPt);
@@ -857,8 +915,12 @@ export function createRefineryScene(
     lastMoving = isMoving;
 
     // Update remote Co-op teammates' smooth movement & walk cycles
+    const nowSec = performance.now() / 1000;
     for (const r of remoteAvatars.values()) {
-      r.group.position.lerp(r.targetPos, Math.min(1, dtReal * 10));
+      // Dead-reckoning: continue along the last known velocity between network updates
+      const ahead = r.vel && r.moving ? Math.min(0.45, nowSec - (r.lastRx || nowSec)) : 0;
+      const goal = ahead > 0 ? r.targetPos.clone().addScaledVector(r.vel, ahead) : r.targetPos;
+      r.group.position.lerp(goal, Math.min(1, dtReal * 8));
       let diff = r.targetYaw - r.group.rotation.y;
       while (diff > Math.PI) diff -= Math.PI * 2;
       while (diff < -Math.PI) diff += Math.PI * 2;
@@ -1015,6 +1077,9 @@ export function createRefineryScene(
     }),
     getProjectedLabels,
     setLocalTalking: (flag) => { localTalking = Boolean(flag); },
+    setLocalLook,
+    releaseMouseLook,
+    isMouseLook: () => mouseLook,
     setMoveInput: (x, y, run = false) => {
       stick.x = x; stick.y = y; stick.run = run;
       if (Math.abs(x) + Math.abs(y) > 0.05) {

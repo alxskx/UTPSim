@@ -213,6 +213,8 @@ const REFUSE = (S, L, m) => { L(m); return false; };
 CDU.permit = function (S, eq, on) {
   const p = S.p, E = S.eq, s = S.sis;
   if (!on) return '';
+  // GAME EMBED: field permissives from the 3D plant (e.g. pump suction/discharge line-up)
+  if (CDU.permitHook) { const why = CDU.permitHook(S, eq); if (why) return why; }
   const f = MOTOR_FAIL[eq];
   if (f && S.fail[f] && LOCK.has(f)) return 'motor tripped — MCC lock-out until the fault is cleared';
   if (S.fail.power && eq !== 'DSAL' && eq !== 'SHSTM' && eq !== 'DEMUL' && eq !== 'NEUT' && eq !== 'EJ' && eq !== 'PILOT' && eq !== 'BURN') return 'no power on the MCC bus';
@@ -288,6 +290,7 @@ CDU.exec = function (S, c) {
     case 'clearFails': for (const f in S.fail) if (S.fail[f]) CDU.applyFail(S, f, false, 'INSTRUCTOR'); S.sched = []; S.failUntil = {}; break;
     case 'sisBypass': S.sis.bypass = !!c.on; L('SIS bypass ' + (c.on ? 'ON' : 'OFF')); break;
     case 'resetFoul': S.p.coke = 0; S.p.foulPre = 0; L('Heater decoked / exchangers cleaned (coke and fouling indices reset)'); break;
+    default: if (CDU.execHook) CDU.execHook(S, c, L);   // GAME EMBED: field commands (valves …)
   }
 };
 
@@ -508,7 +511,7 @@ CDU.CODE_VER = 101;
 function heartbeat() { lsSet(LKEY, JSON.stringify({ id: rt.id, ts: Date.now(), ver: CDU.CODE_VER })); }
 function drainQueue() {
   const q = parse(lsGet(QKEY)); if (!q || !q.length) return; lsSet(QKEY, '[]');
-  for (const c of q) runCmd(c);
+  for (const c of q) { if (CDU.cmdFilter && !CDU.cmdFilter(c)) continue; runCmd(c); }   // GAME EMBED: role filter
 }
 function runCmd(c) {
   const S = rt.S, lvl = c.level || (S && S.level) || 'easy';
