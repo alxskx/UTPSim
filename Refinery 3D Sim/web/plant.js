@@ -721,8 +721,10 @@ export function buildPlant(scene) {
    * Silver pipe run through `points` with joints, end flanges, labels,
    * automatic supports for low pipes and walking colliders for knee-height pipes.
    */
+  const pipeRuns = [];
   function pipe(points, r, opts = {}) {
     const pts = points.map(toV);
+    pipeRuns.push({ pts, r, label: opts.label || '' });
     const group = opts.group ?? pipeGroup;
     const material = opts.material ?? M.pipe;
     for (let i = 0; i < pts.length - 1; i++) {
@@ -1747,10 +1749,11 @@ export function buildPlant(scene) {
   addLadder(SXs, SZs + SR + 0.45, 0, 8.0, 14.5, [SXs - 0.3, SZs + 1.3], [SXs + 0.95, SZs + 0.9], 'T-1102 platform 14.5 m');
   addCircle(SXs, SZs, SR + 0.05, 0, 20.4);
   // side draws from T-1101 and vapour returns
-  const colNoz = (y, dz) => [CX + 1.0, y, CZ - 1.62 + dz];
+  // nozzle on the shell at x = CX + 1 (lower section r 1.9, upper r 1.4)
+  const colNoz = (y) => [CX + 1.0, y, CZ - Math.sqrt((y >= 15.6 ? 1.4 : 1.9) ** 2 - 1) + 0.03];
   for (const [yDraw, yIn, lbl] of [[19.4, 18.8, 'KERO DRAW'], [14.0, 13.4, 'LGO DRAW'], [8.6, 8.0, 'HGO DRAW']]) {
-    pipe([colNoz(yDraw, 0), [12.3, yDraw, -5.3], [12.3, yIn, -5.3], [SXs - 0.55, yIn, SZs + 0.5]], 0.09, { label: lbl, style: 'hc', maxLabels: 1, flanges: false });
-    pipe([[SXs - 0.62, yIn + 2.6, SZs + 0.38], [12.0, yIn + 2.6, -5.0], colNoz(yDraw + 1.2, 0.2)], 0.11, { flanges: false });
+    pipe([colNoz(yDraw), [12.3, yDraw, -5.3], [12.3, yIn, -5.3], [SXs - 0.55, yIn, SZs + 0.5]], 0.09, { label: lbl, style: 'hc', maxLabels: 1, flanges: false });
+    pipe([[SXs - 0.62, yIn + 2.6, SZs + 0.38], [12.0, yIn + 2.6, -5.0], colNoz(yDraw + 1.2)], 0.11, { flanges: false });
   }
   finishEquip(strGroup, 'T-1102', V(SXs, 22.0, SZs));
   proximity.push({ id: 'T-1102', pos: V(SXs, 0, SZs + 2.0), radius: 2.4 });
@@ -1759,19 +1762,78 @@ export function buildPlant(scene) {
   // PUMP ALLEY under the main pipe rack (duty A runs with the CDU motor, B is standby)
   // =========================================================================
   const alley = new THREE.Group();
+  // Nozzle points on the T-1101 / stripper shells (slightly inside so the pipe meets the shell)
+  const colFace = (x, y) => [x, y, CZ - Math.sqrt((y >= 15.6 ? 1.4 : 1.9) ** 2 - (x - CX) ** 2) + 0.03];
+  const strFace = (x, y) => [x, y, SZs - Math.sqrt(SR * SR - (x - SXs) ** 2) + 0.03];
+  // ZS = suction header line, LS / LR / LP = pipe-track lanes (suction / PA return / product)
+  const ZS = -12.2, LS = -10.6, LR = -10.1, LP = -9.6, YD = 2.5;
   const alleyPumps = [
-    [-11, 'P-1106', 'P1106'], [-5, 'P-1105', 'P1105'], [1, 'P-1104', 'P1104'], [7, 'P-1103', 'P1103'],
-    [13, 'P-1102', 'P1102'], [19, 'P-1107', 'P1107'], [25, 'P-1112', 'P1112'], [31, 'P-1113', 'P1113'],
+    { bx: -11, tag: 'P-1106', key: 'P1106', ys: 3.7, src: 'col', x: 9.2, draw: 3.7, lbl: 'T-1101 BOTTOMS', dis: 'residue' },
+    { bx: -5, tag: 'P-1105', key: 'P1105', ys: 3.4, src: 'col', x: 9.55, draw: 5.6, lbl: 'HGO PA DRAW', dis: 'pa', yr: 5.0, ret: 6.5, rlbl: 'HGO PA RETURN' },
+    { bx: 1, tag: 'P-1104', key: 'P1104', ys: 3.1, src: 'col', x: 9.9, draw: 11.1, lbl: 'LGO PA DRAW', dis: 'pa', yr: 4.7, ret: 12.0, rlbl: 'LGO PA RETURN' },
+    { bx: 7, tag: 'P-1103', key: 'P1103', ys: 2.8, src: 'col', x: 10.25, draw: 16.3, lbl: 'KERO PA DRAW', dis: 'pa', yr: 4.4, ret: 16.95, rlbl: 'KERO PA RETURN' },
+    { bx: 13, tag: 'P-1102', key: 'P1102', ys: 4.4, src: 'tpa', dis: 'e1112' },
+    { bx: 19, tag: 'P-1107', key: 'P1107', ys: 2.8, src: 'str', x: 13.0, draw: 14.2, lbl: 'KERO EX T-1102', dis: 'rd', ya: 4.8, xt: 35.4, yb: 3.0, dest: [[20.3, 3.0, 9.8], [20.3, 3.0, 8.0], [20.3, 2.36, 8.0]], plbl: 'KERO TO E-1114' },
+    { bx: 25, tag: 'P-1112', key: 'P1112', ys: 3.1, src: 'str', x: 13.4, draw: 8.45, lbl: 'LGO EX T-1103', dis: 'rd', ya: 4.5, xt: 35.0, yb: 4.0, dest: [[23.4, 4.0, 9.8], [23.4, 4.0, 8.28]], plbl: 'LGO TO T-1105' },
+    { bx: 31, tag: 'P-1113', key: 'P1113', ys: 3.4, src: 'str', x: 13.8, draw: 3.4, lbl: 'HGO EX T-1104', dis: 'rd', ya: 4.2, xt: 34.6, yb: 4.4, dest: [[25.4, 4.4, 9.8], [25.4, 4.4, 8.28]], plbl: 'HGO TO T-1106' },
   ];
-  for (const [bx, tag, key] of alleyPumps) {
+  const lane = { noSupports: true, style: 'hc', maxLabels: 1 };
+  for (const b of alleyPumps) {
+    const { bx, tag, key, ys } = b;
+    const pms = [];
     for (const [dx, unit, eqKey] of [[-1.3, 'A', key], [1.3, 'B', '__standby']]) {
       const px = bx + dx;
       const pm = procPump(alley, { x: px, z: -14.0, rotY: Math.PI / 2, s: 0.55, tag: `${tag}${unit}`, eqKey });
-      pipe([[px, pm.discharge.y, pm.discharge.z], [px, 5.25, pm.discharge.z]], 0.07, { flanges: false, noSupports: true });
-      pipe([[px, pm.suction.y, pm.suction.z], [px, pm.suction.y, -15.75]], 0.08, { flanges: false, noSupports: true, noCollide: true });
+      pms.push(pm);
+      // suction block valve on the riser, check + block valve on the discharge
+      gateValve(pipeGroup, [px, 1.7, ZS], V(0, 1, 0), V(0, 0, 1), 0.08);
+      checkValve(pipeGroup, [px, 1.5, pm.discharge.z], V(0, 1, 0), V(0, 0, 1), 0.07);
+      gateValve(pipeGroup, [px, 2.05, pm.discharge.z], V(0, 1, 0), V(0, 0, 1), 0.07);
+    }
+    const [sa, sb] = pms.map((p) => p.suction);
+    const [da, db] = pms.map((p) => p.discharge);
+    const ZD = da.z;
+    // common suction header (A/B) and common discharge header
+    pipe([sa, [sa.x, sa.y, ZS], [sa.x, ys, ZS], [sb.x, ys, ZS], [sb.x, sb.y, ZS], sb], 0.08, { noSupports: true });
+    pipe([da, [da.x, YD, ZD], [db.x, YD, ZD], db], 0.07, { noSupports: true });
+    // suction line from the draw nozzle
+    if (b.src === 'col' || b.src === 'str') {
+      const face = b.src === 'col' ? colFace : strFace;
+      const zr = b.src === 'col' ? -5.7 : -8.9;
+      const pts = [[bx, ys, ZS], [bx, ys, LS], [b.x, ys, LS]];
+      if (Math.abs(b.draw - ys) < 0.01) pts.push(face(b.x, ys));
+      else pts.push([b.x, ys, zr], [b.x, b.draw, zr], face(b.x, b.draw));
+      pipe(pts, 0.08, { ...lane, label: b.lbl, flanges: false, noCollide: b.draw > 8 && b.draw < 9 });
+    }
+    // discharge
+    if (b.dis === 'residue') {
+      pipe([[bx, YD, ZD], [bx, YD, -12.5], [bx, 5.34, -12.5]], 0.07, { ...lane, flanges: false });
+    } else if (b.dis === 'pa') {
+      pipe([[bx, YD, ZD], [bx, YD, LR], [bx, b.yr, LR], [b.x, b.yr, LR], [b.x, b.yr, -6.25], [b.x, b.ret, -6.25], colFace(b.x, b.ret)], 0.07,
+        { ...lane, label: b.rlbl, flanges: false });
+    } else if (b.dis === 'e1112') {
+      pipe([[bx, YD, ZD], [bx, YD, -13.45], [bx, 9.15, -13.45], [8.0, 9.15, -13.45]], 0.09, { ...lane, label: 'TOP PA TO E-1112' });
+    } else if (b.dis === 'rd') {
+      pipe([[bx, YD, ZD], [bx, YD, LP], [bx, b.ya, LP], [b.xt, b.ya, LP], [b.xt, b.ya, 9.8], [b.xt, b.yb, 9.8], ...b.dest], 0.07,
+        { ...lane, label: b.plbl, maxLabels: 2 });
     }
     tagPlate(alley, tag, bx, 0.95, -11.95, 0, 0.9, 0.24);
   }
+  // Pipe-track T-posts carrying the lanes between the pump alley and the column / rundown
+  const trackPost = (x, z, arms, along) => {
+    const top = Math.max(...arms);
+    box(alley, 0.16, top, 0.16, M.struct, x, top / 2, z);
+    for (const a of arms) {
+      if (along === 'z') box(alley, 0.12, 0.08, 1.3, M.struct, x, a, z);
+      else box(alley, 1.3, 0.08, 0.12, M.struct, x, a, z);
+    }
+    box(alley, 0.36, 0.04, 0.36, M.concreteDark, x, 0.02, z);
+    addCollider(x - 0.1, x + 0.1, z - 0.1, z + 0.1, 0, top);
+  };
+  for (const x of [-8, -2, 4.5]) trackPost(x, -10.35, [2.68, 4.29], 'z');
+  for (const x of [16, 22, 28]) trackPost(x, -10.1, [2.68, 4.09], 'z');
+  for (const z of [-4, 2, 8]) trackPost(35.0, z, [4.09], 'x');
+  for (const x of [29, 32]) trackPost(x, 9.8, [2.89], 'z');
   procPump(alley, { x: 37.0, z: -14.0, rotY: Math.PI / 2, s: 0.5, tag: 'P-1122', eqKey: 'P1122' });
   finishEquip(alley, 'P-1102', V(9, 3.2, -14));
   proximity.push({ id: 'P-1102', pos: V(9, 0, -11.2), radius: 3.0 });
@@ -1795,7 +1857,7 @@ export function buildPlant(scene) {
 
   markHot(pipe([[CX, 3.8, CZ + 1.9], [CX, 3.8, 0.4], [CX, 1.3, 0.4], [CX, 1.3, 2.25]], 0.2,
     { label: 'REBOILER FEED 350°C', style: 'hc', material: M.steel, collisionPadding: 0 }), 0.2, 'T-1101 bottoms to E-1110 (≈350 °C)');
-  pipe([[12.8, 2.65, 3.2], [12.8, 6.4, 3.2], [12.8, 6.4, 0.2], [CX, 6.4, 0.2], [CX, 6.4, CZ + 1.9]], 0.24, { label: 'REBOILER RETURN', style: 'hc' });
+  pipe([[12.8, 2.65, 3.2], [12.8, 6.4, 3.2], [12.8, 6.4, 0.2], [CX, 6.4, 0.2], [CX, 6.4, CZ + 1.87]], 0.24, { label: 'REBOILER RETURN', style: 'hc' });
 
   const coolGroup = new THREE.Group();
   shellTube(coolGroup, 16.4, 21.0, 1.25, 5.6, 0.45);
@@ -1919,7 +1981,7 @@ export function buildPlant(scene) {
   gateValve(pipeGroup, [7.4, 3.0, 3.2], V(0, -1, 0), V(-1, 0, 0), 0.18);
   pipe([[8.0, 1.3, 3.2], [6.6, 1.3, 3.2], [6.6, 6.6, 3.2], [6.6, 6.6, -13.2], [6.6, 7.0, -13.2], [55, 7.0, -13.2], [55, 7.6, -13.2], [55, 7.6, -8], [56.5, 7.6, -8], [56.5, 7.0, -8]], 0.1, { label: 'CONDENSATE RETURN', style: 'steam', maxLabels: 3, noCollide: true });
   pipe([[50, 3.9, -19.6], [44, 3.9, -19.6], [44, 3.9, -15.1], [44, 5.5, -15.1], [15.8, 5.5, -15.1], [15.8, 6.3, -15.1], [15.8, 6.3, 5.35], [15.8, 1.0, 5.35], [16.3, 1.0, 5.35]], 0.2, { label: 'COOLING WATER SUPPLY', style: 'water', maxLabels: 4 });
-  pipe([[16.3, 1.5, 5.85], [15.2, 1.5, 5.85], [15.2, 6.0, 5.85], [15.2, 6.0, -14.4], [15.2, 5.5, -14.4], [41, 5.5, -14.4], [41, 5.5, -27], [41, 9.0, -27], [42.3, 9.0, -27]], 0.2, { label: 'COOLING WATER RETURN', style: 'water', maxLabels: 4 });
+  pipe([[16.3, 1.5, 5.85], [15.2, 1.5, 5.85], [15.2, 6.0, 5.85], [15.2, 6.0, -14.4], [15.2, 5.5, -14.4], [41, 5.5, -14.4], [41, 5.5, -27], [41, 8.0, -27], [42.25, 8.0, -27]], 0.2, { label: 'COOLING WATER RETURN', style: 'water', maxLabels: 4 });
 
   // =========================================================================
   // E-1112 TOP PUMPAROUND AIR COOLER on top of the pipe rack (x 0…8)
@@ -1956,7 +2018,9 @@ export function buildPlant(scene) {
   tagPlate(tpaGroup, 'E-1112 TOP PA AIR COOLER', 4, 8.45, -11.88, 0, 2.6, 0.32);
   finishEquip(tpaGroup, 'E-1112', V(4, 11.3, -14));
   dyn.tpaFans = tpaFans;
-  pipe([[12.3, 23.0, -3.9], [12.3, 23.0, -10.7], [12.3, 9.6, -10.7], [8.0, 9.6, -10.7], [8.0, 9.6, -13.0]], 0.14, { label: 'TOP PUMPAROUND', style: 'hc', maxLabels: 2 });
+  // Top pumparound loop: T-1101 draw → P-1102 (pump alley) → E-1112 → return above the draw
+  pipe([[12.3, 23.0, -3.75], [12.3, 23.0, -10.7], [12.3, 4.4, -10.7], [13.0, 4.4, -10.7], [13.0, 4.4, -12.2]], 0.14, { label: 'TOP PA DRAW', style: 'hc', maxLabels: 2, flanges: false });
+  pipe([[0.0, 9.15, -14.6], [-0.6, 9.15, -14.6], [-0.6, 9.15, -10.1], [11.8, 9.15, -10.1], [11.8, 24.6, -10.1], [11.8, 24.6, -4.33]], 0.12, { label: 'TOP PA RETURN', style: 'hc', maxLabels: 2 });
 
   // =========================================================================
   // 400 STABILIZER: T-1107 + E-1121 HP-steam reboiler, E-1122 condenser, D-1104, P-1114/P-1115
@@ -1990,7 +2054,8 @@ export function buildPlant(scene) {
   for (const sx of [30.6, 32.6]) box(stbGroup, 0.3, 0.6, 1.2, M.concrete, sx, 0.3, -9.6);
   tagPlate(stbGroup, 'E-1121', 31.6, 2.1, -9.6, 0, 0.8, 0.24).rotation.x = -Math.PI / 2;
   addCollider(29.1, 33.5, -10.4, -8.8, 0, 2.1);
-  pipe([[TX, 3.4, TZ - TR], [TX, 3.4, -8.3], [30.6, 3.4, -8.3], [30.6, 2.05, -8.9]], 0.12, { flanges: false });
+  pipe([[TX, 3.4, TZ - TR], [TX, 3.4, -8.3], [30.6, 3.4, -8.3], [30.6, 3.4, -9.6], [30.6, 2.02, -9.6]], 0.12, { flanges: false, noSupports: true });
+  pipe([[32.0, 2.02, -9.6], [32.0, 3.6, -9.6], [32.0, 3.6, -6.35]], 0.14, { flanges: false, noSupports: true });
   // E-1122 overhead condenser on a frame + D-1104 reflux drum below
   for (const fx of [29.2, 32.8]) for (const fz of [-3.9, -2.9]) box(stbGroup, 0.18, 4.6, 0.18, M.struct, fx, 2.3, fz);
   shellTube(stbGroup, 29.0, 33.0, 4.9, -3.4, 0.42);
@@ -1999,12 +2064,16 @@ export function buildPlant(scene) {
   tagPlate(stbGroup, 'D-1104', 31.0, 1.6, -0.89, 0, 0.8, 0.24);
   for (const fx of [29.2, 32.8]) for (const fz of [-3.9, -2.9]) addCollider(fx - 0.15, fx + 0.15, fz - 0.15, fz + 0.15);
   addCollider(28.9, 33.1, -2.35, -0.85, 0, 2.4);
-  pipe([[TX, 20.4, TZ], [TX, 21.2, TZ], [TX, 21.2, -3.4], [33.3, 21.2, -3.4], [33.3, 4.9, -3.4]], 0.14, { label: 'STABILIZER OVHD', style: 'hc', maxLabels: 2 });
-  pipe([[29.0, 4.6, -3.4], [29.0, 2.0, -3.4], [29.6, 2.0, -1.6]], 0.1, { flanges: false, noSupports: true });
+  pipe([[TX, 20.4, TZ], [TX, 21.2, TZ], [TX, 21.2, -3.4], [32.4, 21.2, -3.4], [32.4, 5.3, -3.4]], 0.14, { label: 'STABILIZER OVHD', style: 'hc', maxLabels: 2 });
+  pipe([[29.6, 4.5, -3.4], [29.6, 2.9, -3.4], [29.6, 2.9, -1.6], [29.6, 2.27, -1.6]], 0.1, { flanges: false, noSupports: true });
   // P-1114 reflux / P-1115 LPG pumps
   procPump(stbGroup, { x: 32.0, z: 2.4, s: 0.5, tag: 'P-1114', eqKey: 'P1114' });
   procPump(stbGroup, { x: 32.0, z: 4.0, s: 0.5, tag: 'P-1115', eqKey: 'P1115' });
-  pipe([[31.0, 0.9, -0.9], [31.0, 0.56, 1.2], [30.9, 0.56, 2.4]], 0.08, { flanges: false, noSupports: true, noCollide: true });
+  // D-1104 bottoms → P-1114 / P-1115 suctions; P-1114 reflux back to the top of T-1107
+  pipe([[30.4, 0.93, -1.6], [30.4, 0.56, -1.6], [30.4, 0.56, 4.0], [30.98, 0.56, 4.0]], 0.08, { flanges: false, noSupports: true, noCollide: true });
+  pipe([[30.4, 0.56, 2.4], [30.98, 0.56, 2.4]], 0.08, { flanges: false, noSupports: true, noCollide: true });
+  pipe([[31.375, 1.0, 2.4], [31.375, 6.2, 2.4], [34.0, 6.2, 2.4], [34.0, 6.2, -6.0], [34.0, 19.0, -6.0], [TX + TR - 0.03, 19.0, -6.0]], 0.08,
+    { label: 'STABILIZER REFLUX', style: 'hc', maxLabels: 1, noSupports: true });
   pipe([[31.4, 0.9, 4.0], [31.4, 5.8, 4.0], [33.0, 5.8, 4.0], [33.0, 5.8, -12.0]], 0.1, { label: 'LPG TO STORAGE', style: 'gas', maxLabels: 2 });
   finishEquip(stbGroup, 'T-1107', V(TX, 22.5, TZ));
   proximity.push({ id: 'T-1107', pos: V(TX - 1.6, 0, TZ + 2.2), radius: 3.0 });
@@ -2033,7 +2102,7 @@ export function buildPlant(scene) {
   for (const ez of [7.75, 8.45]) seg(rdGroup, [26.7, 2.4, ez], [28.4, 2.9, ez], 0.07, M.steel, 10);
   tagPlate(rdGroup, 'A-1102 EJECTORS', 27.6, 1.0, 8.56, 0, 1.2, 0.22);
   addCollider(26.25, 28.95, 7.25, 8.95, 0, 3.1);
-  pipe([[23.4, 5.9, 7.6], [23.4, 6.4, 7.6], [27.0, 6.4, 7.6], [27.0, 2.9, 7.6]], 0.09, { flanges: false, noSupports: true });
+  pipe([[23.4, 5.9, 7.6], [23.4, 6.4, 7.6], [26.4, 6.4, 7.6], [26.4, 6.4, 7.75], [26.4, 2.4, 7.75], [26.72, 2.4, 7.75]], 0.09, { flanges: false, noSupports: true });
   pipe([[25.4, 5.9, 7.6], [25.4, 6.4, 7.6]], 0.09, { flanges: false, noSupports: true });
   finishEquip(rdGroup, 'T-1105', V(25.4, 7.6, 7.6));
   proximity.push({ id: 'T-1105', pos: V(24.4, 0, 9.6), radius: 3.2 });
@@ -2784,6 +2853,8 @@ export function buildPlant(scene) {
     },
     getPumpPositions,
     consumeExplosions: () => explosionEvents.splice(0, explosionEvents.length),
+    pipeRuns,
+    equipGroups,
     getFireSources: () => [...fires.values()].map((f) => ({ x: f.g.position.x, y: f.g.position.y, z: f.g.position.z, level: f.light.intensity / 20 })),
     flareTip: FLARE_TIP,
     fieldValves: Object.fromEntries(Object.entries(fieldValves).map(([k, f]) => [k, { label: f.label, tag: f.tag }])),

@@ -1352,7 +1352,7 @@ export function createRefineryScene(
     releaseMouseLook,
     isMouseLook: () => mouseLook,
     startClimb,
-    _nav: { findPath, navFree, navCell, standHeight, colliders, walkStraight: (x, z) => setPath([new THREE.Vector3(x, 0, z)]) },
+    _nav: { plant, scene, camera, controls, findPath, navFree, navCell, standHeight, colliders, walkStraight: (x, z) => setPath([new THREE.Vector3(x, 0, z)]) },
     getEngineerHeight: () => engineerGroup.position.y,
     setMoveInput: (x, y, run = false) => {
       stick.x = x; stick.y = y; stick.run = run;
