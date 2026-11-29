@@ -972,6 +972,10 @@ export function createRefineryScene(
   let engYaw = 0.35;
   let engPitch = 0.38;
   let engDist = 11.5;
+  const closestOrbit = 2.1;
+  let firstPerson = false;
+  let firstPersonPitch = 0;
+  let wasEyeView = false;
   let walkCycle = 0;
   let moveTarget = null;
   let moveQueue = [];
@@ -986,19 +990,40 @@ export function createRefineryScene(
   let draggingLook = false;
   let lastMouse = { x: 0, y: 0 };
 
-  function snapCameraToEngineer() {
+  function isEyeView() {
+    return engineerMode && firstPerson && !driving && field.health > 0 && !seat?.sleeping;
+  }
+
+  function aimEngineerCamera(smoothing = 1) {
     const lookAt = engineerGroup.position.clone();
+    const eyeView = isEyeView();
+    if (eyeView) {
+      lookAt.y += crouched ? 1.15 : seat ? 1.12 : 1.65;
+      const forward = new THREE.Vector3(
+        -Math.sin(engYaw) * Math.cos(firstPersonPitch),
+        -Math.sin(firstPersonPitch),
+        -Math.cos(engYaw) * Math.cos(firstPersonPitch),
+      );
+      camera.position.copy(lookAt);
+      camera.lookAt(lookAt.add(forward));
+      wasEyeView = true;
+      return;
+    }
     lookAt.y += crouched ? 1.1 : 1.45;
+    const distance = Math.max(driving || firstPerson ? 4.5 : closestOrbit, engDist);
+    const activeDist = activeRoom ? Math.min(distance, activeRoom.id.startsWith('HS-') ? 5.8 : 7.2) : distance;
+    const activePitch = activeRoom ? Math.max(engPitch, 0.52) : engPitch;
     const offset = new THREE.Vector3(
-      Math.sin(engYaw) * Math.cos(engPitch) * engDist,
-      Math.sin(engPitch) * engDist,
-      Math.cos(engYaw) * Math.cos(engPitch) * engDist
+      Math.sin(engYaw) * Math.cos(activePitch) * activeDist,
+      Math.sin(activePitch) * activeDist,
+      Math.cos(engYaw) * Math.cos(activePitch) * activeDist,
     );
-    camera.position.copy(lookAt).add(offset);
+    camera.position.lerp(offset.add(lookAt), wasEyeView ? 1 : smoothing);
     camera.lookAt(lookAt);
+    wasEyeView = false;
   }
   controls.enabled = false;
-  snapCameraToEngineer();
+  aimEngineerCamera();
 
   function setPreset(name) {
     interaction = null;
@@ -1088,7 +1113,9 @@ export function createRefineryScene(
     engYaw = 0.35;
     engPitch = 0.38;
     engDist = 11.5;
-    if (engineerMode) snapCameraToEngineer();
+    firstPerson = false;
+    firstPersonPitch = 0;
+    if (engineerMode) aimEngineerCamera();
   }
 
   function focusEquipment(equipId) {
@@ -1203,9 +1230,19 @@ export function createRefineryScene(
   });
   document.addEventListener('mousemove', (e) => {
     if (!mouseLook || !engineerMode) return;
-    engYaw -= e.movementX * 0.0032;
-    engPitch = THREE.MathUtils.clamp(engPitch + e.movementY * 0.0026, 0.05, 1.2);
+    turnWalkCamera(e.movementX * 0.0032, e.movementY * 0.0026);
   });
+  function turnWalkCamera(yaw, pitch) {
+    engYaw -= yaw;
+    if (isEyeView()) firstPersonPitch = THREE.MathUtils.clamp(firstPersonPitch + pitch, -1.45, 1.45);
+    else engPitch = THREE.MathUtils.clamp(engPitch + pitch, 0.05, 1.2);
+  }
+
+  function zoomWalkCamera(distance) {
+    if (firstPerson && distance > engDist) distance = Math.max(distance, closestOrbit + 0.45);
+    firstPerson = distance <= closestOrbit;
+    engDist = THREE.MathUtils.clamp(distance, closestOrbit, 24);
+  }
   function releaseMouseLook() {
     if (document.pointerLockElement) document.exitPointerLock();
   }
@@ -1239,7 +1276,7 @@ export function createRefineryScene(
     if (touches.size === 2 && engineerMode) {
       const [a, b] = [...touches.values()];
       const dist = Math.hypot(a.x - b.x, a.y - b.y);
-      if (pinchDist > 0) engDist = THREE.MathUtils.clamp(engDist * (pinchDist / Math.max(1, dist)), 4.5, 24);
+      if (pinchDist > 0) zoomWalkCamera(engDist * (pinchDist / Math.max(1, dist)));
       pinchDist = dist;
       return;
     }
@@ -1247,14 +1284,16 @@ export function createRefineryScene(
       const dx = e.clientX - lastMouse.x;
       const dy = e.clientY - lastMouse.y;
       lastMouse = { x: e.clientX, y: e.clientY };
-      engYaw -= dx * 0.0055;
-      engPitch = THREE.MathUtils.clamp(engPitch + dy * 0.0045, 0.12, 1.15);
+      turnWalkCamera(dx * 0.0055, dy * 0.0045);
     }
   }
 
   function onWheel(e) {
-    if (!engineerMode) return;
-    engDist = THREE.MathUtils.clamp(engDist + e.deltaY * 0.01, 4.5, 24);
+    if (!engineerMode || !movementEnabled || e.ctrlKey || !e.deltaY) return;
+    e.preventDefault();
+    const unit = e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? renderer.domElement.clientHeight : 1;
+    const delta = THREE.MathUtils.clamp(e.deltaY * unit, -120, 120);
+    zoomWalkCamera(engDist - delta * 0.025);
   }
 
   function onPointerUp(e) {
@@ -1330,7 +1369,7 @@ export function createRefineryScene(
   }
 
   renderer.domElement.addEventListener('pointerdown', onPointerDown);
-  renderer.domElement.addEventListener('wheel', onWheel, { passive: true });
+  renderer.domElement.addEventListener('wheel', onWheel, { passive: false });
   window.addEventListener('pointermove', onPointerMove);
   window.addEventListener('pointerup', onPointerUp);
   window.addEventListener('pointercancel', (e) => { touches.delete(e.pointerId); draggingLook = false; pinchDist = 0; });
@@ -1469,7 +1508,7 @@ export function createRefineryScene(
     }
     localAvatar.harness.visible = field.harness;
     localAvatar.earmuffs.visible = field.earmuffs;
-    engineerGroup.visible = !driving;
+    engineerGroup.visible = !driving && !isEyeView();
     animateAvatar(localAvatar, {
       moving: isMoving, running: isMoving && !climb && speed > 6, talking: localTalking,
       climbing: Boolean(climb), crouched, interaction: frame, dt: dtReal,
@@ -1528,17 +1567,7 @@ export function createRefineryScene(
         const delta = plant.vehicles[roomSlot].rotation.y - engYaw;
         engYaw += Math.atan2(Math.sin(delta), Math.cos(delta)) * Math.min(1, dtReal * 4);
       }
-      const activeDist = activeRoom ? Math.min(engDist, activeRoom.id.startsWith('HS-') ? 5.8 : 7.2) : engDist;
-      const activePitch = activeRoom ? Math.max(engPitch, 0.52) : engPitch;
-      const lookAt = new THREE.Vector3(ep.x, ep.y + (crouched ? 1.1 : 1.45), ep.z);
-      const offset = new THREE.Vector3(
-        Math.sin(engYaw) * Math.cos(activePitch) * activeDist,
-        Math.sin(activePitch) * activeDist,
-        Math.cos(engYaw) * Math.cos(activePitch) * activeDist
-      );
-      const desired = lookAt.clone().add(offset);
-      camera.position.lerp(desired, Math.min(1, dtReal * 10));
-      camera.lookAt(lookAt);
+      aimEngineerCamera(Math.min(1, dtReal * 10));
       if (!reducedMotion() && fieldNow < field.shakeUntil) {
         camera.rotateZ(Math.sin(fieldNow * 62) * 0.028 * (field.shakeUntil - fieldNow) / 0.34);
       }
@@ -1586,7 +1615,7 @@ export function createRefineryScene(
     const out = [];
     for (const [id, anchor] of labelEntries) {
       const proj = _proj.copy(anchor).project(camera);
-      const visible = proj.z >= -1 && proj.z <= 1;
+      const visible = !(id === 'OP-01' && isEyeView()) && proj.z >= -1 && proj.z <= 1;
       out.push({
         id,
         x: (proj.x * 0.5 + 0.5) * w,
