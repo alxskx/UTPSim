@@ -84,10 +84,10 @@ function tagEquipment(group, equipId) {
 
 export function createRefineryScene(
   container,
-  { onSelectEquipment, onOpenComputer, onEngineerModeChange } = {}
+  { onSelectEquipment, onOpenComputer, onEngineerModeChange, mobile = false } = {}
 ) {
-  const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
-  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.25));
+  const renderer = new THREE.WebGLRenderer({ antialias: !mobile, powerPreference: 'high-performance' });
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, mobile ? 1.0 : 1.25));
   renderer.setSize(container.clientWidth || window.innerWidth, container.clientHeight || window.innerHeight);
   renderer.shadowMap.enabled = true;
   renderer.shadowMap.type = THREE.PCFShadowMap;
@@ -177,7 +177,7 @@ export function createRefineryScene(
   const sun = new THREE.DirectionalLight('#fff8ea', 2.45);
   sun.position.set(48, 68, 36);
   sun.castShadow = true;
-  sun.shadow.mapSize.set(1024, 1024);
+  sun.shadow.mapSize.set(mobile ? 512 : 1024, mobile ? 512 : 1024);
   sun.shadow.camera.near = 5;
   sun.shadow.camera.far = 240;
   const d = 42;
@@ -494,7 +494,7 @@ export function createRefineryScene(
   setWorldTimeHours(8.0);
 
   // Selection highlight box
-  const selectBox = new THREE.BoxHelper(equipGroups['C-101'], 0x38bdf8);
+  const selectBox = new THREE.BoxHelper(equipGroups['T-1101'], 0x38bdf8);
   selectBox.visible = false;
   scene.add(selectBox);
   let selectedId = null;
@@ -512,6 +512,10 @@ export function createRefineryScene(
   let activeRoom = null;
 
   const keysDown = new Set();
+  const stick = { x: 0, y: 0, run: false };   // on-screen joystick (mobile)
+  const touches = new Map();                  // active pointers for pinch zoom
+  let pinchDist = 0;
+  let pinched = false;
   let draggingLook = false;
   let lastMouse = { x: 0, y: 0 };
 
@@ -665,12 +669,29 @@ export function createRefineryScene(
   }
 
   function onPointerDown(e) {
+    touches.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    if (touches.size === 2) {
+      const [a, b] = [...touches.values()];
+      pinchDist = Math.hypot(a.x - b.x, a.y - b.y);
+      pinched = true;
+      draggingLook = false;
+      return;
+    }
+    if (touches.size === 1) pinched = false;
     downPos = { x: e.clientX, y: e.clientY };
     lastMouse = { x: e.clientX, y: e.clientY };
     if (engineerMode && e.button === 0) draggingLook = true;
   }
 
   function onPointerMove(e) {
+    if (touches.has(e.pointerId)) touches.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    if (touches.size === 2 && engineerMode) {
+      const [a, b] = [...touches.values()];
+      const dist = Math.hypot(a.x - b.x, a.y - b.y);
+      if (pinchDist > 0) engDist = THREE.MathUtils.clamp(engDist * (pinchDist / Math.max(1, dist)), 4.5, 24);
+      pinchDist = dist;
+      return;
+    }
     if (engineerMode && draggingLook) {
       const dx = e.clientX - lastMouse.x;
       const dy = e.clientY - lastMouse.y;
@@ -686,9 +707,15 @@ export function createRefineryScene(
   }
 
   function onPointerUp(e) {
+    const wasTracked = touches.delete(e.pointerId);
+    if (touches.size < 2) pinchDist = 0;
     draggingLook = false;
+    if (!wasTracked || pinched) {
+      if (touches.size === 0) pinched = false;
+      return;
+    }
     const moved = Math.hypot(e.clientX - downPos.x, e.clientY - downPos.y);
-    if (moved > 5) return;
+    if (moved > (e.pointerType === 'touch' ? 12 : 5)) return;
 
     const rect = renderer.domElement.getBoundingClientRect();
     pointer.x = ((e.clientX - rect.left) / rect.width) * 2 - 1;
@@ -746,6 +773,7 @@ export function createRefineryScene(
   renderer.domElement.addEventListener('wheel', onWheel, { passive: true });
   window.addEventListener('pointermove', onPointerMove);
   window.addEventListener('pointerup', onPointerUp);
+  window.addEventListener('pointercancel', (e) => { touches.delete(e.pointerId); draggingLook = false; pinchDist = 0; });
   window.addEventListener('keydown', onKeyDown);
   window.addEventListener('keyup', onKeyUp);
 
@@ -760,15 +788,9 @@ export function createRefineryScene(
 
   let lastMoving = false;
   let shadowAccum = 0;
-  function update(simState, rawDtReal, elapsed) {
+  function update(view, rawDtReal, elapsed, worldHours) {
     const dtReal = Math.max(0, Number(rawDtReal) || 0);
-    const pv = simState.pvs;
-    const eq = simState.equipment;
-    const c = simState.controls;
-
-    if (typeof simState.worldTimeHours === 'number') {
-      setWorldTimeHours(simState.worldTimeHours);
-    }
+    if (typeof worldHours === 'number') setWorldTimeHours(worldHours);
 
     // Clouds drift gently
     for (const cl of clouds) {
@@ -777,7 +799,7 @@ export function createRefineryScene(
     }
 
     // Equipment animation (pumps, fans, furnace, flare, gauges, LCDs)
-    plant.update(simState, dtReal, elapsed);
+    plant.update(view, dtReal, elapsed);
 
     // 8. Engineer WASD / waypoint movement
     let isMoving = false;
@@ -789,9 +811,14 @@ export function createRefineryScene(
       if (keysDown.has('KeyS') || keysDown.has('ArrowDown')) moveVec.sub(forward);
       if (keysDown.has('KeyD') || keysDown.has('ArrowRight')) moveVec.add(right);
       if (keysDown.has('KeyA') || keysDown.has('ArrowLeft')) moveVec.sub(right);
+      if (Math.abs(stick.x) + Math.abs(stick.y) > 0.05) {
+        moveVec.addScaledVector(forward, -stick.y).addScaledVector(right, stick.x);
+      }
     }
 
-    const speed = (keysDown.has('ShiftLeft') || keysDown.has('ShiftRight')) ? 8.0 : 4.5;
+    const running = keysDown.has('ShiftLeft') || keysDown.has('ShiftRight') || stick.run;
+    const stickMag = Math.min(1, Math.hypot(stick.x, stick.y));
+    const speed = (running ? 8.0 : 4.5) * (stickMag > 0.05 && keysDown.size === 0 ? Math.max(0.35, stickMag) : 1);
     if (moveVec.lengthSq() > 0.001) {
       isMoving = true;
       moveVec.normalize();
@@ -988,6 +1015,15 @@ export function createRefineryScene(
     }),
     getProjectedLabels,
     setLocalTalking: (flag) => { localTalking = Boolean(flag); },
+    setMoveInput: (x, y, run = false) => {
+      stick.x = x; stick.y = y; stick.run = run;
+      if (Math.abs(x) + Math.abs(y) > 0.05) {
+        moveTarget = null;
+        moveQueue = [];
+        waypointRing.visible = false;
+        if (!engineerMode) setEngineerMode(true);
+      }
+    },
     getRenderInfo: () => ({ calls: renderer.info.render.calls, triangles: renderer.info.render.triangles, pixelRatio: renderer.getPixelRatio() }),
     setPixelRatio: (pr) => { renderer.setPixelRatio(pr); resize(); },
     dispose,

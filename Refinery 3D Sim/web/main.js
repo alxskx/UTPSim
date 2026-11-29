@@ -1,156 +1,91 @@
-import {
-  SCENARIOS,
-  EQUIPMENT_META,
-  createSimulation,
-  stepSimulation,
-  applyControl,
-  triggerFault,
-  startStandbyPump,
-  startPump,
-  stopPump,
-  resetStandbyFan,
-  triggerESD,
-  acknowledgeAlarms,
-  resetSimulation,
-  jumpWorldTime,
-  setRandomFaults,
-  exportSnapshot,
-  applySnapshot,
-} from './sim.js';
+/**
+ * CDU Unit 11 — 3D plant game.
+ *
+ * The process is the CDU Unit 11 DCS simulator (web/dcs) running in this page through
+ * cdubridge.js. The 3D world shows its live state; field actions (pump START/STOP,
+ * MCC restarts, lab samples) send normal CDU commands; Q opens the real DCS pages.
+ */
+import { EQUIPMENT_META } from './equipment.js';
 import { createRefineryScene } from './scene.js';
 import { createCoopClient } from './coop.js';
 import { createCrewComms } from './crewchat.js';
+import { createCduBridge } from './cdubridge.js';
 
-const CONTROL_DEFS = [
-  { key: 'feedValve',    tag: 'FV-101', label: 'Crude Feed Valve' },
-  { key: 'fuelValve',    tag: 'FV-102', label: 'Furnace Fuel Gas' },
-  { key: 'refluxValve',  tag: 'FV-103', label: 'Overhead Reflux' },
-  { key: 'bottomsValve', tag: 'LV-101', label: 'Bottoms Draw' },
-  { key: 'flareValve',   tag: 'PV-101', label: 'Flare Blowdown' },
-  { key: 'condenserFan', tag: 'E-102',  label: 'Condenser Fan Setpoint' },
-];
+const $ = (id) => document.getElementById(id);
+const IS_TOUCH = window.matchMedia('(pointer: coarse)').matches || 'ontouchstart' in window;
+if (IS_TOUCH) document.body.classList.add('touch');
 
-const KPI_DEFS = [
-  { key: 'cot',          tag: 'TI-101',  label: 'Furnace COT',   unit: '°C',   fmt: (v) => v.toFixed(1), warn: (v) => v >= 385 || v <= 330, crit: (v) => v >= 395 },
-  { key: 'colPressure',  tag: 'PI-101',  label: 'Col Pressure',  unit: 'barg', fmt: (v) => v.toFixed(2), warn: (v) => v >= 1.75 || v <= 0.45, crit: (v) => v >= 1.95 },
-  { key: 'topTemp',      tag: 'TI-102',  label: 'Top Vapor T',   unit: '°C',   fmt: (v) => v.toFixed(1), warn: (v) => v >= 135 || v <= 95, crit: () => false },
-  { key: 'colDeltaP',    tag: 'PDI-101', label: 'Tray ΔP Flood', unit: 'bar',  fmt: (v) => v.toFixed(2), warn: (v) => v >= 0.65, crit: (v) => v >= 0.75 },
-  { key: 'bottomsLevel', tag: 'LI-101',  label: 'Bottoms Level', unit: '%',    fmt: (v) => v.toFixed(1), warn: (v) => v >= 75 || v <= 25, crit: (v) => v >= 82 || v <= 18 },
-  { key: 'feedFlow',     tag: 'FI-101',  label: 'Crude Charge',  unit: 'm³/h', fmt: (v) => v.toFixed(1), warn: (v) => v <= 80, crit: (v) => v <= 60 },
-];
+// DOM
+const viewport = $('viewport');
+const labelsLayer = $('labels-layer');
+const scenarioSelect = $('scenario-select');
+const scenarioSub = $('scenario-subtitle');
+const shiftTimerEl = $('shift-timer');
+const simStatusDot = $('sim-status-dot');
+const topAlarmCountEl = $('top-alarm-count');
+const topScoreValEl = $('top-score-val');
+const btnAlarmPill = $('btn-alarm-pill');
+const btnPause = $('btn-pause');
+const btnSpeed = $('btn-speed');
+const btnCoop = $('btn-coop');
+const btnTime = $('btn-time');
+const btnLabels = $('btn-labels');
+const btnSound = $('btn-sound');
+const btnBriefing = $('btn-briefing');
+const btnReset = $('btn-reset');
+const btnOpenDcs = $('btn-open-dcs');
+const btnCloseDcs = $('btn-close-dcs');
+const btnWalk = $('btn-walk');
+const dcsOverlay = $('dcs-overlay');
+const dcsFrame = $('dcs-frame');
+const dcsRoleEl = $('dcs-role');
+const inspectorToast = $('inspector-toast');
+const inspTitle = $('insp-title');
+const inspDesc = $('insp-desc');
+const inspLive = $('insp-live');
+const inspTags = $('insp-tags');
+const inspActions = $('insp-actions');
+const proximityHint = $('proximity-hint');
+const walkHint = $('walk-hint');
+const plantAlertEl = $('plant-alert');
+const modalOverlay = $('modal-overlay');
+const modalTag = $('modal-tag');
+const modalTitle = $('modal-title');
+const modalBody = $('modal-body');
+const modalList = $('modal-list');
+const modalStart = $('modal-start');
+const coopOverlay = $('coop-overlay');
+const coopSetupView = $('coop-setup-view');
+const coopActiveView = $('coop-active-view');
+const coopNameInput = $('coop-name');
+const coopRoleSelect = $('coop-role');
+const coopRoomInput = $('coop-room-input');
+const coopRoomBadge = $('coop-room-badge');
+const coopRoleBadge = $('coop-role-badge');
+const coopRosterEl = $('coop-roster');
+const coopChatLogEl = $('coop-chat-log');
 
-// DOM elements
-const viewport = document.getElementById('viewport');
-const labelsLayer = document.getElementById('labels-layer');
-const scenarioSelect = document.getElementById('scenario-select');
-const scenarioSub = document.getElementById('scenario-subtitle');
-const shiftTimerEl = document.getElementById('shift-timer');
-const simStatusDot = document.getElementById('sim-status-dot');
-const topAlarmCountEl = document.getElementById('top-alarm-count');
-const topScoreValEl = document.getElementById('top-score-val');
-const btnAlarmPill = document.getElementById('btn-alarm-pill');
+function escapeHtml(text) {
+  return String(text ?? '').replace(/[&<>"']/g, (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch]));
+}
+const fmt = (v, d = 1) => (v == null || !isFinite(v) ? '—' : Number(v).toFixed(d));
 
-const dcsOverlay = document.getElementById('dcs-computer-overlay');
-const btnOpenDcs = document.getElementById('btn-open-dcs');
-const btnCloseDcs = document.getElementById('btn-close-dcs');
-const kpiGrid = document.getElementById('kpi-grid');
-const slidersList = document.getElementById('sliders-list');
-const alarmList = document.getElementById('alarm-list');
-const alarmCountEl = document.getElementById('alarm-count');
-const eventLogEl = document.getElementById('event-log');
-const scoreValEl = document.getElementById('score-val');
-const scoreSubEl = document.getElementById('score-sub');
-const trendCanvas = document.getElementById('trend-canvas');
-const trendCtx = trendCanvas.getContext('2d');
-
-const inspectorToast = document.getElementById('inspector-toast');
-const inspTitle = document.getElementById('insp-title');
-const inspDesc = document.getElementById('insp-desc');
-const inspTags = document.getElementById('insp-tags');
-const inspActions = document.getElementById('insp-actions');
-const inspClose = document.getElementById('insp-close');
-
-const proximityHint = document.getElementById('proximity-hint');
-const walkHint = document.getElementById('walk-hint');
-
-const modalOverlay = document.getElementById('modal-overlay');
-const modalTag = document.getElementById('modal-tag');
-const modalTitle = document.getElementById('modal-title');
-const modalBody = document.getElementById('modal-body');
-const modalList = document.getElementById('modal-list');
-const modalStart = document.getElementById('modal-start');
-const modalRetry = document.getElementById('modal-retry');
-
-const btnPause = document.getElementById('btn-pause');
-const btnSpeed = document.getElementById('btn-speed');
-const btnCoop = document.getElementById('btn-coop');
-const btnTime = document.getElementById('btn-time');
-const btnRandomFaults = document.getElementById('btn-random-faults');
-const btnLabels = document.getElementById('btn-labels');
-const btnSound = document.getElementById('btn-sound');
-const btnBriefing = document.getElementById('btn-briefing');
-const btnReset = document.getElementById('btn-reset');
-const btnEsd = document.getElementById('btn-esd');
-const btnStandbyPump = document.getElementById('btn-standby-pump');
-const btnBackupFan = document.getElementById('btn-backup-fan');
-const btnAck = document.getElementById('btn-ack');
-const btnWalk = document.getElementById('btn-walk');
-const sandboxFaultsBlock = document.getElementById('sandbox-faults-block');
-
-const coopOverlay = document.getElementById('coop-overlay');
-const coopClose = document.getElementById('coop-close');
-const coopSetupView = document.getElementById('coop-setup-view');
-const coopActiveView = document.getElementById('coop-active-view');
-const coopNameInput = document.getElementById('coop-name');
-const coopRoleSelect = document.getElementById('coop-role');
-const coopRoomInput = document.getElementById('coop-room-input');
-const btnCoopHost = document.getElementById('btn-coop-host');
-const btnCoopJoin = document.getElementById('btn-coop-join');
-const btnCoopLeave = document.getElementById('btn-coop-leave');
-const btnCoopCopy = document.getElementById('btn-coop-copy');
-const coopRoomBadge = document.getElementById('coop-room-badge');
-const coopRoleBadge = document.getElementById('coop-role-badge');
-const coopRosterEl = document.getElementById('coop-roster');
-const coopChatLogEl = document.getElementById('coop-chat-log');
-const coopChatInput = document.getElementById('coop-chat-input');
-const btnCoopSend = document.getElementById('btn-coop-send');
-const radioToastEl = document.getElementById('radio-toast');
-
-// App State
-const sim = createSimulation('live_plant');
-let paused = true; // Paused until Begin Watch
-let simSpeed = 1;
+// ---------------------------------------------------------------------------
+// App state
+// ---------------------------------------------------------------------------
+let worldHours = 8.0;            // 24 h plant day in 20 real minutes
+const WORLD_HOURS_PER_SEC = 24 / 1200;
 let showLabels = true;
 let soundEnabled = false;
-let esdArmedUntil = 0;
-let outcomeShown = false;
 let dcsOpen = false;
-const trendHistory = [];
-let trendSampleAccum = 0;
+let sceneCtrl = null;
+let comms = null;
+let lastAlertShown = 0;
 
-// Web Audio alarm tone (off by default)
+// ---------------------------------------------------------------------------
+// Audio: alarm horn, pump motor start/stop, running hum
+// ---------------------------------------------------------------------------
 let audioCtx = null;
-let alarmBeepCooldown = 0;
-function playAlarmTone(isCrit) {
-  if (!soundEnabled) return;
-  try {
-    if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
-    const osc = audioCtx.createOscillator();
-    const gain = audioCtx.createGain();
-    osc.type = isCrit ? 'sawtooth' : 'triangle';
-    osc.frequency.value = isCrit ? 780 : 540;
-    gain.gain.setValueAtTime(0.04, audioCtx.currentTime);
-    gain.gain.exponentialRampToValueAtTime(0.001, audioCtx.currentTime + 0.18);
-    osc.connect(gain);
-    gain.connect(audioCtx.destination);
-    osc.start();
-    osc.stop(audioCtx.currentTime + 0.19);
-  } catch {
-    // Ignore browser audio restrictions
-  }
-}
-
-// ---- Pump motor sounds (always on: contactor clunk + motor run-up / run-down) ----
 function ensureAudio() {
   try {
     if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
@@ -162,6 +97,22 @@ function ensureAudio() {
 }
 window.addEventListener('pointerdown', ensureAudio, { once: true });
 window.addEventListener('keydown', ensureAudio, { once: true });
+
+let alarmBeepCooldown = 0;
+function playAlarmTone(isCrit) {
+  if (!soundEnabled) return;
+  const ctx = ensureAudio();
+  if (!ctx) return;
+  const osc = ctx.createOscillator();
+  const gain = ctx.createGain();
+  osc.type = isCrit ? 'sawtooth' : 'triangle';
+  osc.frequency.value = isCrit ? 780 : 540;
+  gain.gain.setValueAtTime(0.04, ctx.currentTime);
+  gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.18);
+  osc.connect(gain).connect(ctx.destination);
+  osc.start();
+  osc.stop(ctx.currentTime + 0.19);
+}
 
 function noiseBurst(ctx, when, dur, vol, freq) {
   const len = Math.floor(ctx.sampleRate * dur);
@@ -184,7 +135,7 @@ function playPumpSound(starting, loudness = 1) {
   if (!ctx) return;
   const t0 = ctx.currentTime + 0.02;
   const vol = 0.5 * loudness;
-  noiseBurst(ctx, t0, 0.09, 0.9 * vol, 900); // contactor clunk
+  noiseBurst(ctx, t0, 0.09, 0.9 * vol, 900);
   const out = ctx.createGain();
   const lp = ctx.createBiquadFilter();
   lp.type = 'lowpass';
@@ -222,7 +173,6 @@ function playPumpSound(starting, loudness = 1) {
   whine.stop(t0 + dur + 0.05);
 }
 
-// Continuous running hum, louder as OP-01 walks closer to a running pump
 let pumpHum = null;
 function updatePumpHum() {
   if (!audioCtx || audioCtx.state !== 'running' || !sceneCtrl) return;
@@ -261,103 +211,57 @@ function pumpLoudness(pumpId) {
   const ep = sceneCtrl.getEngineerPosition();
   const p = sceneCtrl.getPumpPositions().find((q) => q.id === pumpId);
   if (!p) return 1;
-  const d = Math.hypot(ep.x - p.x, ep.z - p.z);
-  return Math.max(0.25, 1 - d / 40);
-}
-let lastPumpState = null;
-
-function updateCamButtons(engineerActive, presetName = null) {
-  btnWalk.classList.toggle('active', engineerActive);
-  walkHint.classList.toggle('hidden', !engineerActive || dcsOpen);
-  document.querySelectorAll('[data-cam]').forEach((b) => {
-    b.classList.toggle('active', !engineerActive && b.dataset.cam === presetName);
-  });
+  return Math.max(0.25, 1 - Math.hypot(ep.x - p.x, ep.z - p.z) / 40);
 }
 
-function syncMovementLock() {
-  const modalVisible = !modalOverlay.classList.contains('hidden');
-  const coopVisible = !coopOverlay.classList.contains('hidden');
-  const chatTyping = comms?.isTyping() ?? false;
-  sceneCtrl?.setMovementEnabled(!dcsOpen && !modalVisible && !coopVisible && !chatTyping);
-}
+// ---------------------------------------------------------------------------
+// CDU plant (your DCS simulator) + co-op
+// ---------------------------------------------------------------------------
+const bridge = await createCduBridge();
+const CDU = bridge.CDU;
+const S = () => bridge.getS();
+const cmd = (c) => bridge.cmd(c);
 
-function executeAction(type, payload) {
-  if (type === 'control') applyControl(sim, payload.key, payload.value);
-  else if (type === 'start_pump') startStandbyPump(sim);
-  else if (type === 'pump_start') startPump(sim, payload);
-  else if (type === 'pump_stop') stopPump(sim, payload);
-  else if (type === 'reset_fan') resetStandbyFan(sim);
-  else if (type === 'ack') acknowledgeAlarms(sim);
-  else if (type === 'esd') triggerESD(sim);
-  else if (type === 'fault') triggerFault(sim, payload);
-  else if (type === 'random_faults') setRandomFaults(sim, payload);
-  else if (type === 'jump_time') jumpWorldTime(sim, payload);
-  else if (type === 'reset') switchScenario(payload || sim.scenarioId, true);
-}
-
-function dispatchAction(type, payload) {
-  if (coop.isConnected() && !coop.isHost()) {
-    coop.sendAction(type, payload);
-    if (type === 'control') applyControl(sim, payload.key, payload.value);
-  } else {
-    executeAction(type, payload);
-  }
-}
-
-let lastChatCount = 0;
-let comms = null;
-function escapeHtml(text) {
-  return String(text ?? '').replace(/[&<>"']/g, (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch]));
-}
-let radioToastTimer = null;
-function showRadioToast(msg) {
-  radioToastEl.textContent = `📻 ${msg.callsign} (${msg.from}): ${msg.text}`;
-  radioToastEl.classList.remove('hidden');
-  if (radioToastTimer) clearTimeout(radioToastTimer);
-  radioToastTimer = setTimeout(() => radioToastEl.classList.add('hidden'), 4500);
-}
-
+let isCoopClient = false;
 const coop = createCoopClient({
   getPose: () => sceneCtrl?.getEngineerPose() || { x: 4, z: 12, rotY: 3.14, moving: false },
-  getSimSnapshot: () => exportSnapshot(sim),
+  getSimSnapshot: () => {
+    const cdu = bridge.getHostState();
+    return cdu ? { cdu, worldHours } : null;
+  },
   onStateSync: (snap) => {
-    const prevScenario = sim.scenarioId;
-    applySnapshot(sim, snap);
-    if (sim.scenarioId !== prevScenario) {
-      scenarioSelect.value = sim.scenarioId;
-      scenarioSub.textContent = SCENARIOS[sim.scenarioId]?.subtitle || '';
-      sandboxFaultsBlock.classList.toggle('hidden', sim.scenarioId !== 'free_ops' && sim.scenarioId !== 'live_plant');
-    }
-    paused = false;
-    renderHud();
+    if (!snap) return;
+    if (typeof snap.cdu === 'string') bridge.deliverState(snap.cdu);
+    if (typeof snap.worldHours === 'number') worldHours = snap.worldHours;
   },
   onRemotePlayers: (players, selfId) => {
     sceneCtrl?.syncRemotePlayers(players, selfId);
     comms?.onPlayers(players, selfId);
+    bridge.setNames(Object.fromEntries((players || []).map((p) => [p.callsign, p.name])));
     coopRosterEl.innerHTML = (players || [])
-      .map(
-        (p) =>
-          `<span class="crew-chip"><i class="crew-dot" style="background:${escapeHtml(p.color)}"></i>${escapeHtml(p.callsign)} · ${escapeHtml(p.name)}${p.isHost ? ' ★' : ''}</span>`
-      )
+      .map((p) => `<span class="crew-chip"><i class="crew-dot" style="background:${escapeHtml(p.color)}"></i>${escapeHtml(p.callsign)} · ${escapeHtml(p.name)}${p.isHost ? ' ★' : ''}</span>`)
       .join('');
   },
   onHostActions: (actions) => {
     for (const act of actions) {
-      executeAction(act.type, act.payload);
+      if (act.type === 'cdu') bridge.deliverCmd(act.payload, act.from);
+      else if (act.type === 'jump_time') worldHours = (worldHours + 4) % 24;
     }
-    renderHud();
   },
   onChatUpdate: (chat) => {
     coopChatLogEl.innerHTML = (chat || [])
       .map((m) => `<div class="${m.from === 'SYSTEM' ? 'ev-info' : 'ev-ok'}">[${escapeHtml(m.callsign)}] ${escapeHtml(m.from === 'SYSTEM' ? m.text : `${m.from}: ${m.text}`)}</div>`)
       .join('');
     coopChatLogEl.scrollTop = coopChatLogEl.scrollHeight;
-    lastChatCount = (chat || []).length;
     comms?.onChat(chat);
   },
   onVoiceClips: (clips) => comms?.onVoice(clips),
   onStatusChange: (status) => {
     comms?.onStatus(status);
+    isCoopClient = status.connected && !status.isHost;
+    bridge.setRole(status.connected ? (status.isHost ? 'host' : 'op') : 'solo');
+    document.body.classList.toggle('coop-on', status.connected);
+    document.body.classList.toggle('coop-client', isCoopClient);
     if (status.connected) {
       btnCoop.textContent = `🤝 ${status.room} (${status.players.length})`;
       btnCoop.classList.add('active');
@@ -370,110 +274,188 @@ const coop = createCoopClient({
       btnCoop.classList.remove('active');
       coopSetupView.classList.remove('hidden');
       coopActiveView.classList.add('hidden');
-      lastChatCount = 0;
     }
   },
 });
+bridge.attachCoop(coop);
 
-function openDcsComputer() {
+// ---------------------------------------------------------------------------
+// DCS overlay (iframe with your DCS pages)
+// ---------------------------------------------------------------------------
+function syncMovementLock() {
+  const modalVisible = !modalOverlay.classList.contains('hidden');
+  const coopVisible = !coopOverlay.classList.contains('hidden');
+  const typing = comms?.isTyping() ?? false;
+  sceneCtrl?.setMovementEnabled(!dcsOpen && !modalVisible && !coopVisible && !typing);
+}
+
+function openDcs(page = 'index') {
   dcsOpen = true;
+  const url = bridge.dcsUrl(page);
+  if (!dcsFrame.src.endsWith(url)) dcsFrame.src = url;
   dcsOverlay.classList.remove('hidden');
   btnOpenDcs.classList.add('active');
   walkHint.classList.add('hidden');
+  dcsRoleEl.textContent = isCoopClient ? 'Crew view — host runs the plant' : coop.isConnected() ? 'Host' : '';
   syncMovementLock();
-  renderHud();
-  renderTrends();
+  setTimeout(() => dcsFrame.focus(), 50);
 }
 
-function closeDcsComputer() {
+function closeDcs() {
   dcsOpen = false;
   dcsOverlay.classList.add('hidden');
   btnOpenDcs.classList.remove('active');
-  walkHint.classList.toggle('hidden', !(sceneCtrl?.getEngineerMode() ?? false));
+  dcsFrame.src = 'about:blank';   // unload: saves CPU/GPU, especially on phones
+  walkHint.classList.toggle('hidden', IS_TOUCH || !(sceneCtrl?.getEngineerMode() ?? false));
   syncMovementLock();
+  window.focus();
 }
 
-// Initialize 3D scene
-let sceneCtrl = null;
-function toggleDcs() {
-  if (!coopOverlay.classList.contains('hidden')) {
-    coopOverlay.classList.add('hidden');
-    syncMovementLock();
-    return;
+const toggleDcs = () => (dcsOpen ? closeDcs() : openDcs());
+
+window.addEventListener('message', (e) => {
+  if (e.origin !== location.origin || !e.data || e.data.type !== 'cdu-key') return;
+  const { kind, code } = e.data;
+  if (code === 'Tab') {
+    if (!comms?.isActive()) return;
+    if (kind === 'keydown') comms.tabDown(false);
+    else comms.tabUp();
+  } else if (kind === 'keydown' && (code === 'KeyQ' || code === 'Escape')) {
+    closeDcs();
   }
-  if (dcsOpen) closeDcsComputer();
-  else openDcsComputer();
+});
+
+// ---------------------------------------------------------------------------
+// 3D scene
+// ---------------------------------------------------------------------------
+function updateCamButtons(engineerActive, presetName = null) {
+  btnWalk.classList.toggle('active', engineerActive);
+  walkHint.classList.toggle('hidden', IS_TOUCH || !engineerActive || dcsOpen);
+  document.querySelectorAll('[data-cam]').forEach((b) => {
+    b.classList.toggle('active', !engineerActive && b.dataset.cam === presetName);
+  });
 }
+
+try {
+  sceneCtrl = createRefineryScene(viewport, {
+    onSelectEquipment: (id) => showInspector(id),
+    onOpenComputer: () => openDcs(),
+    onEngineerModeChange: (active) => updateCamButtons(active),
+    mobile: IS_TOUCH,
+  });
+} catch (err) {
+  console.error('3D scene init failed:', err);
+  $('cdn-banner').classList.remove('hidden');
+}
+
 comms = createCrewComms({
   coop,
   getScene: () => sceneCtrl,
   ensureAudio,
   labelsLayer,
   onTypingChange: () => syncMovementLock(),
-  onTapTab: () => toggleDcs(),
 });
-try {
-  sceneCtrl = createRefineryScene(viewport, {
-    onSelectEquipment: (id) => showInspector(id),
-    onOpenComputer: () => openDcsComputer(),
-    onEngineerModeChange: (active) => updateCamButtons(active),
-  });
-} catch (err) {
-  console.error('3D scene init failed:', err);
-  document.getElementById('cdn-banner').classList.remove('hidden');
+
+// ---------------------------------------------------------------------------
+// Session picker, briefing
+// ---------------------------------------------------------------------------
+for (const opt of bridge.sessionOptions()) {
+  const o = document.createElement('option');
+  o.value = opt.value;
+  o.textContent = opt.label;
+  scenarioSelect.appendChild(o);
+}
+scenarioSelect.addEventListener('change', () => {
+  bridge.startSession(scenarioSelect.value);
+  setTimeout(showBriefingModal, 300);
+});
+
+function showBriefingModal() {
+  const s = S();
+  modalTag.textContent = 'SHIFT BRIEFING';
+  modalTitle.textContent = s?.session?.title || 'CDU Unit 11 — normal operation';
+  modalBody.textContent = s?.session?.brief || 'Unit lined out at design charge. Walk the plant, check the field equipment and keep the products on spec from the DCS.';
+  const steps = s?.proc ? CDU.PROCS[s.proc.id]?.steps || [] : [];
+  const items = steps.length
+    ? steps.slice(0, 6).map((st, i) => `${i + 1}. ${st[0]}`).concat(steps.length > 6 ? [`… ${steps.length - 6} more steps — follow the step tracker in the DCS`] : [])
+    : [
+      'Walk the plant (WASD or the on-screen stick) and inspect equipment with E',
+      'Press Q for the DCS: preheat, heater, fractionator, overhead, rundown, trends, alarms',
+      'Start / stop the crude charge pumps P-6001A/B at their local stations',
+      'Restart tripped motors from the MCC-101 substation, check samples in LAB-101',
+    ];
+  modalList.innerHTML = items.map((o) => `<li>${escapeHtml(o)}</li>`).join('');
+  modalOverlay.classList.remove('hidden');
+  syncMovementLock();
+}
+modalStart.addEventListener('click', () => {
+  modalOverlay.classList.add('hidden');
+  syncMovementLock();
+});
+
+// ---------------------------------------------------------------------------
+// Inspector & 3D tags
+// ---------------------------------------------------------------------------
+function liveSummary(id) {
+  const s = S();
+  if (!s) return '';
+  const p = s.p;
+  const c = (t) => s.ctl[t];
+  switch (id) {
+    case 'TK-6001': return `Bach Ho in charge ${fmt(p.xBH * 100, 0)} % (HIC-002) · feed from tankage ${fmt(p.Fin, 0)} t/h`;
+    case 'P-6001': return `P-6001 ${s.eq.P6001 ? 'RUNNING' : 'STOPPED'} · desalter PIC-011 ${fmt(p.Pd, 2)} kg/cm²g · charge FIC-069 ${fmt(p.F, 0)} t/h`;
+    case 'E-1101': return `Cold train out ${fmt(p.Tcold, 0)} °C · desalter ${fmt(p.Tdes, 0)} °C · hot train out ${fmt(p.Thot, 0)} °C`;
+    case 'H-1101': return `COT TIC-066 ${fmt(p.COT)} °C (SP ${fmt(c('TIC-066').sp)}) · skin ${fmt(p.skinMax, 0)} °C · O₂ ${fmt(p.O2)} % · burners ${s.eq.BURN ? 'ON' : 'OFF'}`;
+    case 'T-1101': return `Top TIC-076 ${fmt(p.Ttop)} °C · top ${fmt(p.Ptop, 2)} kg/cm²g · bottoms LIC-007 ${fmt(p.Lbot, 0)} % · overflash ${fmt(p.OF)} %`;
+    case 'E-1111': return `Fans ${s.eq.E1111 ? (s.fail.e1111Half ? 'HALF (one bay tripped)' : 'RUNNING') : 'STOPPED'} · D-1103 ${fmt(p.P1103, 2)} kg/cm²g`;
+    case 'D-1103': return `Naphtha LIC-038 ${fmt(p.L1103, 0)} % · water boot LIC-040 ${fmt(p.Lw, 0)} % · PIC-064 ${fmt(p.P1103, 2)} kg/cm²g`;
+    case 'P-1110': return `P-1110 ${s.eq.P1110 ? 'RUNNING' : 'STOPPED'} · stabilizer feed ${fmt(p.Fsf, 0)} t/h`;
+    case 'E-1110': return `Kero stripper T-1102 level ${fmt(p.Lk, 0)} % · kero ${fmt(p.Fkero, 0)} t/h`;
+    case 'E-1120': return `Residue to storage TIC-111 ${fmt(p.TresSto, 0)} °C · residue ${fmt(p.FresProd, 0)} t/h`;
+    case 'FL-901': return `Flare load ${fmt(p.flare || 0.5)} t/h · KO drum ${fmt(p.koLvl || 0, 0)} %`;
+    case 'CT-101': return `Cooling water supply ${fmt(p.cwS, 0)} °C`;
+    case 'B-101': return `LP ${fmt(p.lpP)} · MP ${fmt(p.mpP)} · HP ${fmt(p.hpP)} kg/cm²g`;
+    case 'LAB-101': return labReport();
+    default: return '';
+  }
 }
 
-// Populate scenario dropdown
-for (const sc of Object.values(SCENARIOS)) {
-  const opt = document.createElement('option');
-  opt.value = sc.id;
-  opt.textContent = sc.title;
-  scenarioSelect.appendChild(opt);
+function labReport() {
+  const s = S();
+  if (!s) return '';
+  const lab = s.p.lab || {};
+  const items = [['KFL', 'Kero flash', '°C'], ['FRZ', 'Kero freeze', '°C'], ['LFL', 'LGO flash', '°C'], ['POUR', 'LGO pour', '°C'], ['R360', 'Residue <360', 'vol%'], ['C5', 'LPG C5+', 'mol%'], ['C4N', 'Naphtha C4', 'wt%']];
+  const ok = s.p.ok || {};
+  const prods = ['KERO', 'LGO', 'HGO', 'RES'].map((k) => `${k} ${ok[k] ? '✔' : '✖'}`).join(' · ');
+  return `${items.map(([k, n, u]) => `${n} ${fmt(lab[k])} ${u}`).join(' · ')} — ${prods}`;
 }
 
-// Build KPI cards inside DCS Computer
-const kpiValueEls = {};
-const kpiCardEls = {};
-for (const def of KPI_DEFS) {
-  const card = document.createElement('div');
-  card.className = 'kpi-card';
-  card.innerHTML = `
-    <div class="kpi-top"><span>${def.tag}</span><span>${def.unit}</span></div>
-    <div class="kpi-val" id="kpi-${def.key}">--</div>
-    <div class="kpi-top"><span>${def.label}</span></div>
-  `;
-  kpiGrid.appendChild(card);
-  kpiCardEls[def.key] = card;
-  kpiValueEls[def.key] = card.querySelector('.kpi-val');
+function showInspector(equipId) {
+  const meta = EQUIPMENT_META[equipId];
+  if (!meta) return;
+  inspTitle.textContent = meta.name;
+  inspDesc.textContent = meta.role;
+  inspLive.textContent = liveSummary(equipId);
+  inspLive.dataset.equip = equipId;
+  inspTags.innerHTML = meta.tags.map((t) => `<span class="insp-pill">${escapeHtml(t)}</span>`).join('');
+  inspActions.innerHTML = '';
+  const addBtn = (label, fn, primary = false) => {
+    const b = document.createElement('button');
+    b.className = primary ? 'btn btn-primary' : 'btn';
+    b.textContent = label;
+    b.onclick = fn;
+    inspActions.appendChild(b);
+  };
+  if (['CR-101', 'MCC-101', 'LAB-101'].includes(equipId)) {
+    addBtn('Walk inside', () => { sceneCtrl?.walkToRoom(equipId); updateCamButtons(true); }, true);
+  }
+  if (meta.dcsPage) addBtn(`DCS: ${meta.dcsPage}`, () => openDcs(meta.dcsPage), !['CR-101', 'MCC-101', 'LAB-101'].includes(equipId));
+  if (equipId === 'OP-01') addBtn('Walk mode (WASD)', () => { sceneCtrl?.setEngineerMode(true); updateCamButtons(true); }, true);
+  inspActions.classList.toggle('hidden', inspActions.children.length === 0);
+  inspectorToast.classList.remove('hidden');
 }
+$('insp-close').addEventListener('click', () => inspectorToast.classList.add('hidden'));
 
-// Build control sliders inside DCS Computer
-const sliderInputs = {};
-const sliderValEls = {};
-for (const def of CONTROL_DEFS) {
-  const row = document.createElement('div');
-  row.className = 'slider-row';
-  row.innerHTML = `
-    <div class="slider-head">
-      <span><span class="slider-tag">${def.tag}</span> ${def.label}</span>
-      <span class="slider-tag" id="val-${def.key}">0%</span>
-    </div>
-    <input type="range" min="0" max="100" step="1" id="ctrl-${def.key}" />
-  `;
-  slidersList.appendChild(row);
-  const input = row.querySelector('input');
-  const valEl = row.querySelector(`#val-${def.key}`);
-  input.value = sim.controls[def.key];
-  valEl.textContent = `${Math.round(sim.controls[def.key])}%`;
-  input.addEventListener('input', () => {
-    dispatchAction('control', { key: def.key, value: Number(input.value) });
-    valEl.textContent = `${Math.round(sim.controls[def.key])}%`;
-  });
-  sliderInputs[def.key] = input;
-  sliderValEls[def.key] = valEl;
-}
-
-// Build floating 3D equipment tags
 const labelEls = {};
 for (const meta of Object.values(EQUIPMENT_META)) {
   const el = document.createElement('div');
@@ -484,183 +466,39 @@ for (const meta of Object.values(EQUIPMENT_META)) {
   el.addEventListener('click', () => {
     sceneCtrl?.focusEquipment(meta.id);
     showInspector(meta.id);
-    if (meta.id === 'DCS-01') {
-      openDcsComputer();
-    }
+    if (meta.id === 'DCS-01') openDcs();
   });
   labelsLayer.appendChild(el);
   labelEls[meta.id] = el;
 }
 
-function showInspector(equipId) {
-  const meta = EQUIPMENT_META[equipId];
-  if (!meta) return;
-  inspTitle.textContent = meta.name;
-  inspDesc.textContent = meta.role;
-  inspTags.innerHTML = meta.tags.map((t) => `<span class="insp-pill">${t}</span>`).join('');
-
-  inspActions.innerHTML = '';
-  if (equipId === 'CR-101' || equipId === 'MCC-101' || equipId === 'LAB-101') {
-    const walkBtn = document.createElement('button');
-    walkBtn.className = 'btn btn-primary';
-    walkBtn.textContent = 'Walk Inside Room';
-    walkBtn.onclick = () => {
-      sceneCtrl?.walkToRoom(equipId);
-      updateCamButtons(true);
-    };
-    inspActions.appendChild(walkBtn);
-    if (equipId === 'CR-101') {
-      const dcsBtn = document.createElement('button');
-      dcsBtn.className = 'btn';
-      dcsBtn.textContent = 'Open DCS [Tab]';
-      dcsBtn.onclick = () => openDcsComputer();
-      inspActions.appendChild(dcsBtn);
-    }
-    inspActions.classList.remove('hidden');
-  } else if (equipId === 'DCS-01') {
-    const b = document.createElement('button');
-    b.className = 'btn btn-primary';
-    b.textContent = 'Open DCS Computer [Tab]';
-    b.onclick = () => openDcsComputer();
-    inspActions.appendChild(b);
-    inspActions.classList.remove('hidden');
-  } else if (equipId === 'OP-01') {
-    const b = document.createElement('button');
-    b.className = 'btn btn-primary';
-    b.textContent = 'Control Engineer (WASD)';
-    b.onclick = () => {
-      sceneCtrl?.setEngineerMode(true);
-      updateCamButtons(true);
-    };
-    inspActions.appendChild(b);
-    inspActions.classList.remove('hidden');
-  } else {
-    inspActions.classList.add('hidden');
-  }
-  inspectorToast.classList.remove('hidden');
+// ---------------------------------------------------------------------------
+// Field actions (proximity prompt / E key)
+// ---------------------------------------------------------------------------
+let fieldToastTimer = null;
+function fieldToast(text) {
+  plantAlertEl.innerHTML = `<span>${escapeHtml(text)}</span>`;
+  plantAlertEl.className = 'plant-alert field';
+  clearTimeout(fieldToastTimer);
+  fieldToastTimer = setTimeout(() => plantAlertEl.classList.add('hidden'), 3500);
 }
 
-inspClose.addEventListener('click', () => inspectorToast.classList.add('hidden'));
-
-function syncSliders() {
-  for (const def of CONTROL_DEFS) {
-    const v = Math.round(sim.controls[def.key]);
-    if (document.activeElement !== sliderInputs[def.key]) {
-      sliderInputs[def.key].value = v;
-    }
-    sliderInputs[def.key].disabled = sim.equipment.esdActive || sim.outcome !== 'running';
-    sliderValEls[def.key].textContent = `${v}%`;
-  }
+/** Run a CDU command from the field and report what the plant said back (journal). */
+function fieldCmd(c, okText) {
+  const before = S()?.journal?.[0];
+  cmd({ ...c, src: 'FIELD OP-01' });
+  setTimeout(() => {
+    const j = S()?.journal?.[0];
+    if (j && j !== before && /refused/i.test(j.msg)) fieldToast(`⚠ ${j.msg}`);
+    else if (okText) fieldToast(okText);
+  }, isCoopClient ? 700 : 60);
 }
 
-function showBriefingModal() {
-  const sc = SCENARIOS[sim.scenarioId];
-  modalTag.textContent = 'SHIFT BRIEFING';
-  modalTitle.textContent = sc.title;
-  modalBody.textContent = sc.briefing;
-  modalList.innerHTML = sc.objectives.map((o) => `<li>${o}</li>`).join('');
-  modalStart.textContent = sim.time > 0 ? 'Resume Watch' : 'Begin Watch';
-  modalRetry.classList.add('hidden');
-  modalOverlay.classList.remove('hidden');
-  syncMovementLock();
-}
-
-function showOutcomeModal() {
-  const titles = {
-    completed: 'SHIFT COMPLETED',
-    safe_esd: 'SAFE ESD COMPLETE',
-    trip_failure: 'UNIT SAFETY TRIP',
-  };
-  modalTag.textContent = titles[sim.outcome] || 'SHIFT ENDED';
-  modalTitle.textContent = `${SCENARIOS[sim.scenarioId].title} — Score ${sim.metrics.shiftScore}/100`;
-  modalBody.textContent = sim.outcomeReason;
-  modalList.innerHTML = [
-    `Safety Score: ${Math.round(sim.metrics.safetyScore)}%`,
-    `Product Spec Quality: ${Math.round(sim.metrics.specAccum / Math.max(1, sim.metrics.samples))}%`,
-    `Total Flared Hydrocarbon: ${sim.metrics.totalFlareTons.toFixed(3)} tonnes`,
-  ].map((line) => `<li>${line}</li>`).join('');
-  modalStart.textContent = 'Inspect 3D Plant';
-  modalRetry.classList.remove('hidden');
-  modalOverlay.classList.remove('hidden');
-  syncMovementLock();
-}
-
-function switchScenario(scenarioId, skipModal = false) {
-  resetSimulation(sim, scenarioId);
-  trendHistory.length = 0;
-  outcomeShown = false;
-  paused = !skipModal;
-  esdArmedUntil = 0;
-  btnEsd.classList.remove('armed');
-  btnEsd.textContent = 'ESD';
-  scenarioSelect.value = scenarioId;
-  scenarioSub.textContent = SCENARIOS[scenarioId].subtitle;
-  sandboxFaultsBlock.classList.toggle('hidden', scenarioId !== 'free_ops' && scenarioId !== 'live_plant');
-  closeDcsComputer();
-  sceneCtrl?.resetEngineerPosition();
-  syncSliders();
-  renderHud();
-  if (!skipModal) showBriefingModal();
-}
-
-function renderTrends() {
-  const w = trendCanvas.width;
-  const h = trendCanvas.height;
-  trendCtx.clearRect(0, 0, w, h);
-
-  trendCtx.strokeStyle = 'rgba(148,163,184,0.14)';
-  trendCtx.lineWidth = 1;
-  for (let y = 0.25; y < 1; y += 0.25) {
-    trendCtx.beginPath();
-    trendCtx.moveTo(0, h * y);
-    trendCtx.lineTo(w, h * y);
-    trendCtx.stroke();
-  }
-  if (trendHistory.length < 2) return;
-
-  const series = [
-    { key: 'cot',   color: '#fb923c', min: 250, max: 430 },
-    { key: 'press', color: '#38bdf8', min: 0.2, max: 2.5 },
-    { key: 'top',   color: '#a78bfa', min: 70,  max: 160 },
-    { key: 'lvl',   color: '#34d399', min: 0,   max: 100 },
-  ];
-
-  for (const s of series) {
-    trendCtx.strokeStyle = s.color;
-    trendCtx.lineWidth = 1.7;
-    trendCtx.beginPath();
-    trendHistory.forEach((pt, idx) => {
-      const x = (idx / Math.max(1, trendHistory.length - 1)) * w;
-      const norm = (pt[s.key] - s.min) / (s.max - s.min);
-      const y = h - Math.max(0.04, Math.min(0.96, norm)) * h;
-      if (idx === 0) trendCtx.moveTo(x, y);
-      else trendCtx.lineTo(x, y);
-    });
-    trendCtx.stroke();
-  }
-}
-
-function updatePidStrip() {
-  const pv = sim.pvs;
-  const eq = sim.equipment;
-  document.getElementById('pid-pump').textContent = `${pv.feedFlow.toFixed(0)} m³/h`;
-  document.getElementById('pid-preheat').textContent = `${pv.preheatTemp.toFixed(0)} °C`;
-  document.getElementById('pid-cot').textContent = `${pv.cot.toFixed(0)} °C`;
-  document.getElementById('pid-col').textContent = `${pv.colPressure.toFixed(2)} b`;
-  document.getElementById('pid-fan').textContent = `${pv.fanRpmPct.toFixed(0)}%`;
-  document.getElementById('pid-drum').textContent = `${pv.refluxDrumLevel.toFixed(0)}%`;
-  document.getElementById('pid-flare').textContent = `${pv.flareLoad.toFixed(1)} t/h`;
-
-  const setNodeState = (elId, warn, crit) => {
-    const el = document.getElementById(elId);
-    el.classList.toggle('crit', crit);
-    el.classList.toggle('warn', !crit && warn);
-  };
-  setNodeState('pid-node-pump', !eq.pumpARunning && !eq.pumpBRunning, !eq.pumpARunning && !eq.pumpBRunning);
-  setNodeState('pid-node-furnace', pv.cot >= 385, pv.cot >= 395);
-  setNodeState('pid-node-col', pv.colPressure >= 1.75 || pv.colDeltaP >= 0.65, pv.colPressure >= 1.95 || pv.colDeltaP >= 0.75);
-  setNodeState('pid-node-cond', eq.condenserTripped, eq.condenserTripped && !eq.standbyFanReady);
-  setNodeState('pid-node-flare', pv.flareLoad > 2.0, pv.psvLift > 0.01);
+const TRIPPABLE = ['P6001', 'P1101', 'P1106', 'P1102', 'P1114', 'P1110', 'B1101', 'E1111'];
+function trippedMotors() {
+  const s = S();
+  if (!s) return [];
+  return TRIPPABLE.filter((k) => !s.eq[k] && s.trip && s.trip[k]);
 }
 
 function updateProximityPrompt() {
@@ -669,292 +507,197 @@ function updateProximityPrompt() {
     return;
   }
   const near = sceneCtrl.getNearbyEquipment();
-  if (!near) {
+  const s = S();
+  if (!near || !s) {
     proximityHint.classList.add('hidden');
     return;
   }
+  const v = bridge.view();
+  let text = '';
+  let action = '';
   if (near.id === 'CR-101' || near.id === 'DCS-01') {
-    proximityHint.textContent = near.inside
-      ? 'Inside CR-101 Control Room · [E] Open DCS Computer (DCS-01)'
-      : 'At CR-101 Doorway · Walk in or press [E] for DCS Computer';
-    proximityHint.dataset.action = 'open_dcs';
+    text = near.inside ? 'Inside CR-101 · [E] Open DCS-01' : 'CR-101 door · [E] Open DCS';
+    action = 'dcs:index';
   } else if (near.id === 'MCC-101') {
-    const pumpTripped = !sim.equipment.pumpARunning && !sim.equipment.pumpBRunning;
-    const fanTripped = sim.equipment.condenserTripped && !sim.equipment.standbyFanReady;
-    if (pumpTripped) {
-      proximityHint.textContent = `${near.inside ? 'Inside MCC-101 · ' : ''}[E] Close Standby Breaker P-101B`;
-      proximityHint.dataset.action = 'start_pump';
-    } else if (fanTripped) {
-      proximityHint.textContent = `${near.inside ? 'Inside MCC-101 · ' : ''}[E] Reset E-102 Backup Fan Breaker`;
-      proximityHint.dataset.action = 'reset_fan';
+    const tripped = trippedMotors();
+    if (tripped.length) {
+      text = `${near.inside ? 'MCC-101 · ' : ''}[E] Restart ${CDU.EQ[tripped[0]].tag} (standby unit)`;
+      action = `motor:${tripped[0]}`;
     } else {
-      proximityHint.textContent = `${near.inside ? 'Inside MCC-101 Substation' : 'At MCC-101 Door'} · Breakers Normal · [E] Inspect`;
-      proximityHint.dataset.action = 'inspect:MCC-101';
+      text = `${near.inside ? 'Inside MCC-101' : 'MCC-101 door'} · all breakers normal · [E] Inspect`;
+      action = 'inspect:MCC-101';
     }
   } else if (near.id === 'LAB-101') {
-    proximityHint.textContent = `${near.inside ? 'Inside LAB-101 QC Lab' : 'At LAB-101 Door'} · Spec ${Math.round(sim.metrics.specQuality)}% · [E] Lab Report`;
-    proximityHint.dataset.action = 'lab_report';
+    text = `${near.inside ? 'Inside LAB-101' : 'LAB-101 door'} · [E] Take spot samples & read results`;
+    action = 'lab';
   } else if (near.kind === 'pump_lcs') {
-    const running = near.pump === 'A' ? sim.equipment.pumpARunning : sim.equipment.pumpBRunning;
-    proximityHint.textContent = `P-101${near.pump} Local Station · ${running ? 'RUNNING' : 'STOPPED'} · [E] ${running ? 'STOP' : 'START'} pump`;
-    proximityHint.dataset.action = `pump_toggle:${near.pump}`;
-  } else if (near.id === 'FV-101') {
-    proximityHint.textContent = `FV-101 Crude Flow Control Valve · ${Math.round(sim.controls.feedValve)}% open · set from DCS [Tab]`;
-    proximityHint.dataset.action = 'open_dcs';
-  } else if (near.id === 'FT-101') {
-    proximityHint.textContent = `FT-101 Flow Meter · FI-101 = ${sim.pvs.feedFlow.toFixed(1)} m³/h`;
-    proximityHint.dataset.action = 'inspect:P-101';
-  } else if (near.id === 'P-101' && !sim.equipment.pumpARunning && !sim.equipment.pumpBRunning) {
-    proximityHint.textContent = '[E] Field Start: Standby Charge Pump P-101B';
-    proximityHint.dataset.action = 'start_pump';
-  } else if (near.id === 'E-102' && sim.equipment.condenserTripped && !sim.equipment.standbyFanReady) {
-    proximityHint.textContent = '[E] Field Reset: Backup Condenser Fan E-102';
-    proximityHint.dataset.action = 'reset_fan';
+    const running = v?.pumps[near.pump];
+    text = `P-6001${near.pump} local station · ${running ? 'RUNNING' : v?.dutyUnit === near.pump ? 'STOPPED (duty)' : 'STANDBY'} · [E] ${running ? 'STOP' : 'START'}`;
+    action = `lcs:${near.pump}`;
+  } else if (near.id === 'FV-092') {
+    text = `FV-092 crude feed valve · PIC-011 OP ${fmt(s.ctl['PIC-011'].op, 0)} % · desalter ${fmt(s.p.Pd, 2)} kg/cm²g · [E] DCS`;
+    action = 'dcs:preheat';
+  } else if (near.id === 'FT-069') {
+    text = `FT-069 charge flow · FIC-069 ${fmt(s.p.F, 0)} t/h (SP ${fmt(s.ctl['FIC-069'].sp, 0)}) · [E] DCS`;
+    action = 'dcs:preheat';
+  } else if (near.id === 'E-1111' && !s.eq.E1111) {
+    text = '[E] Field start: E-1111 overhead condenser fans';
+    action = 'motor:E1111';
+  } else if (near.id === 'P-1110' && !s.eq.P1110) {
+    text = '[E] Field start: stabilizer feed pump P-1110';
+    action = 'motor:P1110';
   } else {
-    const pvSummary =
-      near.id === 'F-101' ? `COT ${sim.pvs.cot.toFixed(1)} °C` :
-      near.id === 'C-101' ? `${sim.pvs.colPressure.toFixed(2)} barg` :
-      near.id === 'P-101' ? `${sim.pvs.feedFlow.toFixed(1)} m³/h` :
-      near.id === 'E-102' ? `Fan ${sim.pvs.fanRpmPct.toFixed(0)}%` :
-      near.id === 'FL-101' ? `Flare ${sim.pvs.flareLoad.toFixed(1)} t/h` :
-      'Unit Ready';
-    proximityHint.textContent = `Near ${near.id} (${pvSummary}) · [E] Inspect`;
-    proximityHint.dataset.action = `inspect:${near.id}`;
+    const meta = EQUIPMENT_META[near.id];
+    const sum = liveSummary(near.id);
+    text = `${near.id}${sum ? ` · ${sum.split(' · ').slice(0, 2).join(' · ')}` : ''} · [E] Inspect`;
+    action = `inspect:${near.id}`;
+    void meta;
   }
+  proximityHint.textContent = text;
+  proximityHint.dataset.action = action;
   proximityHint.classList.remove('hidden');
 }
 
 function triggerProximityAction() {
   if (proximityHint.classList.contains('hidden')) return;
   const act = proximityHint.dataset.action || '';
-  if (act === 'open_dcs') openDcsComputer();
-  else if (act === 'start_pump') { dispatchAction('start_pump'); renderHud(); }
-  else if (act === 'reset_fan') { dispatchAction('reset_fan'); renderHud(); }
-  else if (act.startsWith('pump_toggle:')) {
-    const pid = act.split(':')[1];
-    const running = pid === 'A' ? sim.equipment.pumpARunning : sim.equipment.pumpBRunning;
-    sceneCtrl?.pressPumpButton(pid, running ? 'stop' : 'start');
-    dispatchAction(running ? 'pump_stop' : 'pump_start', pid);
-    renderHud();
-  }
-  else if (act === 'lab_report') {
+  const [kind, arg] = act.split(':');
+  const s = S();
+  if (kind === 'dcs') openDcs(arg);
+  else if (kind === 'inspect') showInspector(arg);
+  else if (kind === 'motor') fieldCmd({ type: 'motor', eq: arg, on: true }, `${CDU.EQ[arg].tag} start requested`);
+  else if (kind === 'lab') {
+    fieldCmd({ type: 'spot' }, 'Spot samples taken — results below');
     showInspector('LAB-101');
-    inspDesc.textContent = `Live ASTM Cut Quality: ${Math.round(sim.metrics.specQuality)}% | Throughput: ${Math.round(sim.metrics.throughputBph)} bbl/h | Crude Slate Factor: ${sim.equipment.crudeHeaviness.toFixed(2)}× | Flare Header: ${sim.pvs.flareLoad.toFixed(2)} t/h.`;
-  } else if (act.startsWith('inspect:')) showInspector(act.split(':')[1]);
-}
-
-  let lastAlarmHtml = '';
-  let lastEventHtml = '';
-
-function renderHud() {
-  const pv = sim.pvs;
-  const sc = SCENARIOS[sim.scenarioId];
-
-  const sec = Math.floor(sim.time);
-  const mm = String(Math.floor(sec / 60)).padStart(2, '0');
-  const ss = String(sec % 60).padStart(2, '0');
-  if (sc.durationSec > 0) {
-    const rem = Math.max(0, sc.durationSec - sec);
-    const rm = String(Math.floor(rem / 60)).padStart(2, '0');
-    const rs = String(rem % 60).padStart(2, '0');
-    shiftTimerEl.textContent = `T+ ${mm}:${ss} (-${rm}:${rs})`;
-  } else {
-    shiftTimerEl.textContent = `T+ ${mm}:${ss}`;
+  } else if (kind === 'lcs' && s) {
+    const v = bridge.view();
+    const running = v?.pumps[arg];
+    sceneCtrl?.pressPumpButton(arg, running ? 'stop' : 'start');
+    if (running) fieldCmd({ type: 'motor', eq: 'P6001', on: false }, `P-6001${arg} STOP`);
+    else if (s.eq.P6001) fieldToast(`P-6001${v.dutyUnit} is already running — stop it first`);
+    else {
+      bridge.setDuty(arg);
+      fieldCmd({ type: 'motor', eq: 'P6001', on: true }, `P-6001${arg} START`);
+    }
   }
+}
+proximityHint.addEventListener('click', () => triggerProximityAction());
 
-  btnPause.textContent = paused ? 'Paused' : 'Run';
-  btnPause.classList.toggle('active', !paused);
-  btnSpeed.textContent = `${simSpeed}×`;
-  btnSpeed.classList.toggle('active', simSpeed === 2);
-
-  // Format 24h world clock (24h per 20 real minutes)
-  const hFloat = ((sim.worldTimeHours % 24) + 24) % 24;
+// ---------------------------------------------------------------------------
+// HUD
+// ---------------------------------------------------------------------------
+const SPEEDS = [1, 2, 5, 10];
+function renderHud() {
+  const s = S();
+  if (!s) return;
+  shiftTimerEl.textContent = CDU.fmtT(s.t);
+  btnPause.textContent = s.frozen ? 'Frozen' : 'Run';
+  btnPause.classList.toggle('active', !s.frozen);
+  btnSpeed.textContent = `${s.speed}×`;
+  btnSpeed.classList.toggle('active', s.speed > 1);
+  const hFloat = ((worldHours % 24) + 24) % 24;
   const hh = String(Math.floor(hFloat)).padStart(2, '0');
-  const mn = String(Math.floor((hFloat - Math.floor(hFloat)) * 60)).padStart(2, '0');
+  const mn = String(Math.floor((hFloat % 1) * 60)).padStart(2, '0');
   const icon = hFloat >= 19.0 || hFloat < 5.8 ? '🌙' : hFloat >= 16.8 || hFloat < 7.2 ? '🌇' : '☀';
   btnTime.textContent = `${icon} ${hh}:${mn}`;
-  btnTime.title = `Day ${sim.dayCount} · 24h cycle in 20 min · Click to advance +4h`;
 
-  btnRandomFaults.textContent = `Upsets: ${sim.randomFaultsEnabled ? 'ON' : 'OFF'}`;
-  btnRandomFaults.classList.toggle('active', sim.randomFaultsEnabled);
-
-  const activeAlarms = sim.alarms.filter((a) => a.active);
-  const hasCrit = activeAlarms.some((a) => a.severity === 'CRIT') || sim.outcome === 'trip_failure';
-  const hasWarn = activeAlarms.length > 0;
+  const active = (s.alarms || []).filter((a) => a.active);
+  const hasCrit = active.some((a) => a.prio === 1);
   simStatusDot.classList.toggle('crit', hasCrit);
-  simStatusDot.classList.toggle('warn', !hasCrit && hasWarn);
-
-  topAlarmCountEl.textContent = String(activeAlarms.length);
+  simStatusDot.classList.toggle('warn', !hasCrit && active.length > 0);
+  topAlarmCountEl.textContent = String(active.length);
   btnAlarmPill.classList.toggle('has-crit', hasCrit);
-  btnAlarmPill.classList.toggle('has-warn', !hasCrit && hasWarn);
+  btnAlarmPill.classList.toggle('has-warn', !hasCrit && active.length > 0);
 
-  const scoreColor =
-    sim.metrics.shiftScore >= 80 ? 'var(--ok)' : sim.metrics.shiftScore >= 55 ? 'var(--warn)' : 'var(--crit)';
-  topScoreValEl.textContent = String(sim.metrics.shiftScore);
-  topScoreValEl.style.color = scoreColor;
+  const t = s.tons || { on: 0, off: 0, slop: 0 };
+  const tot = t.on + t.off + t.slop;
+  const score = tot > 1 ? Math.round((t.on / tot) * 100) : 100;
+  topScoreValEl.textContent = String(score);
+  topScoreValEl.style.color = score >= 90 ? 'var(--ok)' : score >= 70 ? 'var(--warn)' : 'var(--crit)';
 
-  if (dcsOpen) {
-    for (const def of KPI_DEFS) {
-      const val = pv[def.key];
-      kpiValueEls[def.key].textContent = def.fmt(val);
-      const isCrit = def.crit(val);
-      const isWarn = !isCrit && def.warn(val);
-      kpiCardEls[def.key].classList.toggle('crit', isCrit);
-      kpiCardEls[def.key].classList.toggle('warn', isWarn);
-    }
+  if (document.activeElement !== scenarioSelect) scenarioSelect.value = bridge.currentSessionValue();
+  const proc = s.proc && CDU.PROCS[s.proc.id];
+  scenarioSub.textContent = proc
+    ? `${proc.title}: step ${Math.min(s.proc.i + 1, proc.steps.length)}/${proc.steps.length}${s.proc.complete != null ? ' — COMPLETE' : ''}`
+    : (s.session?.title || `Normal operation — ${s.grade}`);
+  for (const el of document.querySelectorAll('.host-only button, button.host-only, #scenario-select')) el.disabled = isCoopClient;
 
-    btnStandbyPump.disabled = sim.equipment.pumpBRunning || sim.equipment.esdActive || sim.outcome !== 'running';
-    btnStandbyPump.textContent = sim.equipment.pumpBRunning ? 'P-101B Running' : 'Start Standby P-101B';
-
-    btnBackupFan.disabled = !sim.equipment.condenserTripped || sim.equipment.standbyFanReady || sim.equipment.esdActive || sim.outcome !== 'running';
-    btnBackupFan.textContent = sim.equipment.standbyFanReady ? 'E-102 Spinning Up...' : 'Engage Backup E-102 Fan';
-
-    alarmCountEl.textContent = String(activeAlarms.length);
-    const nextAlarmHtml = sim.alarms.length === 0
-      ? '<div class="empty-msg">No active process alarms</div>'
-      : sim.alarms
-          .map((a) => `<div class="alarm-item ${a.severity === 'CRIT' ? 'crit' : ''} ${a.acked ? 'acked' : ''}">[${a.tag}] ${a.message}</div>`)
-          .join('');
-    if (nextAlarmHtml !== lastAlarmHtml) {
-      lastAlarmHtml = nextAlarmHtml;
-      alarmList.innerHTML = nextAlarmHtml;
-    }
-
-    scoreValEl.textContent = String(sim.metrics.shiftScore);
-    scoreValEl.style.color = scoreColor;
-    scoreSubEl.textContent = `· Safety ${Math.round(sim.metrics.safetyScore)}% · Spec ${Math.round(sim.metrics.specQuality)}% · ${Math.round(sim.metrics.throughputBph)} bbl/h`;
-
-    const nextEventHtml = sim.eventLog
-      .slice(0, 18)
-      .map((ev) => `<div class="ev-${ev.level}">[${ev.time.toFixed(0)}s] ${ev.message}</div>`)
-      .join('');
-    if (nextEventHtml !== lastEventHtml) {
-      lastEventHtml = nextEventHtml;
-      eventLogEl.innerHTML = nextEventHtml;
-    }
-
-    updatePidStrip();
-    syncSliders();
+  // Plant alerts (SIS trips, PSV lifts) as a banner
+  const alert = (s.alerts || []).find((a) => !a.closed);
+  if (alert && alert.id !== lastAlertShown) {
+    lastAlertShown = alert.id;
+    plantAlertEl.className = `plant-alert ${alert.kind === 'sis' ? 'sis' : ''}`;
+    plantAlertEl.innerHTML = `<b>${escapeHtml(alert.title)}</b><span>${escapeHtml(alert.msg)}</span><button class="btn-mini" data-id="${alert.id}">OK</button>`;
+  } else if (!alert && !plantAlertEl.classList.contains('field')) {
+    plantAlertEl.classList.add('hidden');
   }
-
+  if (!inspectorToast.classList.contains('hidden') && inspLive.dataset.equip) inspLive.textContent = liveSummary(inspLive.dataset.equip);
   updateProximityPrompt();
 }
+plantAlertEl.addEventListener('click', (e) => {
+  const id = e.target?.dataset?.id;
+  if (id) cmd({ type: 'alertClose', id: Number(id) });
+  plantAlertEl.classList.add('hidden');
+});
 
-// Event bindings
-scenarioSelect.addEventListener('change', (e) => {
-  if (coop.isConnected() && !coop.isHost()) {
-    dispatchAction('reset', e.target.value);
-  } else {
-    switchScenario(e.target.value);
-  }
+// ---------------------------------------------------------------------------
+// Buttons & keys
+// ---------------------------------------------------------------------------
+btnPause.addEventListener('click', () => cmd({ type: 'freeze', on: !S()?.frozen }));
+btnSpeed.addEventListener('click', () => {
+  const cur = S()?.speed || 1;
+  cmd({ type: 'speed', v: SPEEDS[(SPEEDS.indexOf(cur) + 1) % SPEEDS.length] });
 });
-btnPause.addEventListener('click', () => { paused = !paused; renderHud(); });
-btnSpeed.addEventListener('click', () => { simSpeed = simSpeed === 1 ? 2 : 1; renderHud(); });
 btnTime.addEventListener('click', () => {
-  dispatchAction('jump_time', 4.0);
-  renderHud();
-});
-btnRandomFaults.addEventListener('click', () => {
-  dispatchAction('random_faults', !sim.randomFaultsEnabled);
-  renderHud();
-});
-btnCoop.addEventListener('click', () => {
-  coopOverlay.classList.toggle('hidden');
-  syncMovementLock();
-});
-coopClose.addEventListener('click', () => {
-  coopOverlay.classList.add('hidden');
-  syncMovementLock();
-});
-btnCoopHost.addEventListener('click', async () => {
-  await coop.join({
-    name: coopNameInput.value.trim() || 'Operator',
-    role: coopRoleSelect.value,
-  });
-  paused = false;
-  modalOverlay.classList.add('hidden');
-  syncMovementLock();
-});
-btnCoopJoin.addEventListener('click', async () => {
-  const code = coopRoomInput.value.trim().toUpperCase();
-  if (!code) return;
-  await coop.join({
-    room: code,
-    name: coopNameInput.value.trim() || 'Operator',
-    role: coopRoleSelect.value,
-  });
-  paused = false;
-  modalOverlay.classList.add('hidden');
-  syncMovementLock();
-});
-btnCoopLeave.addEventListener('click', () => coop.leave());
-btnCoopCopy.addEventListener('click', async () => {
-  const room = coop.getSession()?.room;
-  if (!room) return;
-  const shareUrl = `${window.location.origin}${window.location.pathname}?room=${room}`;
-  try {
-    await navigator.clipboard.writeText(shareUrl);
-    btnCoopCopy.textContent = 'Copied!';
-    setTimeout(() => { btnCoopCopy.textContent = 'Copy Join Link'; }, 1600);
-  } catch {
-    btnCoopCopy.textContent = shareUrl;
-  }
-});
-btnCoopSend.addEventListener('click', () => {
-  if (coop.sendChat(coopChatInput.value)) {
-    coopChatInput.value = '';
-  }
-});
-coopChatInput.addEventListener('keydown', (e) => {
-  if (e.key === 'Enter') {
-    e.preventDefault();
-    btnCoopSend.click();
-  }
+  if (isCoopClient) coop.sendAction('jump_time', 4);
+  else worldHours = (worldHours + 4) % 24;
 });
 btnLabels.addEventListener('click', () => {
   showLabels = !showLabels;
-  labelsLayer.classList.toggle('hidden', !showLabels);
+  labelsLayer.classList.toggle('tags-off', !showLabels);
   btnLabels.classList.toggle('active', showLabels);
 });
 btnLabels.classList.toggle('active', showLabels);
-
 btnSound.addEventListener('click', () => {
   soundEnabled = !soundEnabled;
   btnSound.textContent = soundEnabled ? 'Sound: On' : 'Sound: Off';
   btnSound.classList.toggle('active', soundEnabled);
 });
-btnBriefing.addEventListener('click', () => { paused = true; showBriefingModal(); renderHud(); });
-btnReset.addEventListener('click', () => dispatchAction('reset', sim.scenarioId));
+btnBriefing.addEventListener('click', () => showBriefingModal());
+btnReset.addEventListener('click', () => bridge.startSession(bridge.currentSessionValue()));
+btnOpenDcs.addEventListener('click', () => toggleDcs());
+btnAlarmPill.addEventListener('click', () => openDcs('alarms'));
+btnCloseDcs.addEventListener('click', () => closeDcs());
+$('btn-more').addEventListener('click', () => document.querySelector('.topbar').classList.toggle('show-more'));
 
-btnOpenDcs.addEventListener('click', () => (dcsOpen ? closeDcsComputer() : openDcsComputer()));
-btnAlarmPill.addEventListener('click', () => openDcsComputer());
-btnCloseDcs.addEventListener('click', () => closeDcsComputer());
-proximityHint.addEventListener('click', () => triggerProximityAction());
-
-btnEsd.addEventListener('click', () => {
-  const now = performance.now();
-  if (now < esdArmedUntil) {
-    dispatchAction('esd');
-    esdArmedUntil = 0;
-    btnEsd.classList.remove('armed');
-    btnEsd.textContent = 'ESD';
-    renderHud();
-  } else {
-    esdArmedUntil = now + 4500;
-    btnEsd.classList.add('armed');
-    btnEsd.textContent = 'CONFIRM ESD?';
-  }
+btnCoop.addEventListener('click', () => { coopOverlay.classList.toggle('hidden'); syncMovementLock(); });
+$('coop-close').addEventListener('click', () => { coopOverlay.classList.add('hidden'); syncMovementLock(); });
+$('btn-coop-host').addEventListener('click', async () => {
+  await coop.join({ name: coopNameInput.value.trim() || 'Operator', role: coopRoleSelect.value });
+  coopOverlay.classList.add('hidden');
+  modalOverlay.classList.add('hidden');
+  syncMovementLock();
 });
-
-btnStandbyPump.addEventListener('click', () => { dispatchAction('start_pump'); renderHud(); });
-btnBackupFan.addEventListener('click', () => { dispatchAction('reset_fan'); renderHud(); });
-btnAck.addEventListener('click', () => { dispatchAction('ack'); renderHud(); });
-
-document.querySelectorAll('[data-fault]').forEach((btn) => {
-  btn.addEventListener('click', () => {
-    dispatchAction('fault', btn.dataset.fault);
-    renderHud();
-  });
+$('btn-coop-join').addEventListener('click', async () => {
+  const code = coopRoomInput.value.trim().toUpperCase();
+  if (!code) return;
+  await coop.join({ room: code, name: coopNameInput.value.trim() || 'Operator', role: coopRoleSelect.value });
+  coopOverlay.classList.add('hidden');
+  modalOverlay.classList.add('hidden');
+  syncMovementLock();
+});
+$('btn-coop-leave').addEventListener('click', () => coop.leave());
+$('btn-coop-copy').addEventListener('click', async (e) => {
+  const room = coop.getSession()?.room;
+  if (!room) return;
+  const shareUrl = `${window.location.origin}${window.location.pathname}?room=${room}`;
+  try {
+    await navigator.clipboard.writeText(shareUrl);
+    e.target.textContent = 'Copied!';
+    setTimeout(() => { e.target.textContent = 'Copy Join Link'; }, 1600);
+  } catch {
+    e.target.textContent = shareUrl;
+  }
 });
 
 document.querySelectorAll('[data-cam]').forEach((btn) => {
@@ -963,72 +706,40 @@ document.querySelectorAll('[data-cam]').forEach((btn) => {
     updateCamButtons(false, btn.dataset.cam);
   });
 });
-
-btnWalk.addEventListener('click', () => {
-  const on = sceneCtrl?.setEngineerMode(true) ?? true;
-  updateCamButtons(on);
-});
-
-modalStart.addEventListener('click', () => {
-  modalOverlay.classList.add('hidden');
-  if (sim.outcome === 'running') paused = false;
-  syncMovementLock();
-  renderHud();
-});
-modalRetry.addEventListener('click', () => switchScenario(sim.scenarioId));
+btnWalk.addEventListener('click', () => updateCamButtons(sceneCtrl?.setEngineerMode(true) ?? true));
 
 window.addEventListener('keydown', (e) => {
-  if (e.target && (e.target.tagName === 'INPUT' || e.target.tagName === 'SELECT' || e.target.tagName === 'TEXTAREA')) return;
+  if (e.target && /INPUT|SELECT|TEXTAREA/.test(e.target.tagName)) return;
   if (e.code === 'Tab') {
     e.preventDefault();
-    // In co-op: tap Tab = DCS computer, hold Tab = walkie-talkie push-to-talk
-    if (comms.isActive() && coopOverlay.classList.contains('hidden')) {
-      comms.tabDown(e.repeat);
-      return;
-    }
-    if (!e.repeat) toggleDcs();
+    if (comms.isActive()) comms.tabDown(e.repeat);   // Tab = walkie-talkie only
     return;
+  }
+  if (e.code === 'KeyQ' && !e.repeat && !e.ctrlKey && !e.metaKey) {
+    if (!coopOverlay.classList.contains('hidden')) return;
+    toggleDcs();
+    return;
+  }
+  if (e.code === 'Escape') {
+    if (!coopOverlay.classList.contains('hidden')) { coopOverlay.classList.add('hidden'); syncMovementLock(); return; }
+    if (dcsOpen) { closeDcs(); return; }
+    inspectorToast.classList.add('hidden');
   }
   if (e.code === 'Enter' && comms.isActive() && !dcsOpen && coopOverlay.classList.contains('hidden')) {
     e.preventDefault();
     comms.startTyping();
     return;
   }
-  if (e.code === 'Escape') {
-    if (!coopOverlay.classList.contains('hidden')) {
-      coopOverlay.classList.add('hidden');
-      syncMovementLock();
-      return;
-    }
-    if (dcsOpen) {
-      closeDcsComputer();
-      return;
-    }
-  }
-  if (e.code === 'Space') { e.preventDefault(); paused = !paused; renderHud(); }
-  if (e.code === 'KeyA') { dispatchAction('ack'); renderHud(); }
   if (dcsOpen || !coopOverlay.classList.contains('hidden')) return;
-
-  if (e.code === 'KeyE') { triggerProximityAction(); }
+  if (e.code === 'Space' && !isCoopClient) { e.preventDefault(); cmd({ type: 'freeze', on: !S()?.frozen }); }
+  if (e.code === 'KeyE') triggerProximityAction();
   if (e.code === 'KeyV') {
     const on = sceneCtrl?.setEngineerMode(!sceneCtrl.getEngineerMode()) ?? true;
     updateCamButtons(on, on ? null : 'overview');
   }
-  const camKeys = {
-    Digit1: 'overview',
-    Digit2: 'pumps',
-    Digit3: 'furnace',
-    Digit4: 'column',
-    Digit5: 'condenser',
-    Digit6: 'flare',
-    Digit7: 'controlroom',
-    Digit8: 'utility',
-  };
-  if (camKeys[e.code]) {
-    document.querySelector(`[data-cam="${camKeys[e.code]}"]`)?.click();
-  }
+  const camKeys = { Digit1: 'overview', Digit2: 'pumps', Digit3: 'furnace', Digit4: 'column', Digit5: 'condenser', Digit6: 'flare', Digit7: 'controlroom', Digit8: 'utility' };
+  if (camKeys[e.code]) document.querySelector(`[data-cam="${camKeys[e.code]}"]`)?.click();
 });
-
 window.addEventListener('keyup', (e) => {
   if (e.code === 'Tab') {
     e.preventDefault();
@@ -1036,28 +747,79 @@ window.addEventListener('keyup', (e) => {
   }
 });
 
-// Initialize default scenario & handle ?room=XXXX invite links
+// ---------------------------------------------------------------------------
+// Touch controls
+// ---------------------------------------------------------------------------
+if (IS_TOUCH) {
+  $('touch-ui').classList.remove('hidden');
+  walkHint.classList.add('hidden');
+  const joy = $('joy');
+  const knob = $('joy-knob');
+  let joyId = null;
+  let runOn = false;
+  const R = 46;
+  const setKnob = (dx, dy) => { knob.style.transform = `translate(${dx}px, ${dy}px)`; };
+  const joyMove = (e) => {
+    const r = joy.getBoundingClientRect();
+    let dx = e.clientX - (r.left + r.width / 2);
+    let dy = e.clientY - (r.top + r.height / 2);
+    const m = Math.hypot(dx, dy);
+    if (m > R) { dx = (dx / m) * R; dy = (dy / m) * R; }
+    setKnob(dx, dy);
+    sceneCtrl?.setMoveInput(dx / R, dy / R, runOn || m > R * 1.6);
+  };
+  joy.addEventListener('pointerdown', (e) => {
+    e.preventDefault();
+    e.stopPropagation();
+    joyId = e.pointerId;
+    joy.setPointerCapture(e.pointerId);
+    joyMove(e);
+  });
+  joy.addEventListener('pointermove', (e) => { if (e.pointerId === joyId) joyMove(e); });
+  const joyEnd = (e) => {
+    if (e.pointerId !== joyId) return;
+    joyId = null;
+    setKnob(0, 0);
+    sceneCtrl?.setMoveInput(0, 0, false);
+  };
+  joy.addEventListener('pointerup', joyEnd);
+  joy.addEventListener('pointercancel', joyEnd);
+  $('tb-use').addEventListener('click', () => triggerProximityAction());
+  $('tb-dcs').addEventListener('click', () => toggleDcs());
+  $('tb-run').addEventListener('click', (e) => { runOn = !runOn; e.currentTarget.classList.toggle('active', runOn); });
+  $('tb-chat').addEventListener('click', () => comms.startTyping());
+  const talk = $('tb-talk');
+  talk.addEventListener('pointerdown', (e) => { e.preventDefault(); talk.classList.add('active'); comms.startTalking(); });
+  for (const ev of ['pointerup', 'pointercancel', 'pointerleave']) {
+    talk.addEventListener(ev, () => { talk.classList.remove('active'); comms.stopTalking(); });
+  }
+  $('game-chat').classList.add('collapsed');
+}
+
+// ---------------------------------------------------------------------------
+// Start-up & invite links
+// ---------------------------------------------------------------------------
 const urlRoom = new URLSearchParams(window.location.search).get('room');
-switchScenario('live_plant');
 updateCamButtons(true);
+showBriefingModal();
 if (urlRoom) {
   coopRoomInput.value = urlRoom.toUpperCase();
+  modalOverlay.classList.add('hidden');
   coopOverlay.classList.remove('hidden');
   syncMovementLock();
 }
-
-// Test hook, only with ?debug in the URL
 if (new URLSearchParams(window.location.search).has('debug')) {
-  window.__cdu = { sim, sceneCtrl, triggerProximityAction, coop, comms, fps: () => lastFps };
+  window.__cdu = { bridge, sceneCtrl, coop, comms, triggerProximityAction, fps: () => lastFps };
 }
 
+// ---------------------------------------------------------------------------
+// Main loop
+// ---------------------------------------------------------------------------
 const remoteLabelEls = new Map();
 let lastTime = performance.now();
 let hudAccum = 0;
-
-// Adaptive resolution: keep the frame rate smooth on slower PCs/laptops
-const PR_MAX = Math.min(window.devicePixelRatio || 1, 1.25);
-const PR_MIN = 0.6;
+const PR_MAX = Math.min(window.devicePixelRatio || 1, IS_TOUCH ? 1.0 : 1.25);
+const PR_MIN = IS_TOUCH ? 0.5 : 0.6;
 let pixelRatio = PR_MAX;
 let fpsTime = 0;
 let fpsFrames = 0;
@@ -1071,8 +833,7 @@ function adaptQuality(dtReal) {
   fpsTime = 0;
   fpsFrames = 0;
   let next = pixelRatio;
-  // Below ~18 fps the browser is usually throttling a hidden/background window,
-  // not the GPU struggling, so only scale down in the 18-40 fps band.
+  // Below ~18 fps the browser is usually throttling a hidden/background window
   if (lastFps >= 18 && lastFps < 40) next = Math.max(PR_MIN, pixelRatio - 0.15);
   else if (lastFps > 55) next = Math.min(PR_MAX, pixelRatio + 0.1);
   if (Math.abs(next - pixelRatio) > 0.001) {
@@ -1080,124 +841,84 @@ function adaptQuality(dtReal) {
     sceneCtrl.setPixelRatio(pixelRatio);
   }
 }
-let dcsSkipAccum = 0;
-let dcsFrame = 0;
 
+let lastPumpState = null;
+let sceneAccum = 0;
 function animate(now) {
   requestAnimationFrame(animate);
   const dtReal = Math.max(0, Math.min((now - lastTime) / 1000, 0.25));
   lastTime = now;
-
-  if (esdArmedUntil > 0 && now >= esdArmedUntil) {
-    esdArmedUntil = 0;
-    btnEsd.classList.remove('armed');
-    btnEsd.textContent = 'ESD';
-  }
-
-  const isClientOnly = coop.isConnected() && !coop.isHost();
-  if (!paused && sim.outcome === 'running') {
-    if (!isClientOnly) {
-      stepSimulation(sim, dtReal * simSpeed);
-    }
-    trendSampleAccum += dtReal * simSpeed;
-    if (trendSampleAccum >= 0.5) {
-      trendSampleAccum = 0;
-      trendHistory.push({
-        cot: sim.pvs.cot,
-        press: sim.pvs.colPressure,
-        top: sim.pvs.topTemp,
-        lvl: sim.pvs.bottomsLevel,
-      });
-      if (trendHistory.length > 160) trendHistory.shift();
-      if (dcsOpen) renderTrends();
-    }
-  }
-
-  if (sim.outcome !== 'running' && !outcomeShown) {
-    outcomeShown = true;
-    renderHud();
-    showOutcomeModal();
-  }
+  if (!isCoopClient) worldHours = (worldHours + WORLD_HOURS_PER_SEC * dtReal) % 24;
 
   hudAccum += dtReal;
-  if (hudAccum >= 0.15) {
+  if (hudAccum >= 0.25) {
     hudAccum = 0;
     renderHud();
   }
 
-  const pumpState = `${sim.equipment.pumpARunning ? 1 : 0}${sim.equipment.pumpBRunning ? 1 : 0}`;
-  if (lastPumpState !== null && pumpState !== lastPumpState) {
-    if (pumpState[0] !== lastPumpState[0]) playPumpSound(pumpState[0] === '1', pumpLoudness('A'));
-    if (pumpState[1] !== lastPumpState[1]) playPumpSound(pumpState[1] === '1', pumpLoudness('B'));
+  const v = bridge.view();
+  if (v) {
+    const pumpState = `${v.pumps.A ? 1 : 0}${v.pumps.B ? 1 : 0}`;
+    if (lastPumpState !== null && pumpState !== lastPumpState) {
+      if (pumpState[0] !== lastPumpState[0]) playPumpSound(pumpState[0] === '1', pumpLoudness('A'));
+      if (pumpState[1] !== lastPumpState[1]) playPumpSound(pumpState[1] === '1', pumpLoudness('B'));
+    }
+    lastPumpState = pumpState;
+    alarmBeepCooldown -= dtReal;
+    const unacked = (v.S.alarms || []).filter((a) => a.active && !a.acked && a.prio <= 2);
+    if (unacked.length && alarmBeepCooldown <= 0) {
+      alarmBeepCooldown = 1.6;
+      playAlarmTone(unacked.some((a) => a.prio === 1));
+    }
   }
-  lastPumpState = pumpState;
   updatePumpHum();
-
-  alarmBeepCooldown -= dtReal;
-  const unacked = sim.alarms.filter((a) => a.active && !a.acked);
-  if (unacked.length > 0 && alarmBeepCooldown <= 0) {
-    alarmBeepCooldown = 1.6;
-    playAlarmTone(unacked.some((a) => a.severity === 'CRIT'));
-  }
-
   adaptQuality(dtReal);
 
-  if (sceneCtrl) {
-    // While the DCS computer covers the screen, redraw the 3D plant at ~1/3 rate
-    dcsFrame += 1;
-    dcsSkipAccum += dtReal;
-    if (dcsOpen && dcsFrame % 3 !== 0) return;
-    const sceneDt = dcsSkipAccum;
-    dcsSkipAccum = 0;
-    sceneCtrl.update(sim, sceneDt, now / 1000);
-    const projected = sceneCtrl.getProjectedLabels();
-    comms.updateBubbles(projected, dcsOpen);
-    if (showLabels && !dcsOpen) {
-      const alarmTags = new Set(sim.alarms.filter((a) => a.active).map((a) => a.tag));
-      const activeRemoteIds = new Set();
-      for (const item of projected) {
-        if (item.isRemote) {
-          activeRemoteIds.add(item.id);
-          let rel = remoteLabelEls.get(item.id);
-          if (!rel) {
-            rel = document.createElement('div');
-            rel.className = 'tag-3d engineer';
-            rel.style.borderColor = item.color || '#fb923c';
-            labelsLayer.appendChild(rel);
-            remoteLabelEls.set(item.id, rel);
-          }
-          rel.textContent = item.label;
-          const inView = item.visible && item.x >= 24 && item.x <= window.innerWidth - 24 && item.y >= 60 && item.y <= window.innerHeight - 60;
-          rel.classList.toggle('hidden', !inView);
-          if (inView) {
-            rel.style.transform = `translate3d(${item.x.toFixed(0)}px, ${item.y.toFixed(0)}px, 0) translate(-50%, -100%)`;
-          }
-          continue;
-        }
-        const el = labelEls[item.id];
-        if (!el) continue;
-        const inView = item.visible && item.x >= 24 && item.x <= window.innerWidth - 24 && item.y >= 60 && item.y <= window.innerHeight - 60;
-        if (!inView) {
-          el.classList.add('hidden');
-        } else {
-          el.classList.remove('hidden');
-          el.style.transform = `translate3d(${item.x.toFixed(0)}px, ${item.y.toFixed(0)}px, 0) translate(-50%, -100%)`;
-          const metaTags = EQUIPMENT_META[item.id]?.tags || [];
-          const hasAlarm = metaTags.some((t) => alarmTags.has(t));
-          el.classList.toggle('alarm', hasAlarm);
-        }
+  if (!sceneCtrl) return;
+  // While the DCS covers the screen the 3D plant is not visible: skip rendering
+  sceneAccum += dtReal;
+  if (dcsOpen) return;
+  sceneCtrl.update(v, sceneAccum, now / 1000, worldHours);
+  sceneAccum = 0;
+  const projected = sceneCtrl.getProjectedLabels();
+  comms.updateBubbles(projected, dcsOpen);
+  if (!showLabels) return;
+  const alarmTags = new Set((v?.S.alarms || []).filter((a) => a.active).map((a) => a.tag));
+  const activeRemoteIds = new Set();
+  const W = window.innerWidth;
+  const H = window.innerHeight;
+  for (const item of projected) {
+    if (item.isRemote) {
+      activeRemoteIds.add(item.id);
+      let rel = remoteLabelEls.get(item.id);
+      if (!rel) {
+        rel = document.createElement('div');
+        rel.className = 'tag-3d engineer';
+        rel.style.borderColor = item.color || '#fb923c';
+        labelsLayer.appendChild(rel);
+        remoteLabelEls.set(item.id, rel);
       }
-      for (const [rid, rel] of remoteLabelEls.entries()) {
-        if (!activeRemoteIds.has(rid)) {
-          rel.remove();
-          remoteLabelEls.delete(rid);
-        }
-      }
-    } else if (dcsOpen) {
-      for (const el of Object.values(labelEls)) el.classList.add('hidden');
-      for (const rel of remoteLabelEls.values()) rel.classList.add('hidden');
+      rel.textContent = item.label;
+      const inView = item.visible && item.x >= 24 && item.x <= W - 24 && item.y >= 60 && item.y <= H - 60;
+      rel.classList.toggle('hidden', !inView);
+      if (inView) rel.style.transform = `translate3d(${item.x.toFixed(0)}px, ${item.y.toFixed(0)}px, 0) translate(-50%, -100%)`;
+      continue;
+    }
+    const el = labelEls[item.id];
+    if (!el) continue;
+    const inView = item.visible && item.x >= 24 && item.x <= W - 24 && item.y >= 60 && item.y <= H - 60;
+    el.classList.toggle('hidden', !inView);
+    if (inView) {
+      el.style.transform = `translate3d(${item.x.toFixed(0)}px, ${item.y.toFixed(0)}px, 0) translate(-50%, -100%)`;
+      const tags = EQUIPMENT_META[item.id]?.alarmTags || [];
+      el.classList.toggle('alarm', tags.some((t) => alarmTags.has(t)));
+    }
+  }
+  for (const [rid, rel] of remoteLabelEls.entries()) {
+    if (!activeRemoteIds.has(rid)) {
+      rel.remove();
+      remoteLabelEls.delete(rid);
     }
   }
 }
-
 requestAnimationFrame(animate);

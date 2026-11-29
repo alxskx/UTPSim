@@ -806,7 +806,7 @@ export function buildPlant(scene) {
     box(g, 0.22, 0.1, 0.12, M.steel, 0, 0.76, 0.1);
     cyl(g, 0.085, 0.3, M.instrument, 0, 0.92, 0.1, 'x', 14);
     cyl(g, 0.09, 0.08, M.instrument, 0, 0.92, 0.22, 'z', 14);
-    const lcd = makeLcd(tag, 'm3/h');
+    const lcd = makeLcd(tag.replace('FT', 'FI'), 't/h');
     // Large field indicator on its own stand for readability
     const st = new THREE.Group();
     cyl(st, 0.04, 1.6, M.steel, 0, 0.8, 0, 'y', 8);
@@ -1116,7 +1116,7 @@ export function buildPlant(scene) {
   addCollider(-40.3, -39.7, -13.3, 11.8);
   // Bund stair over wall
   for (let i = 0; i < 4; i++) box(tankGroup, 1.2, 0.3, 0.35, M.concreteDark, -41.5 + 0, 0.15 + i * 0.3, 11.95 - i * 0.0 + 0.4 + i * 0.0);
-  for (const [tid, tz] of [['T-101A', -5.5], ['T-101B', 4.5]]) {
+  for (const [tid, tz] of [['TK-6001A', -5.5], ['TK-6001B', 4.5]]) {
     const tx = -47;
     const R = 4.2;
     const H = 9;
@@ -1153,14 +1153,14 @@ export function buildPlant(scene) {
     decal.position.set(tx, 6.5, tz);
     tankGroup.add(decal);
   }
-  finishEquip(tankGroup, 'T-101', V(-47, 12.5, -0.5));
-  proximity.push({ id: 'T-101', pos: V(-39, 0, -0.5), radius: 6 });
+  finishEquip(tankGroup, 'TK-6001', V(-47, 12.5, -0.5));
+  proximity.push({ id: 'TK-6001', pos: V(-39, 0, -0.5), radius: 6 });
 
   // Tank outlet valves and suction header
   gateValve(pipeGroup, [-42.6, 1.12, -4.6], V(1, 0, 0), V(0, 1, 0), 0.2);
   gateValve(pipeGroup, [-42.6, 1.12, 6.0], V(1, 0, 0), V(0, 1, 0), 0.2);
-  pipe([[-43.2, 1.12, -4.6], [-37.5, 1.12, -4.6], [-37.5, 1.12, 3.5]], 0.2, { label: 'CRUDE OIL FROM T-101A', style: 'hc' });
-  pipe([[-43.2, 1.12, 6.0], [-37.5, 1.12, 6.0], [-37.5, 1.12, 3.5]], 0.2, { label: 'CRUDE OIL FROM T-101B', style: 'hc', flanges: false });
+  pipe([[-43.2, 1.12, -4.6], [-37.5, 1.12, -4.6], [-37.5, 1.12, 3.5]], 0.2, { label: 'CRUDE FROM TK-6001A', style: 'hc' });
+  pipe([[-43.2, 1.12, 6.0], [-37.5, 1.12, 6.0], [-37.5, 1.12, 3.5]], 0.2, { label: 'CRUDE FROM TK-6001B', style: 'hc', flanges: false });
 
   // =========================================================================
   // P-101A/B CRUDE CHARGE PUMPS (+ block valves, LCS, FV-101, FT-101)
@@ -1169,7 +1169,7 @@ export function buildPlant(scene) {
   const PX = -31;
   const pumps = {};
   for (const [pid, pz] of [['A', -1], ['B', 3.5]]) {
-    const pmp = buildPump(pumpGroup, { x: PX, z: pz, tag: `P-101${pid}` });
+    const pmp = buildPump(pumpGroup, { x: PX, z: pz, tag: `P-6001${pid}` });
     addCollider(PX - 2.3, PX + 2.3, pz - 0.8, pz + 0.8);
     // Suction: header branch -> suction block valve -> strainer -> pump
     pipe([[-37.5, 1.12, pz], [pmp.suction.x, 1.12, pz]], 0.18, { label: 'SUCTION', style: 'hc', flanges: false, noSupports: true });
@@ -1182,28 +1182,28 @@ export function buildPlant(scene) {
     checkValve(pumpGroup, [d.x, 2.45, pz], V(0, 1, 0), V(1, 0, 0), 0.15);
     gateValve(pumpGroup, [d.x, 3.2, pz], V(0, 1, 0), V(0, 0, 1), 0.15);
     const gD = pressureGauge(pumpGroup, d.x + 0.22, 2.15, pz + 0.05, Math.PI / 2, 25);
-    const lcs = buildLCS(pumpGroup, PX + 1.6, pz + 1.3, 0, `P-101${pid}`);
+    const lcs = buildLCS(pumpGroup, PX + 1.6, pz + 1.3, 0, `P-6001${pid}`);
     addCollider(PX + 1.45, PX + 1.75, pz + 1.15, pz + 1.45);
     pumps[pid] = { ...pmp, lcs, gaugeS: gS, gaugeD: gD, spin: pid === 'A' ? 1 : 0 };
-    proximity.push({ id: 'P-101', kind: 'pump_lcs', pump: pid, pos: V(PX + 1.6, 0, pz + 2.0), radius: 1.6 });
+    proximity.push({ id: 'P-6001', kind: 'pump_lcs', pump: pid, pos: V(PX + 1.6, 0, pz + 2.0), radius: 1.6 });
   }
   dyn.pumps = pumps;
-  finishEquip(pumpGroup, 'P-101', V(PX, 3.6, 1.25));
-  proximity.push({ id: 'P-101', pos: V(PX, 0, 1.25), radius: 5.5 });
+  finishEquip(pumpGroup, 'P-6001', V(PX, 3.6, 1.25));
+  proximity.push({ id: 'P-6001', pos: V(PX, 0, 1.25), radius: 5.5 });
 
   // Common discharge header -> FCV station (block valves, FV-101, bypass) -> FT-101 -> E-101
   pipe([
     [-32.25, 3.9, 3.5], [-32.25, 3.9, -3.2], [-28.3, 3.9, -3.2], [-28.3, 1.3, -3.2],
     [-18.6, 1.3, -3.2], [-18.6, 3.2, -3.2], [-15.0, 3.2, -3.2], [-15.0, 1.6, -3.2], [-14.55, 1.6, -3.2],
-  ], 0.18, { label: 'CRUDE CHARGE 8"-P-101', style: 'hc', maxLabels: 3 });
+  ], 0.18, { label: 'CRUDE CHARGE 16"-P-6001', style: 'hc', maxLabels: 3 });
   const fcvGroup = new THREE.Group();
   gateValve(fcvGroup, [-26.9, 1.3, -3.2], V(1, 0, 0), V(0, 1, 0), 0.18);
-  const fv101 = controlValve(fcvGroup, [-24.6, 1.3, -3.2], V(1, 0, 0), V(0, 1, 0), 0.18, 'FV-101');
+  const fv101 = controlValve(fcvGroup, [-24.6, 1.3, -3.2], V(1, 0, 0), V(0, 1, 0), 0.18, 'FV-092');
   gateValve(fcvGroup, [-22.3, 1.3, -3.2], V(1, 0, 0), V(0, 1, 0), 0.18);
   pipe([[-27.7, 1.3, -3.2], [-27.7, 1.3, -4.4], [-21.5, 1.3, -4.4], [-21.5, 1.3, -3.2]], 0.12, { label: 'BYPASS', style: 'hc', flanges: false, noSupports: true });
   gateValve(fcvGroup, [-24.6, 1.3, -4.4], V(1, 0, 0), V(0, 1, 0), 0.12);
-  const ft101 = orificeMeter(fcvGroup, [-20.2, 1.3, -3.2], 0.18, 'FT-101');
-  const fvLcd = makeLcd('FV-101 OUT', '% open');
+  const ft101 = orificeMeter(fcvGroup, [-20.2, 1.3, -3.2], 0.18, 'FT-069');
+  const fvLcd = makeLcd('FV-092 OUT', '% open');
   const fvPanel = new THREE.Mesh(new THREE.PlaneGeometry(0.42, 0.24), fvLcd.mat);
   fvPanel.position.set(-24.6, 2.6, -2.62);
   fcvGroup.add(fvPanel);
@@ -1214,8 +1214,8 @@ export function buildPlant(scene) {
   dyn.ft101 = ft101;
   dyn.fvLcd = fvLcd;
   void fv101;
-  proximity.push({ id: 'FV-101', kind: 'instrument', pos: V(-24.6, 0, -1.9), radius: 2.0 });
-  proximity.push({ id: 'FT-101', kind: 'instrument', pos: V(-20.2, 0, -1.6), radius: 1.8 });
+  proximity.push({ id: 'FV-092', kind: 'instrument', pos: V(-24.6, 0, -1.9), radius: 2.0 });
+  proximity.push({ id: 'FT-069', kind: 'instrument', pos: V(-20.2, 0, -1.6), radius: 1.8 });
 
   // =========================================================================
   // E-101 PREHEAT EXCHANGER TRAIN
@@ -1229,9 +1229,9 @@ export function buildPlant(scene) {
   }
   cyl(exchGroup, 0.2, 0.5, M.cladding, -8.9, 2.3, -3.2, 'y', 12);
   pipe([[-8.9, 3.62, -3.2], [-8.9, 9.3, -3.2], [-2.05, 9.3, -3.2]], 0.18, { label: 'PREHEATED CRUDE', style: 'hc' });
-  finishEquip(exchGroup, 'E-101', V(-11.2, 5.0, -3.2));
+  finishEquip(exchGroup, 'E-1101', V(-11.2, 5.0, -3.2));
   addCollider(-14.9, -7.5, -4.0, -2.4);
-  proximity.push({ id: 'E-101', pos: V(-11.2, 0, -1.0), radius: 4.5 });
+  proximity.push({ id: 'E-1101', pos: V(-11.2, 0, -1.0), radius: 4.5 });
 
   // =========================================================================
   // F-101 FIRED HEATER
@@ -1285,15 +1285,15 @@ export function buildPlant(scene) {
   const furnaceLight = new THREE.PointLight('#ff6b1a', 5, 16);
   furnaceLight.position.set(fcx, 1.0, fcz);
   furnace.add(furnaceLight);
-  tagPlate(furnace, 'F-101', fcx, 7.6, fz1 + 0.04, 0, 1.6, 0.5);
-  finishEquip(furnace, 'F-101', V(fcx, 27.5, fcz));
+  tagPlate(furnace, 'H-1101', fcx, 7.6, fz1 + 0.04, 0, 1.6, 0.5);
+  finishEquip(furnace, 'H-1101', V(fcx, 27.5, fcz));
   addCollider(fx0 - 0.4, fx1 + 0.4, fz0 - 0.3, fz1 + 0.1);
   dyn.furnace = { glowMat, light: furnaceLight };
-  proximity.push({ id: 'F-101', pos: V(fcx, 0, fz1 + 1.6), radius: 4.5 });
+  proximity.push({ id: 'H-1101', pos: V(fcx, 0, fz1 + 1.6), radius: 4.5 });
 
   // Fuel gas to burners with FV-102
   pipe([[52, 5.5, -13.7], [-5.5, 5.5, -13.7], [-5.5, 5.5, -7], [-5.5, 0.9, -7], [-5.5, 0.9, -3.2], [2.0, 0.9, -3.2]], 0.1, { label: 'FUEL GAS', style: 'gas', maxLabels: 3, noCollide: true });
-  controlValve(pipeGroup, [-5.5, 0.9, -5.4], V(0, 0, 1), V(0, 1, 0), 0.1, 'FV-102');
+  controlValve(pipeGroup, [-5.5, 0.9, -5.4], V(0, 0, 1), V(0, 1, 0), 0.1, 'PV-120');
   for (const bx of [-2.1, -0.9, 0.3, 1.5]) seg(pipeGroup, [bx, 0.9, -3.2], [bx, 1.2, -3.2], 0.05, M.pipe, 8);
   addCollider(-5.8, -5.2, -7.2, -0.6);
 
@@ -1346,17 +1346,17 @@ export function buildPlant(scene) {
   // Level gauge & instrument nozzles
   seg(colGroup, [CX + 1.95, 3.6, CZ + 0.4], [CX + 1.95, 6.4, CZ + 0.4], 0.06, M.steel, 8);
   for (const y of [8.5, 14.2, 20.0, 24.6]) cyl(colGroup, 0.12, 0.4, M.flange, CX - 1.6, y, CZ + 1.0, 'x', 10);
-  tagPlate(colGroup, 'C-101', CX, 2.2, CZ + 1.97, 0, 1.4, 0.45);
+  tagPlate(colGroup, 'T-1101', CX, 2.2, CZ + 1.97, 0, 1.4, 0.45);
   const colAlarmMat = new THREE.MeshBasicMaterial({ color: '#ef4444', transparent: true, opacity: 0, side: THREE.DoubleSide });
   const colAlarmRing = new THREE.Mesh(new THREE.TorusGeometry(1.75, 0.16, 12, 36), colAlarmMat);
   colAlarmRing.rotation.x = Math.PI / 2;
   colAlarmRing.position.set(CX, 20.0, CZ);
   colAlarmRing.userData.dynamic = true;
   colGroup.add(colAlarmRing);
-  finishEquip(colGroup, 'C-101', V(CX, 29.5, CZ));
+  finishEquip(colGroup, 'T-1101', V(CX, 29.5, CZ));
   addCollider(CX - 2.4, CX + 2.4, CZ - 2.4, CZ + 2.4);
   dyn.colAlarmMat = colAlarmMat;
-  proximity.push({ id: 'C-101', pos: V(CX - 3.4, 0, CZ + 1.5), radius: 3.6 });
+  proximity.push({ id: 'T-1101', pos: V(CX - 3.4, 0, CZ + 1.5), radius: 3.6 });
 
   // Overhead vapour to condenser, PSV to flare
   pipe([[CX, 26.1, CZ], [CX, 27.2, CZ], [14.4, 27.2, CZ], [14.4, 11.0, CZ], [18.6, 11.0, CZ], [18.6, 10.45, CZ]], 0.26, { label: 'OVERHEAD VAPOUR', style: 'hc' });
@@ -1365,9 +1365,9 @@ export function buildPlant(scene) {
   cyl(psv, 0.16, 0.7, M.redPaint, CX, 24.95, CZ - 1.95, 'y', 12);
   cyl(psv, 0.08, 0.3, M.redPaint, CX, 25.45, CZ - 1.95, 'y', 8);
   pipeGroup.add(psv);
-  tagPlate(pipeGroup, 'PSV-101', CX, 25.4, CZ - 2.2, 0, 0.5, 0.16);
+  tagPlate(pipeGroup, 'PSV-161', CX, 25.4, CZ - 2.2, 0, 0.5, 0.16);
   pipe([[CX, 24.5, CZ - 1.95], [CX, 24.5, -5.6], [CX, 7.0, -5.6], [CX, 7.0, -14.9], [-48, 7.0, -14.9], [-48, 7.0, -29.5], [-48, 2.7, -29.5]], 0.28, { label: 'FLARE HEADER', style: 'flare', maxLabels: 4 });
-  controlValve(pipeGroup, [CX, 10.0, -5.6], V(0, -1, 0), V(0, 0, -1), 0.2, 'PV-101');
+  controlValve(pipeGroup, [CX, 10.0, -5.6], V(0, -1, 0), V(0, 0, -1), 0.2, 'PV-064C');
 
   // =========================================================================
   // E-103 KETTLE REBOILER + E-104 RESIDUE COOLER
@@ -1381,10 +1381,10 @@ export function buildPlant(scene) {
   kh.scale.set(0.4, 1, 1);
   for (let xx = 10; xx < 14.2; xx += 1) cyl(rebGroup, 1.012, 0.04, M.steel, xx, 1.7, 3.2, 'x', 28);
   for (const sx of [10.2, 13.6]) box(rebGroup, 0.4, 0.75, 1.8, M.concrete, sx, 0.37, 3.2);
-  tagPlate(rebGroup, 'E-103 REBOILER', 12.0, 2.75, 3.2, 0, 1.6, 0.35).rotation.x = -Math.PI / 2;
-  finishEquip(rebGroup, 'E-103', V(12, 4.4, 3.2));
+  tagPlate(rebGroup, 'E-1110 REBOILER', 12.0, 2.75, 3.2, 0, 1.6, 0.35).rotation.x = -Math.PI / 2;
+  finishEquip(rebGroup, 'E-1110', V(12, 4.4, 3.2));
   addCollider(7.8, 14.9, 2.1, 4.3);
-  proximity.push({ id: 'E-103', pos: V(11.5, 0, 5.4), radius: 2.8 });
+  proximity.push({ id: 'E-1110', pos: V(11.5, 0, 5.4), radius: 2.8 });
 
   pipe([[CX, 3.8, CZ + 1.9], [CX, 3.8, 0.4], [CX, 1.3, 0.4], [CX, 1.3, 2.25]], 0.2, { label: 'REBOILER FEED', style: 'hc', noCollide: true });
   pipe([[12.8, 2.65, 3.2], [12.8, 6.4, 3.2], [12.8, 6.4, 0.2], [CX, 6.4, 0.2], [CX, 6.4, CZ + 1.9]], 0.24, { label: 'REBOILER RETURN', style: 'hc' });
@@ -1392,11 +1392,11 @@ export function buildPlant(scene) {
   const coolGroup = new THREE.Group();
   shellTube(coolGroup, 16.4, 21.0, 1.25, 5.6, 0.45);
   for (const sx of [17.6, 20.2]) box(coolGroup, 0.3, 0.8, 1.0, M.concrete, sx, 0.4, 5.6);
-  finishEquip(coolGroup, 'E-104', V(18.7, 2.6, 5.6));
+  finishEquip(coolGroup, 'E-1120', V(18.7, 2.6, 5.6));
   addCollider(16.0, 21.5, 5.0, 6.2);
-  proximity.push({ id: 'E-104', pos: V(18.7, 0, 7.2), radius: 2.4 });
+  proximity.push({ id: 'E-1120', pos: V(18.7, 0, 7.2), radius: 2.4 });
   pipe([[14.75, 1.2, 3.2], [17.5, 1.2, 3.2], [17.5, 1.2, 5.15]], 0.15, { label: 'ATM RESIDUE', style: 'hc' });
-  controlValve(pipeGroup, [16.1, 1.2, 3.2], V(1, 0, 0), V(0, 1, 0), 0.15, 'LV-101');
+  controlValve(pipeGroup, [16.1, 1.2, 3.2], V(1, 0, 0), V(0, 1, 0), 0.15, 'FV-027');
   pipe([[21.35, 1.25, 5.6], [27.5, 1.25, 5.6], [27.5, 5.5, 5.6], [27.5, 5.5, -12.5], [-50, 5.5, -12.5]], 0.16, { label: 'ATM RESIDUE TO STORAGE', style: 'hc', maxLabels: 4 });
 
   // =========================================================================
@@ -1456,10 +1456,10 @@ export function buildPlant(scene) {
     condGroup.add(rotor);
     fanRotors.push(rotor);
   }
-  tagPlate(condGroup, 'E-102 AIR CONDENSER', (ex0 + ex1) / 2, 8.9, ez1 + 0.02, 0, 2.6, 0.4);
-  finishEquip(condGroup, 'E-102', V((ex0 + ex1) / 2, 12.2, (ez0 + ez1) / 2));
+  tagPlate(condGroup, 'E-1111 AIR CONDENSER', (ex0 + ex1) / 2, 8.9, ez1 + 0.02, 0, 2.6, 0.4);
+  finishEquip(condGroup, 'E-1111', V((ex0 + ex1) / 2, 12.2, (ez0 + ez1) / 2));
   dyn.fanRotors = fanRotors;
-  proximity.push({ id: 'E-102', pos: V(ex1 + 1.8, 0, -1.2), radius: 2.6 });
+  proximity.push({ id: 'E-1111', pos: V(ex1 + 1.8, 0, -1.2), radius: 2.6 });
 
   const drumGroup = new THREE.Group();
   hVessel(drumGroup, 21.8, 3.4, -3.2, 5.2, 1.05, 'x', M.cladding);
@@ -1471,24 +1471,24 @@ export function buildPlant(scene) {
   sgFill.position.set(19.0, 3.4, -1.93);
   sgFill.userData.dynamic = true;
   drumGroup.add(sgFill);
-  tagPlate(drumGroup, 'V-101', 21.8, 3.4, -2.12, 0, 0.8, 0.28);
-  finishEquip(drumGroup, 'V-101', V(21.8, 5.6, -3.2));
+  tagPlate(drumGroup, 'D-1103', 21.8, 3.4, -2.12, 0, 0.8, 0.28);
+  finishEquip(drumGroup, 'D-1103', V(21.8, 5.6, -3.2));
   addCollider(18.4, 25.2, -4.4, -2.0);
   dyn.sgFill = sgFill;
   dyn.sgFillMat = sgFillMat;
-  proximity.push({ id: 'V-101', pos: V(21.8, 0, -0.8), radius: 2.4 });
+  proximity.push({ id: 'D-1103', pos: V(21.8, 0, -0.8), radius: 2.4 });
   pipe([[25.2, 9.3, CZ], [25.2, 5.3, CZ], [23.6, 5.3, CZ], [23.6, 4.45, CZ]], 0.18, { label: 'CONDENSED OVERHEAD', style: 'hc' });
 
   const p102Group = new THREE.Group();
-  const p102 = buildPump(p102Group, { x: 23.2, z: 1.8, s: 0.7, tag: 'P-102' });
-  finishEquip(p102Group, 'P-102', V(23.2, 2.8, 1.8));
+  const p102 = buildPump(p102Group, { x: 23.2, z: 1.8, s: 0.7, tag: 'P-1110' });
+  finishEquip(p102Group, 'P-1110', V(23.2, 2.8, 1.8));
   addCollider(21.6, 24.8, 1.2, 2.4);
   dyn.p102 = { fan: p102.fan, spin: 1 };
-  proximity.push({ id: 'P-102', pos: V(23.2, 0, 3.2), radius: 2.0 });
+  proximity.push({ id: 'P-1110', pos: V(23.2, 0, 3.2), radius: 2.0 });
   pipe([[20.2, 2.35, CZ], [20.2, p102.suction.y, CZ], [20.2, p102.suction.y, 1.8], [p102.suction.x, p102.suction.y, 1.8]], 0.13, { label: 'NAPHTHA', style: 'hc', noSupports: true });
   const pd = p102.discharge;
-  pipe([[pd.x, pd.y, 1.8], [pd.x, 4.6, 1.8], [14.2, 4.6, 1.8], [14.2, 23.0, 1.8], [14.2, 23.0, CZ], [12.4, 23.0, CZ]], 0.13, { label: 'REFLUX', style: 'hc', maxLabels: 3 });
-  controlValve(pipeGroup, [18.0, 4.6, 1.8], V(-1, 0, 0), V(0, 1, 0), 0.13, 'FV-103');
+  pipe([[pd.x, pd.y, 1.8], [pd.x, 4.6, 1.8], [14.2, 4.6, 1.8], [14.2, 23.0, 1.8], [14.2, 23.0, CZ], [12.4, 23.0, CZ]], 0.13, { label: 'TOP REFLUX', style: 'hc', maxLabels: 3 });
+  controlValve(pipeGroup, [18.0, 4.6, 1.8], V(-1, 0, 0), V(0, 1, 0), 0.13, 'FV-032');
   pipe([[pd.x, 3.6, 1.8], [28.5, 3.6, 1.8], [28.5, 5.5, 1.8], [28.5, 5.5, -13.1], [-50, 5.5, -13.1]], 0.13, { label: 'NAPHTHA PRODUCT', style: 'hc', maxLabels: 4 });
 
   // Steam & condensate for reboiler, cooling water for E-104
@@ -1534,11 +1534,11 @@ export function buildPlant(scene) {
   flareTip.add(flareLight);
   flareGroup.add(flareTip);
   pipe([[-48, 2.7, -33.9], [-48, 2.7, -37.9]], 0.28, { label: 'TO FLARE', style: 'flare' });
-  finishEquip(flareGroup, 'FL-101', V(-48, 35, -38.5));
+  finishEquip(flareGroup, 'FL-901', V(-48, 35, -38.5));
   addCollider(-50.2, -45.8, -40.6, -29.0);
   dyn.flareTip = flareTip;
   dyn.flareLight = flareLight;
-  proximity.push({ id: 'FL-101', pos: V(-48, 0, -27), radius: 4.5 });
+  proximity.push({ id: 'FL-901', pos: V(-48, 0, -27), radius: 4.5 });
 
   // =========================================================================
   // UTILITY AREA: CT-101 cooling tower, CW pumps, B-101 boiler, D-401, TK-401
@@ -1838,7 +1838,7 @@ export function buildPlant(scene) {
   });
   const mccGroup = mcc.group;
   const mccBreakerLeds = {};
-  const breakerTags = ['P101A', 'P101B', 'E102', 'P102', 'MAIN', 'SPARE'];
+  const breakerTags = ['P6001', 'P1101', 'E1111', 'P1110', 'B1101', 'MAIN'];
   for (let i = 0; i < 6; i++) {
     const bx = -36.9 + i * 1.3;
     box(mccGroup, 1.2, 2.3, 0.8, std('#9ca3af', 0.5, 0.45), bx, 1.15, 31.2);
@@ -1930,92 +1930,94 @@ export function buildPlant(scene) {
   // Per-frame animation driven by the simulation state
   // =========================================================================
   let lcdAccum = 0;
-  const _tmp = new THREE.Vector3();
-  function update(simState, dt, elapsed) {
-    const pv = simState.pvs;
-    const eq = simState.equipment;
-    const c = simState.controls;
-
-    // P-101A/B: spin inertia, LCS lamps, gauges, button presses
+  /**
+   * @param {object} v view from cdubridge.view(): live CDU values mapped for the 3D plant
+   */
+  function update(v, dt, elapsed) {
+    if (!v) return;
+    // P-6001A/B: spin inertia, LCS lamps, gauges, button presses
     for (const pid of ['A', 'B']) {
       const p = dyn.pumps[pid];
-      const running = pid === 'A' ? eq.pumpARunning : eq.pumpBRunning;
+      const running = !!v.pumps[pid];
       const target = running ? 1 : 0;
-      const rate = running ? 0.9 : 0.45; // spin-up faster than coast-down
+      const rate = running ? 0.9 : 0.45;
       p.spin += (target - p.spin) * Math.min(1, dt * rate * 2);
       if (Math.abs(target - p.spin) < 0.002) p.spin = target;
       p.fan.rotation.x += dt * p.spin * 45;
-      p.lcs.lampMat.color.set(running ? '#22c55e' : '#ef4444');
-      p.lcs.lampMat.emissive.set(running ? '#22c55e' : '#ef4444');
+      const lampCol = running ? '#22c55e' : (v.dutyUnit === pid ? '#ef4444' : '#f59e0b');
+      p.lcs.lampMat.color.set(lampCol);
+      p.lcs.lampMat.emissive.set(lampCol);
       for (const which of ['start', 'stop']) {
         p.lcs.press[which] = Math.max(0, p.lcs.press[which] - dt * 4);
         const btn = which === 'start' ? p.lcs.startBtn : p.lcs.stopBtn;
         btn.position.z = p.lcs.baseZ[which] - 0.025 * Math.sin(Math.min(1, p.lcs.press[which]) * Math.PI);
       }
-      const dP = 1.6 + 12.4 * p.spin * Math.min(1.2, (pv.feedFlow + 10) / 130);
-      for (const [gauge, val] of [[p.gaugeS, 1.4 + 0.3 * p.spin], [p.gaugeD, dP]]) {
+      const dP = v.suctionBar + (v.dischargeBar - v.suctionBar) * p.spin;
+      for (const [gauge, val] of [[p.gaugeS, v.suctionBar], [p.gaugeD, dP]]) {
         gauge.value += (val - gauge.value) * Math.min(1, dt * 3);
         gauge.pivot.rotation.z = THREE.MathUtils.degToRad(135 - (gauge.value / gauge.max) * 270);
       }
     }
-    mccBreakerLeds.P101A.color.set(eq.pumpARunning ? '#22c55e' : '#ef4444');
-    mccBreakerLeds.P101B.color.set(eq.pumpBRunning ? '#22c55e' : '#f59e0b');
-    mccBreakerLeds.E102.color.set(eq.condenserTripped && !eq.standbyFanReady ? '#ef4444' : '#22c55e');
-    mccBreakerLeds.P102.color.set(eq.esdActive ? '#ef4444' : '#22c55e');
+    const b = v.breakers;
+    mccBreakerLeds.P6001.color.set(b.P6001 ? '#22c55e' : '#ef4444');
+    mccBreakerLeds.P1101.color.set(b.P1101 ? '#22c55e' : '#ef4444');
+    mccBreakerLeds.E1111.color.set(b.E1111 ? '#22c55e' : '#ef4444');
+    mccBreakerLeds.P1110.color.set(b.P1110 ? '#22c55e' : '#f59e0b');
+    mccBreakerLeds.B1101.color.set(b.B1101 ? '#22c55e' : '#ef4444');
+    mccBreakerLeds.MAIN.color.set(b.MAIN ? '#22c55e' : '#ef4444');
 
     // Other rotating equipment
-    dyn.p102.spin += ((eq.esdActive ? 0 : 1) - dyn.p102.spin) * Math.min(1, dt);
+    dyn.p102.spin += ((v.p1110 ? 1 : 0) - dyn.p102.spin) * Math.min(1, dt);
     dyn.p102.fan.rotation.x += dt * dyn.p102.spin * 45;
-    for (const f of dyn.cwFans) f.rotation.x += dt * 45;
-    for (const f of dyn.ctFans) f.rotation.y += dt * 4.2;
-    const fanSpeed = (pv.fanRpmPct / 100) * 14.0;
+    const cw = v.cwRunning ? 1 : 0;
+    for (const f of dyn.cwFans) f.rotation.x += dt * 45 * cw;
+    for (const f of dyn.ctFans) f.rotation.y += dt * 4.2 * cw;
+    const fanSpeed = (v.fanPct / 100) * 14.0;
     for (const r of dyn.fanRotors) r.rotation.y += dt * fanSpeed;
     for (const pl of dyn.plumes) {
       pl.t = (pl.t + dt * 0.08) % 1;
       pl.mesh.position.set(pl.base.x + pl.t * 3, pl.base.y + pl.t * 9, pl.base.z + Math.sin(pl.t * 6 + pl.base.x) * 0.6);
       pl.mesh.scale.setScalar(0.7 + pl.t * 1.6);
-      pl.mesh.material.opacity = 0.22 * (1 - pl.t);
+      pl.mesh.material.opacity = 0.22 * (1 - pl.t) * cw;
     }
 
-    // Furnace glow
-    const heatNorm = THREE.MathUtils.clamp((pv.cot - 240) / 170, 0.05, 1.35);
-    const overheat = pv.cot >= 385 || pv.tubeSkinTemp >= 475;
+    // Heater H-1101 glow: burners lit + coil outlet temperature
+    const heatNorm = THREE.MathUtils.clamp((v.cot - 150) / 230, 0.05, 1.35);
+    const overheat = v.cot >= 372 || v.skin >= 500;
+    const firing = v.burning ? 1 : v.pilots ? 0.15 : 0;
     dyn.furnace.glowMat.emissive.set(overheat ? '#ff1e00' : '#ff6a14');
-    dyn.furnace.glowMat.emissiveIntensity = eq.esdActive ? 0.15 : 0.7 + heatNorm * 2.1;
-    dyn.furnace.light.intensity = eq.esdActive ? 0.3 : 2.5 + heatNorm * 5.0;
+    dyn.furnace.glowMat.emissiveIntensity = firing > 0 ? 0.3 + firing * (0.5 + heatNorm * 2.1) : 0.02;
+    dyn.furnace.light.intensity = firing * (2.5 + heatNorm * 5.0);
     dyn.furnace.light.color.set(overheat ? '#ff2a00' : '#ff7b24');
-    dyn.burnerGlow.emissiveIntensity = 1.2 + 0.4 * Math.sin(elapsed * 9);
+    dyn.burnerGlow.emissiveIntensity = (1.2 + 0.4 * Math.sin(elapsed * 9)) * (v.lpSteamBar > 2 ? 1 : 0.1);
 
-    // Column alarm halo
-    const colWarning = pv.colPressure >= 1.75 || pv.colDeltaP >= 0.65 || pv.bottomsLevel >= 75 || pv.bottomsLevel <= 25;
-    const colCrit = pv.colPressure >= 1.95 || pv.colDeltaP >= 0.78 || pv.bottomsLevel >= 82 || pv.bottomsLevel <= 18;
-    if (colWarning) {
-      dyn.colAlarmMat.color.set(colCrit ? '#ef4444' : '#f59e0b');
+    // Column alarm halo (any active fractionator alarm)
+    if (v.colWarn) {
+      dyn.colAlarmMat.color.set(v.colCrit ? '#ef4444' : '#f59e0b');
       dyn.colAlarmMat.opacity = 0.45 + 0.45 * Math.sin(elapsed * 7.5);
     } else {
       dyn.colAlarmMat.opacity = 0;
     }
 
-    // Reflux drum sight glass
-    const drumFrac = THREE.MathUtils.clamp(pv.refluxDrumLevel / 100, 0.05, 1.0);
+    // D-1103 sight glass
+    const drumFrac = THREE.MathUtils.clamp(v.drumLevel / 100, 0.03, 1.0);
     dyn.sgFill.scale.y = drumFrac;
     dyn.sgFill.position.y = 2.65 + 0.75 * drumFrac;
-    dyn.sgFillMat.color.set(pv.refluxDrumLevel > 80 || pv.refluxDrumLevel < 20 ? '#f59e0b' : '#38bdf8');
+    dyn.sgFillMat.color.set(v.drumLevel > 80 || v.drumLevel < 15 ? '#f59e0b' : '#38bdf8');
 
-    // Flare flame
-    const flareScale = THREE.MathUtils.clamp(0.45 + Math.log1p(pv.flareLoad) * 0.95, 0.4, 3.6);
+    // Flare FL-901 (pilot ~0.5 t/h)
+    const flareScale = THREE.MathUtils.clamp(0.45 + Math.log1p(v.flare) * 0.75, 0.4, 3.8);
     const flicker = 0.9 + 0.16 * Math.sin(elapsed * 23) + 0.1 * Math.cos(elapsed * 37);
     dyn.flareTip.scale.set(0.7 + flareScale * 0.35, flareScale * flicker, 0.7 + flareScale * 0.35);
     dyn.flareLight.intensity = 2.0 + flareScale * 4.5 * flicker;
 
-    // Field LCDs (FI-101 & FV-101 output)
+    // Field LCDs: FI-069 charge and FV-092 output
     lcdAccum += dt;
     if (lcdAccum >= 0.3) {
       lcdAccum = 0;
-      dyn.ft101.set(pv.feedFlow.toFixed(1));
-      dyn.fvLcd.set(String(Math.round(c.feedValve)));
+      dyn.ft101.set(v.charge.toFixed(0));
+      dyn.fvLcd.set(String(Math.round(v.feedOP)));
     }
-    void _tmp;
   }
 
   function pressPumpButton(pumpId, which) {

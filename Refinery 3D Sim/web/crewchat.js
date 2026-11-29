@@ -9,13 +9,13 @@
 
 const BUBBLE_SEC = 6;
 const MAX_TALK_MS = 15000;
-const HOLD_TO_TALK_MS = 260;
+const HOLD_TO_TALK_MS = 150;
 
 function escapeHtml(text) {
   return String(text ?? '').replace(/[&<>"']/g, (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch]));
 }
 
-export function createCrewComms({ coop, getScene, ensureAudio, labelsLayer, onTypingChange, onTapTab }) {
+export function createCrewComms({ coop, getScene, ensureAudio, labelsLayer, onTypingChange }) {
   const panel = document.getElementById('game-chat');
   const logEl = document.getElementById('gc-log');
   const inputEl = document.getElementById('gc-input');
@@ -104,6 +104,10 @@ export function createCrewComms({ coop, getScene, ensureAudio, labelsLayer, onTy
     inputEl.blur();
     onTypingChange?.(false);
   }
+
+  document.getElementById('gc-collapse')?.addEventListener('click', () => {
+    panel.classList.toggle('collapsed');
+  });
 
   inputEl.addEventListener('focus', () => {
     if (!typing) startTyping();
@@ -343,11 +347,12 @@ export function createCrewComms({ coop, getScene, ensureAudio, labelsLayer, onTy
     }, 140);
   }
 
-  // Tab: tap = DCS computer, hold = talk (only while in co-op)
+  // Tab = walkie-talkie only: hold to talk, release to send (co-op)
   function tabDown(repeat) {
     if (repeat || tabHeld) return;
     tabHeld = true;
     clearTimeout(holdTimer);
+    // short delay so an accidental tap does not open the mic
     holdTimer = setTimeout(() => { if (tabHeld) startTalking(); }, HOLD_TO_TALK_MS);
   }
 
@@ -356,7 +361,6 @@ export function createCrewComms({ coop, getScene, ensureAudio, labelsLayer, onTy
     tabHeld = false;
     clearTimeout(holdTimer);
     if (talking) stopTalking(true);
-    else onTapTab?.();
   }
 
   pttBtn.addEventListener('pointerdown', (e) => {
@@ -381,6 +385,8 @@ export function createCrewComms({ coop, getScene, ensureAudio, labelsLayer, onTy
     isActive: () => coop.isConnected(),
     tabDown,
     tabUp,
+    startTalking: () => startTalking(),
+    stopTalking: () => stopTalking(true),
     updateBubbles,
   };
 }

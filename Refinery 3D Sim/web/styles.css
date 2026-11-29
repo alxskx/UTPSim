@@ -327,3 +327,93 @@ select:hover, .btn:hover { border-color: var(--accent); }
   box-shadow: 0 0 18px rgba(239, 68, 68, 0.5); animation: bubble-pulse 1s ease-in-out infinite;
 }
 .ptt-indicator.error { background: rgba(30, 41, 59, 0.95); border-color: var(--warn); color: #fde68a; box-shadow: none; animation: none; }
+
+/* ======================================================================
+   CDU Unit 11 integration: DCS iframe, alerts, touch controls, mobile
+   ====================================================================== */
+.dcs-overlay {
+  inset: 0; z-index: 40; display: flex; flex-direction: column; align-items: stretch; justify-content: stretch;
+  background: #0b0f15; backdrop-filter: none;
+}
+.dcs-frame-bar {
+  flex: 0 0 auto; display: flex; align-items: center; gap: 10px; padding: 5px 10px;
+  background: #111827; border-bottom: 1px solid var(--border);
+}
+.dcs-frame-bar .dcs-title { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dcs-role { font-family: var(--font-mono); font-size: 11px; color: var(--warn); white-space: nowrap; }
+#dcs-frame { flex: 1 1 auto; width: 100%; border: 0; background: #9b9ea1; }
+
+.insp-live { margin-top: 6px; font-family: var(--font-mono); font-size: 11px; color: #7dd3fc; line-height: 1.4; }
+.insp-actions { flex-wrap: wrap; }
+#labels-layer.tags-off .tag-3d { display: none; }
+
+.plant-alert {
+  position: fixed; top: 58px; left: 50%; transform: translateX(-50%); z-index: 26; max-width: min(640px, calc(100vw - 24px));
+  display: flex; align-items: center; gap: 10px; padding: 8px 12px; border-radius: 8px;
+  background: rgba(120, 53, 15, 0.95); border: 1px solid var(--warn); color: #fef3c7; font-size: 12px;
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.5);
+}
+.plant-alert b { white-space: nowrap; }
+.plant-alert.sis { background: rgba(127, 29, 29, 0.96); border-color: var(--crit); color: #fee2e2; }
+.plant-alert.field { background: rgba(12, 74, 110, 0.95); border-color: var(--accent); color: #e0f2fe; }
+
+.top-more { display: none; }
+.game-chat .gc-collapse {
+  background: transparent; border: 1px solid var(--border); color: var(--muted); border-radius: 4px;
+  width: 22px; height: 18px; line-height: 14px; cursor: pointer; padding: 0;
+}
+.game-chat.collapsed .gc-log, .game-chat.collapsed .gc-input-row, .game-chat.collapsed .gc-hint { display: none; }
+.game-chat.collapsed { width: auto; }
+
+/* Touch controls */
+.touch-ui { position: fixed; inset: auto 0 0 0; height: 0; z-index: 22; pointer-events: none; }
+.joy {
+  position: fixed; left: calc(18px + env(safe-area-inset-left)); bottom: calc(70px + env(safe-area-inset-bottom));
+  width: 128px; height: 128px; border-radius: 50%; pointer-events: auto; touch-action: none;
+  background: radial-gradient(circle, rgba(148,163,184,0.18), rgba(15,23,42,0.45));
+  border: 2px solid rgba(148, 163, 184, 0.45);
+}
+.joy-knob {
+  position: absolute; left: 39px; top: 39px; width: 50px; height: 50px; border-radius: 50%;
+  background: rgba(226, 232, 240, 0.85); box-shadow: 0 2px 8px rgba(0,0,0,0.5); pointer-events: none;
+}
+.touch-buttons {
+  position: fixed; right: calc(14px + env(safe-area-inset-right)); bottom: calc(70px + env(safe-area-inset-bottom));
+  display: grid; grid-template-columns: repeat(2, 62px); gap: 10px; pointer-events: auto;
+}
+.tbtn {
+  width: 62px; height: 62px; border-radius: 50%; border: 2px solid rgba(148, 163, 184, 0.55);
+  background: rgba(15, 23, 42, 0.72); color: #f1f5f9; font-size: 19px; font-weight: 800; touch-action: none;
+  display: flex; flex-direction: column; align-items: center; justify-content: center; user-select: none;
+}
+.tbtn small { font-size: 9px; font-weight: 600; color: var(--muted); margin-top: 1px; }
+.tbtn.active { background: #0c4a6e; border-color: var(--accent); }
+.tbtn-talk.active { background: #b91c1c; border-color: #ef4444; }
+body:not(.coop-on) .coop-only { display: none; }
+
+body.touch .walk-hint { display: none; }
+body.touch #viewport canvas { touch-action: none; }
+body.touch .proximity-hint { bottom: calc(210px + env(safe-area-inset-bottom)); font-size: 13px; padding: 10px 16px; max-width: calc(100vw - 24px); white-space: normal; }
+
+@media (max-width: 900px) {
+  .topbar { height: auto; min-height: 44px; padding: 4px 8px; flex-wrap: wrap; padding-top: max(4px, env(safe-area-inset-top)); }
+  .brand-title { font-size: 11px; }
+  .brand-sub { font-size: 10px; max-width: 46vw; }
+  .top-controls { flex-wrap: wrap; justify-content: flex-end; gap: 4px; }
+  .top-controls .optional, .top-controls .timer-pill { display: none; }
+  .topbar.show-more .top-controls .optional, .topbar.show-more .top-controls .timer-pill { display: inline-block; }
+  .top-more { display: inline-block; }
+  #scenario-select { max-width: 130px; }
+  .cam-bar { left: 8px; right: 8px; transform: none; overflow-x: auto; justify-content: flex-start; scrollbar-width: none; bottom: calc(8px + env(safe-area-inset-bottom)); }
+  .cam-btn { padding: 6px 8px; }
+  .inspector-toast { left: 8px; right: 8px; width: auto; bottom: calc(210px + env(safe-area-inset-bottom)); }
+  .game-chat { top: 92px; left: 8px; width: min(300px, calc(100vw - 16px)); }
+  .gc-log { max-height: 140px; }
+  .modal-card { max-width: calc(100vw - 20px); max-height: calc(100vh - 40px); overflow-y: auto; }
+  .coop-form-grid { grid-template-columns: 1fr; }
+  .plant-alert { top: 96px; flex-wrap: wrap; }
+}
+@media (max-width: 520px) {
+  .score-pill { display: none; }
+  .btn { padding: 5px 7px; }
+}

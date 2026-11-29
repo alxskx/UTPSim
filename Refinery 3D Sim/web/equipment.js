@@ -1,0 +1,97 @@
+/**
+ * 3D plant equipment metadata, tagged to the CDU Unit 11 DCS simulator (web/dcs).
+ * `dcsPage` opens that page of the DCS; `alarmPages` / `alarmTags` light the 3D tag red
+ * when a matching CDU alarm is active.
+ */
+export const EQUIPMENT_META = Object.freeze({
+  'TK-6001': {
+    id: 'TK-6001', name: 'Crude Tankage (TK-6001A/B)',
+    role: 'Fixed-roof crude storage inside a concrete bund. Feeds the crude charge pumps P-6001 (Bach Ho / Dubai blend set by HIC-002).',
+    tags: ['HIC-002', 'FEED'], dcsPage: 'preheat', alarmTags: [],
+  },
+  'P-6001': {
+    id: 'P-6001', name: 'Crude Charge Pumps (P-6001A/B)',
+    role: 'Duty/standby crude charge pumps from tankage. Each has suction & discharge block valves, a check valve and a local START/STOP station. Discharge goes through FV-092 (PIC-011) and FT-069 to the preheat train.',
+    tags: ['P-6001', 'PIC-011', 'FIC-069'], dcsPage: 'preheat', alarmTags: ['P-6001', 'PIC-011', 'FIC-069'],
+  },
+  'E-1101': {
+    id: 'E-1101', name: 'Crude Preheat Train (E-1101…E-1109)',
+    role: 'Shell-and-tube exchangers recovering heat from pumparounds and products into the crude before and after the desalters.',
+    tags: ['TDIC-007', 'TDIC-015'], dcsPage: 'preheat', alarmTags: ['TDIC-007', 'TDIC-015', 'TI-DES'],
+  },
+  'H-1101': {
+    id: 'H-1101', name: 'Crude Heater (H-1101)',
+    role: 'Box heater, 8 passes, 16 fuel-gas burners, FD fans B-1101. Heats the crude to the coil outlet temperature (TIC-066).',
+    tags: ['TIC-066', 'AIC-063', 'TI-SKIN'], dcsPage: 'heater', alarmTags: ['TIC-066', 'TI-SKIN', 'FI-PASS', 'AIC-063', 'B-1101', 'H-1101', 'PI-123'],
+  },
+  'T-1101': {
+    id: 'T-1101', name: 'Main Fractionator (T-1101)',
+    role: '48-tray atmospheric column with pumparounds and side strippers: naphtha, kerosene, LGO, HGO and atmospheric residue.',
+    tags: ['TIC-076', 'LIC-007', 'PI-TOP'], dcsPage: 'fract', alarmTags: ['TIC-076', 'LIC-007', 'PI-TOP', 'FI-OF', 'P-1102', 'P-1106', 'PSV-161'],
+  },
+  'E-1111': {
+    id: 'E-1111', name: 'Overhead Air Condenser (E-1111)',
+    role: 'Fin-fan condenser on the T-1101 overhead. Loss of fans sends off gas to flare through PIC-064.',
+    tags: ['E-1111', 'PIC-064'], dcsPage: 'overhead', alarmTags: ['E-1111', 'PIC-064'],
+  },
+  'D-1103': {
+    id: 'D-1103', name: 'Overhead Accumulator (D-1103)',
+    role: 'Reflux drum with water boot. Naphtha level LIC-038, water boot LIC-040, pressure PIC-064 (≈ 1.3 kg/cm²g).',
+    tags: ['LIC-038', 'LIC-040', 'PIC-064'], dcsPage: 'overhead', alarmTags: ['LIC-038', 'LIC-040', 'PIC-064'],
+  },
+  'P-1110': {
+    id: 'P-1110', name: 'Stabilizer Feed Pumps (P-1110)',
+    role: 'Pump naphtha from D-1103 to the stabilizer T-1107 under LIC-038 level control.',
+    tags: ['P-1110', 'LIC-038'], dcsPage: 'overhead', alarmTags: [],
+  },
+  'E-1110': {
+    id: 'E-1110', name: 'Kerosene Stripper Reboiler (E-1110)',
+    role: 'Kettle reboiler heated by steam from the utility area; strips light ends from the kerosene side draw.',
+    tags: ['LP STEAM', 'LIC-011'], dcsPage: 'fract', alarmTags: ['LIC-011'],
+  },
+  'E-1120': {
+    id: 'E-1120', name: 'Residue Cooler (E-1120)',
+    role: 'Tempered-water cooler for atmospheric residue to storage (TIC-111, keep < 95 °C).',
+    tags: ['TIC-111', 'LIC-007'], dcsPage: 'rundown', alarmTags: ['TIC-111'],
+  },
+  'FL-901': {
+    id: 'FL-901', name: 'Flare Stack (FL-901) & KO Drum (D-901)',
+    role: 'Elevated flare. Receives PSV reliefs and off gas from PIC-064 / PIC-068. Flame size follows the flare load.',
+    tags: ['FL-901', 'D-901'], dcsPage: 'utilities', alarmTags: ['FL-901', 'D-901', 'PSV-161', 'PSV-237'],
+  },
+  'CT-101': {
+    id: 'CT-101', name: 'Cooling Tower (CT-101)',
+    role: 'Utility area: cooling water supply to the unit coolers.',
+    tags: ['TI-CW', 'UTILITY'], dcsPage: 'utilities', alarmTags: ['TI-CW'],
+  },
+  'B-101': {
+    id: 'B-101', name: 'Steam Boiler (B-101)',
+    role: 'Utility area: LP / MP / HP steam for stripping, ejectors, superheater and the stabilizer reboiler.',
+    tags: ['PI-LPS', 'PI-MPS', 'PI-HPS'], dcsPage: 'utilities', alarmTags: ['PI-LPS', 'PI-MPS', 'PI-HPS'],
+  },
+  'CR-101': {
+    id: 'CR-101', name: 'Control Room (CR-101)',
+    role: 'Blast-resistant control room with the CDU Unit 11 DCS (DCS-01). Press Q anywhere to open the DCS.',
+    tags: ['DCS', 'ESD', 'ROOM'], dcsPage: 'index', alarmTags: ['UX-007'],
+  },
+  'MCC-101': {
+    id: 'MCC-101', name: 'Substation & MCC (MCC-101)',
+    role: 'Motor control centre for the unit pumps and fans. Walk inside and press E to restart tripped motors (standby units).',
+    tags: ['MCC', 'POWER', 'ROOM'], dcsPage: 'preheat', alarmTags: [],
+  },
+  'LAB-101': {
+    id: 'LAB-101', name: 'QC Laboratory (LAB-101)',
+    role: 'Lab samples: kerosene / LGO flash, freeze, pour, residue < 360 °C, LPG C5+, naphtha C4. Press E inside for the latest results.',
+    tags: ['LAB', 'QC', 'ROOM'], dcsPage: 'quality', alarmTags: ['LAB'],
+  },
+  'DCS-01': {
+    id: 'DCS-01', name: 'DCS Workstation (DCS-01)',
+    role: 'CDU Unit 11 DCS: preheat, heater, fractionator, overhead, rundown, utilities, trends, alarms, instructor. Press Q to open.',
+    tags: ['DCS', 'Q'], dcsPage: 'index', alarmTags: [],
+  },
+  'OP-01': {
+    id: 'OP-01', name: 'Field Operator (OP-01)',
+    role: 'You. Walk with WASD (or the on-screen stick), press E to operate field equipment, Q for the DCS, hold Tab to talk on the radio.',
+    tags: ['FIELD', 'PPE'], dcsPage: null, alarmTags: [],
+  },
+});
