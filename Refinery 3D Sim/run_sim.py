@@ -136,9 +136,60 @@ def _public_players(room: dict) -> list[dict]:
             "carrier": p.get("carrier"),
             "downed": p.get("downed", False),
             "recovery": p.get("recovery", 0),
+            "siteSlot": p["siteSlot"],
         }
         for p in room["players"].values()
     ]
+
+
+GATE_Z = 42
+
+
+def _site_spawn(slot: int) -> dict:
+    return {"x": 15 + slot * 5, "z": 56.4, "y": 0, "rotY": 3.14, "moving": False,
+            "talking": False, "activeRoom": f"HS-{slot + 1:02}", "health": 100,
+            "vehicle": {"x": 15 + slot * 5, "z": 48, "yaw": 0, "driving": False}}
+
+
+def _pose_number(value: object, fallback: float, lower: float, upper: float) -> float:
+    if type(value) in (int, float) and lower <= value <= upper:
+        return float(value)
+    return fallback
+
+
+def _gate_crossing(before: dict, after: dict) -> bool:
+    if (before["z"] < GATE_Z) == (after["z"] < GATE_Z):
+        return True
+    if before.get("y", 0) > 0.45 or after["y"] > 0.45 or abs(before["z"] - after["z"]) > 7:
+        return False
+    fraction = (GATE_Z - before["z"]) / (after["z"] - before["z"])
+    cross_x = before["x"] + (after["x"] - before["x"]) * fraction
+    return (
+        abs(before["x"] - after["x"]) <= 7
+        and 2.35 <= cross_x <= 9.65
+        and (before.get("gatePermit") or after.get("gatePermit"))
+        and (after["z"] >= GATE_Z or after["siteId"])
+    )
+
+
+def _allows_cdu_action(player: dict, command: object) -> bool:
+    if not isinstance(command, dict) or player.get("downed"):
+        return False
+    kind, source = command.get("type"), command.get("src")
+    if not isinstance(kind, str):
+        return False
+    pose = player["pose"]
+    if kind == "spot" and source == "LAB-101":
+        return pose["y"] <= 0.55 and 36.3 <= pose["x"] <= 45.7 and 25.3 <= pose["z"] <= 32.7
+    if kind in ("fieldValve", "motor") and isinstance(source, str) and source.startswith("FIELD"):
+        return pose["z"] < GATE_Z and player["roleKey"] in ("field", "engineer", "hse")
+    if (pose["y"] > 0.55 or not 18.3 <= pose["x"] <= 31.7 or not 25.3 <= pose["z"] <= 34.7
+            or player.get("carry") or pose.get("seat") == "clinic-rest" or pose.get("vehicle", {}).get("driving")):
+        return False
+    if kind in ("session", "exercise", "freeze", "speed"):
+        return False
+    return (player["roleKey"] in ("board", "engineer") or kind in ("ack", "alertClose", "spot")
+            or (kind == "esd" and player["roleKey"] == "hse"))
 
 
 def coop_join(payload: dict) -> tuple[int, dict]:
@@ -189,6 +240,8 @@ def coop_join(payload: dict) -> tuple[int, dict]:
         color = PLAYER_COLORS[(seat - 1) % len(PLAYER_COLORS)]
         if room["hostId"] is None:
             room["hostId"] = player_id
+        occupied_slots = {p["siteSlot"] for p in room["players"].values()}
+        slot = next(slot for slot in range(MAX_PLAYERS) if slot not in occupied_slots)
 
         room["players"][player_id] = {
             "playerId": player_id,
@@ -201,7 +254,8 @@ def coop_join(payload: dict) -> tuple[int, dict]:
             "lastSeen": now,
             "rtcKey": rtc_key,
             "rtcSignals": [],
-            "pose": {"x": 4.0, "z": 12.0, "rotY": 3.14, "moving": False, "talking": False, "activeRoom": None},
+            "siteSlot": slot,
+            "pose": _site_spawn(slot),
         }
         room["lastActivity"] = now
         _add_chat_locked(room, now, "SYSTEM", "SYS", f"{callsign} ({name} · {role}) joined the shift.")
@@ -352,19 +406,41 @@ def coop_sync(payload: dict) -> tuple[int, dict]:
             return 404, {"error": "Room or player session not found"}
 
         player = room["players"][player_id]
+        mutates_room = any(key in payload for key in ("pose", "actions", "profile", "simSnapshot", "chatOut"))
+        if mutates_room and not _rtc_authorized(player, payload.get("rtcKey")):
+            return 403, {"error": "Invalid co-op session key"}
         player["lastSeen"] = now
         room["lastActivity"] = now
 
         pose = payload.get("pose")
+        site_correction = None
+        pose_seq = payload.get("poseSeq")
         if (isinstance(pose, dict) and not player.get("downed") and
-                pose.get("recovery", 0) == player.get("recovery", 0)):
-            player["pose"] = {
-                "x": float(pose.get("x", 7.5)),
-                "z": float(pose.get("z", 10.5)),
-                "rotY": float(pose.get("rotY", 0.0)),
+                pose.get("recovery", 0) == player.get("recovery", 0) and
+                (type(pose_seq) is not int or pose_seq > player.get("poseSeq", -1))):
+            if type(pose_seq) is int:
+                player["poseSeq"] = pose_seq
+            previous = player["pose"]
+            x = _pose_number(pose.get("x"), previous["x"], -61, 65)
+            z = _pose_number(pose.get("z"), previous["z"], -45, 64)
+            y = _pose_number(pose.get("y", 0), previous.get("y", 0), 0, 40)
+            slot = player["siteSlot"]
+            near_locker = y < 0.55 and math.hypot(x - (15.8 + slot * 5), z - 58.56) <= 1.4
+            seat = pose.get("seat")
+            if seat == "clinic-rest":
+                occupied = any(pid != player_id and other["pose"].get("seat") == seat for pid, other in room["players"].items())
+                if occupied or player.get("carry") or abs(x + 15.15) > 0.1 or abs(z - 30.85) > 0.1 or abs(y - 0.75) > 0.1:
+                    site_correction = {"x": previous["x"], "y": previous.get("y", 0), "z": previous["z"], "message": "The rest bed is unavailable"}
+                    x, y, z, seat = previous["x"], previous.get("y", 0), previous["z"], None
+            elif not isinstance(seat, str) or not seat.startswith("chair-"):
+                seat = None
+            candidate = {
+                "x": x,
+                "z": z,
+                "rotY": _pose_number(pose.get("rotY"), previous.get("rotY", 0), -10000, 10000),
                 "moving": bool(pose.get("moving", False)),
                 "talking": bool(pose.get("talking", False)),
-                "y": max(0.0, min(40.0, float(pose.get("y", 0.0) or 0.0))),
+                "y": y,
                 "climbing": bool(pose.get("climbing", False)),
                 "crouched": pose.get("crouched") is True,
                 "activeRoom": pose.get("activeRoom"),
@@ -373,8 +449,39 @@ def coop_sync(payload: dict) -> tuple[int, dict]:
                 "harness": pose.get("harness") is True,
                 "earmuffs": pose.get("earmuffs") is True,
                 "attached": pose.get("harness") is True and pose.get("attached") is True,
-                "seat": pose["seat"] if isinstance(pose.get("seat"), str) and pose["seat"].startswith("chair-") else None,
+                "seat": seat,
+                "siteId": pose.get("siteId") is True if near_locker else previous.get("siteId", False),
             }
+            candidate["gatePermit"] = (pose.get("gatePermit") is True and abs(z - GATE_Z) <= 4.7
+                                       and 2 <= x <= 10 and (candidate["siteId"] or z < GATE_Z))
+            vehicle = pose.get("vehicle")
+            old_car = previous.get("vehicle") or _site_spawn(slot)["vehicle"]
+            candidate["vehicle"] = old_car
+            if isinstance(vehicle, dict):
+                driving = vehicle.get("driving") is True and y < 0.25 and not seat and not player.get("carry")
+                vx = _pose_number(vehicle.get("x"), old_car["x"], -61, 65)
+                vz = _pose_number(vehicle.get("z"), old_car["z"], -45, 64)
+                yaw = _pose_number(vehicle.get("yaw"), old_car["yaw"], -10000, 10000)
+                if driving and math.hypot(vx - x, vz - z) <= 0.2:
+                    candidate["vehicle"] = {"x": vx, "z": vz, "yaw": yaw, "driving": True}
+                else:
+                    candidate["vehicle"] = {**old_car, "driving": False}
+            decor = pose.get("decor")
+            candidate["decor"] = previous.get("decor")
+            if isinstance(decor, dict) and (near_locker or candidate["decor"] is None):
+                candidate["decor"] = {
+                    "wall": int(_pose_number(decor.get("wall"), 0, 0, 3)),
+                    "floor": int(_pose_number(decor.get("floor"), 0, 0, 2)),
+                    "desk": decor.get("desk") is True,
+                }
+            if not _gate_crossing(previous, candidate):
+                site_correction = {"x": previous["x"], "y": previous.get("y", 0), "z": previous["z"], "message": "Use the security gate with your staff ID"}
+                candidate.update(x=previous["x"], y=previous.get("y", 0), z=previous["z"],
+                                 activeRoom=previous.get("activeRoom"), moving=False, seat=None, vehicle=old_car, gatePermit=False)
+            player["pose"] = candidate
+            if site_correction:
+                site_correction["vehicle"] = candidate["vehicle"]
+                site_correction["siteId"] = candidate["siteId"]
             if not player["pose"]["climbing"] and player["pose"]["health"] > 0:
                 player["lastStablePose"] = player["pose"].copy()
             carried = room["players"].get(player.get("carry"))
@@ -382,7 +489,8 @@ def coop_sync(payload: dict) -> tuple[int, dict]:
                 _move_patient(player["pose"], carried)
             if player["pose"]["health"] == 0:
                 player["downed"] = True
-                player["pose"].update(moving=False, climbing=False, crouched=False, seat=None, interaction=None)
+                player["pose"].update(moving=False, climbing=False, crouched=False, seat=None, interaction=None, gatePermit=False)
+                player["pose"]["vehicle"] = {**player["pose"]["vehicle"], "driving": False}
                 _release_rescue(room, player_id)
 
         # Role / look change while in the room (role seats still limited)
@@ -417,8 +525,8 @@ def coop_sync(payload: dict) -> tuple[int, dict]:
                 if snap.get("shiftId") and previous.get("shiftId") != snap["shiftId"]:
                     for crew in room["players"].values():
                         crew.update(carry=None, carrier=None, downed=False)
-                        crew["pose"].update(x=4, y=0, z=12, health=100, moving=False, climbing=False,
-                                            crouched=False, earmuffs=False, seat=None, interaction=None)
+                        crew["pose"].update(_site_spawn(crew["siteSlot"]))
+                        crew["pose"].update(climbing=False, crouched=False, earmuffs=False, seat=None, interaction=None, gatePermit=False)
                         crew["recovery"] = crew.get("recovery", 0) + 1
                 room["simSnapshot"] = snap
                 room["rev"] += 1
@@ -431,6 +539,8 @@ def coop_sync(payload: dict) -> tuple[int, dict]:
                         if act["type"] == "heater_work" and (
                             player.get("roleKey") != "hse" or not isinstance(act.get("payload"), bool)
                         ):
+                            continue
+                        if act["type"] == "cdu" and not _allows_cdu_action(player, act.get("payload")):
                             continue
                         room["pendingActions"].append({
                             "from": player["callsign"],
@@ -522,6 +632,7 @@ def coop_sync(payload: dict) -> tuple[int, dict]:
             "players": _public_players(room),
             "slots": _role_slots(room),
             "profileError": profile_error,
+            "siteCorrection": site_correction,
             "chatLatest": latest_msg,
             "chat": room["chat"] if latest_msg != chat_latest else None,
         }

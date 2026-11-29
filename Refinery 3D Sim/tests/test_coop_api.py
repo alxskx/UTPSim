@@ -9,9 +9,12 @@ import urllib.request
 import urllib.error
 
 BASE = sys.argv[1] if len(sys.argv) > 1 else "http://127.0.0.1:8780"
+ROOM_KEYS = {}
 
 
 def post(path: str, payload: dict) -> dict:
+    if path == "/api/coop/sync" and any(key in payload for key in ("pose", "actions", "profile", "simSnapshot", "chatOut")):
+        payload = {"rtcKey": ROOM_KEYS[payload["playerId"]], **payload}
     data = json.dumps(payload).encode("utf-8")
     req = urllib.request.Request(
         f"{BASE}{path}",
@@ -21,7 +24,23 @@ def post(path: str, payload: dict) -> dict:
     )
     with urllib.request.urlopen(req, timeout=5) as resp:
         assert resp.status == 200
-        return json.loads(resp.read().decode("utf-8"))
+        result = json.loads(resp.read().decode("utf-8"))
+        if path == "/api/coop/join":
+            ROOM_KEYS[result["playerId"]] = result["rtcKey"]
+        return result
+
+
+def site_slot(who):
+    return next(p["siteSlot"] for p in who["players"] if p["playerId"] == who["playerId"])
+
+
+def enter_plant(who):
+    def sync(**pose):
+        return post("/api/coop/sync", {"room": who["room"], "playerId": who["playerId"], "pose": pose})
+
+    assert not sync(x=15.8 + 5 * site_slot(who), z=58.56, siteId=True)["siteCorrection"]
+    assert not sync(x=6, z=43, gatePermit=True)["siteCorrection"]
+    assert not sync(x=6, z=41, gatePermit=True)["siteCorrection"]
 
 
 def test_rescue():
@@ -29,6 +48,8 @@ def test_rescue():
     code = rescuer["room"]
     injured = post("/api/coop/join", {"name": "Injured", "room": code, "roleKey": "engineer"})
     helper = post("/api/coop/join", {"name": "Helper", "room": code, "roleKey": "hse"})
+    for person in [rescuer, injured, helper]:
+        enter_plant(person)
 
     def sync(who, **pose):
         result = post("/api/coop/sync", {"room": code, "playerId": who["playerId"], "pose": pose})
@@ -87,6 +108,13 @@ def main() -> int:
     assert c["isHost"] is False
     assert c["callsign"] == "OP-02"
     assert len(c["players"]) == 2
+    assert site_slot(h) != site_slot(c)
+    try:
+        post("/api/coop/sync", {"room": code, "playerId": c["playerId"], "rtcKey": "", "pose": {"x": 6, "z": 42}})
+    except urllib.error.HTTPError as exc:
+        assert exc.code == 403
+    else:
+        raise AssertionError("unauthenticated pose accepted")
 
     # Only the addressed, authenticated peer receives WebRTC signaling.
     other = post("/api/coop/join", {"name": "OtherRoom"})
@@ -111,6 +139,26 @@ def main() -> int:
     assert post("/api/coop/sync", {**receipt, "rtcSince": signals[0]["id"]})["rtcSignals"] == []
     post("/api/coop/leave", {"room": other["room"], "playerId": other["playerId"]})
 
+    # The server rejects gate bypass and DCS commands issued outside CR-101.
+    rejected = post("/api/coop/sync", {
+        "room": code, "playerId": c["playerId"],
+        "pose": {"x": 6, "z": 43, "siteId": True},
+    })
+    assert not rejected["siteCorrection"]
+    forbidden = post("/api/coop/sync", {
+        "room": code, "playerId": c["playerId"],
+        "pose": {"x": 6, "z": 41, "siteId": True},
+        "actions": [{"type": "cdu", "payload": {"type": "ack"}}],
+    })
+    assert forbidden["siteCorrection"]["z"] == 43
+    assert not post("/api/coop/sync", {"room": code, "playerId": h["playerId"]})["pendingActions"]
+    enter_plant(h)
+    enter_plant(c)
+    bypass = post("/api/coop/sync", {
+        "room": code, "playerId": c["playerId"], "pose": {"x": 20, "z": 45},
+    })
+    assert bypass["siteCorrection"]
+
     # 3. Host publishes simSnapshot + pose
     hs1 = post("/api/coop/sync", {
         "room": code,
@@ -121,12 +169,12 @@ def main() -> int:
     assert hs1["isHost"] is True
     assert hs1["rev"] == 1
 
-    # 4. Client receives snapshot, sends valve action + chat
+    # 4. Client receives snapshot and acknowledges an alarm at the CR-101 console
     cs1 = post("/api/coop/sync", {
         "room": code,
         "playerId": c["playerId"],
-        "pose": {"x": -12.0, "z": -13.0, "rotY": 0.5, "moving": False, "activeRoom": "MCC-101"},
-        "actions": [{"type": "control", "payload": {"key": "fuelValve", "value": 48}}],
+        "pose": {"x": 24.1, "z": 30.35, "rotY": 0.5, "moving": False, "activeRoom": "CR-101"},
+        "actions": [{"type": "cdu", "payload": {"type": "ack", "id": "TEST"}}],
         "chatOut": ["Cutting FV-102 from field check!"],
     })
     assert cs1["simSnapshot"]["worldTimeHours"] == 8.25
@@ -140,8 +188,16 @@ def main() -> int:
         "pose": {"x": 8.0, "z": 9.0, "rotY": 1.2, "moving": False, "activeRoom": "CR-101"},
     })
     assert len(hs2["pendingActions"]) == 1
-    assert hs2["pendingActions"][0]["type"] == "control"
-    assert hs2["pendingActions"][0]["payload"]["value"] == 48
+    assert hs2["pendingActions"][0]["type"] == "cdu"
+    assert hs2["pendingActions"][0]["payload"]["id"] == "TEST"
+
+    # The first player to occupy the clinic bed holds it until getting up.
+    bed = {"x": -15.15, "y": 0.75, "z": 30.85, "seat": "clinic-rest", "activeRoom": "CL-101"}
+    assert not post("/api/coop/sync", {"room": code, "playerId": c["playerId"], "pose": bed})["siteCorrection"]
+    assert post("/api/coop/sync", {"room": code, "playerId": h["playerId"], "pose": bed})["siteCorrection"]
+    post("/api/coop/sync", {"room": code, "playerId": c["playerId"], "pose": {"x": -11.5, "z": 30.8}})
+    assert not post("/api/coop/sync", {"room": code, "playerId": h["playerId"], "pose": bed})["siteCorrection"]
+    post("/api/coop/sync", {"room": code, "playerId": h["playerId"], "pose": {"x": -11.5, "z": 30.8}})
 
     # The HSE seat can relay a work hold. The field seat cannot impersonate it.
     officer = post("/api/coop/join", {"room": code, "name": "Safety", "roleKey": "hse"})

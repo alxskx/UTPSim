@@ -52,6 +52,8 @@
     <div class="top-controls" id="top-controls">
       <button class="btn alarm-pill" id="btn-alarm-pill" title="Open alarms">Alarms <span id="top-alarm-count">0</span><span id="top-alarm-detail"></span></button>
       <button class="btn" id="btn-open-dcs" title="Open the CDU DCS (Q)">DCS <kbd>Q</kbd></button>
+      <button class="btn" id="btn-backpack">Backpack <kbd>B</kbd></button>
+      <button class="btn hidden" id="btn-exit-car">Exit car <kbd>X</kbd></button>
       <button class="btn" id="btn-more" aria-controls="shift-menu" aria-expanded="false">Shift <kbd>Esc</kbd></button>
     </div>
   </header>
@@ -98,6 +100,21 @@
     <div class="field-report-head"><h2 id="field-report-title"></h2><button type="button" id="close-field-report" class="btn">Close</button></div>
     <div id="field-report-body"></div>
     <button type="button" id="export-debrief" class="btn hidden">Download debrief</button>
+  </dialog>
+  <dialog id="backpack" class="site-dialog" aria-labelledby="backpack-title">
+    <div class="field-report-head"><h2 id="backpack-title">Backpack</h2><form method="dialog"><button class="btn">Close</button></form></div>
+    <p id="backpack-room"></p>
+    <p id="backpack-help"></p>
+    <div class="site-item"><span id="pack-id-status"></span><button type="button" class="btn" id="pack-id"></button></div>
+    <div class="site-item"><span id="pack-water-status"></span><button type="button" class="btn" id="pack-water"></button></div>
+    <p id="backpack-ppe"></p>
+    <fieldset id="hostel-decor" class="site-decor hidden">
+      <legend>Renovate your room</legend>
+      <label>Paint <select id="hostel-wall"><option value="0">Mist</option><option value="1">Slate blue</option><option value="2">Sand</option><option value="3">Sage</option></select></label>
+      <label>Floor <select id="hostel-floor"><option value="0">Warm vinyl</option><option value="1">Grey vinyl</option><option value="2">Timber</option></select></label>
+      <label><input type="checkbox" id="hostel-lamp"> Add desk lamp</label>
+      <p id="hostel-save" role="status"></p>
+    </fieldset>
   </dialog>
   <div id="coop-connection" class="hidden" role="status"></div>
 

@@ -388,6 +388,12 @@ select:hover, .btn:hover { border-color: var(--accent); }
   display: flex; flex-direction: column; align-items: center; justify-content: center; user-select: none;
 }
 .tbtn small { font-size: 9px; font-weight: 600; color: var(--muted); margin-top: 1px; }
+.site-dialog { color: #e2e8f0; background: #111c2c; border: 1px solid var(--border); border-radius: 10px; width: min(430px, calc(100% - 28px)); padding: 16px; }
+.site-dialog::backdrop { background: #02061799; }
+.site-item { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 8px 0; border-top: 1px solid var(--border); }
+.site-decor { display: grid; gap: 12px; padding: 12px; border: 1px solid var(--border); }
+.site-decor label { display: flex; gap: 8px; align-items: center; justify-content: space-between; }
+.site-decor p { margin: 0; }
 .tbtn.active { background: #0c4a6e; border-color: var(--accent); }
 .tbtn-talk.active { background: #b91c1c; border-color: #ef4444; }
 body:not(.coop-on) .coop-only { display: none; }

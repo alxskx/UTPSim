@@ -17,6 +17,7 @@ import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { HEATER_TRANSFER } from './fieldwork.js';
 import { FIELD_MOTORS } from './equipment.js';
+import { GATE, HOSTEL_COUNT, HOSTEL_Z, ROOM_COLORS, ROOM_FLOORS, assignedRoom, carSpawn, roomX } from './site.js';
 
 const V = (x, y, z) => new THREE.Vector3(x, y, z);
 const toV = (p) => (p.isVector3 ? p.clone() : V(p[0], p[1], p[2]));
@@ -544,8 +545,24 @@ export function buildPlant(scene) {
   fenceRun(66, -46, 66, 42);
   fenceRun(-62, 42, 2, 42);
   fenceRun(10, 42, 66, 42);
+  // Separate hostel grounds, with the west entrance opening onto the access road.
+  fenceRun(10, 44, 51, 44);
+  fenceRun(51, 44, 51, 63);
+  fenceRun(51, 63, 10, 63);
+  fenceRun(10, 52.8, 10, 63);
   optimize(fence);
   scene.add(fence);
+  addCollider(-62, GATE.minX, 41.88, 42.12);
+  addCollider(GATE.maxX, 66, 41.88, 42.12);
+  addCollider(10, 51, 43.9, 44.1);
+  addCollider(50.9, 51.1, 44, 63);
+  addCollider(10, 51, 62.9, 63.1);
+  addCollider(9.9, 10.1, 52.8, 63);
+  const gate = new THREE.Group();
+  gate.position.set(GATE.x, 0, GATE.z);
+  box(gate, 7.9, 0.16, 0.12, M.guard, 0, 1.1, 0);
+  for (const x of [-3.2, -1.6, 0, 1.6, 3.2]) box(gate, 0.47, 0.17, 0.13, M.black, x, 1.1, 0);
+  scene.add(gate);
 
   // Trees outside the fence
   const trees = new THREE.Group();
@@ -1189,6 +1206,25 @@ export function buildPlant(scene) {
     return g;
   }
 
+  function handrail(p, [x0, y0, z0], [x1, y1, z1], { toeBoard = false, treads = 0 } = {}) {
+    const length = Math.hypot(x1 - x0, z1 - z0);
+    if (length < 0.04) return;
+    for (const height of [0.55, 1.05]) {
+      seg(p, [x0, y0 + height, z0], [x1, y1 + height, z1], 0.025, M.rail, 6);
+    }
+    const bays = Math.ceil(length / 1.5);
+    for (let i = 0; i <= bays; i++) {
+      const t = i / bays;
+      const baseT = treads ? (Math.min(treads - 1, Math.floor(t * treads)) + 0.5) / treads : t;
+      const baseY = y0 + (y1 - y0) * baseT;
+      const topY = y0 + (y1 - y0) * t + 1.05;
+      box(p, 0.04, topY - baseY, 0.04, M.rail, x0 + (x1 - x0) * t, (baseY + topY) / 2, z0 + (z1 - z0) * t);
+    }
+    if (toeBoard) {
+      box(p, Math.abs(x1 - x0) || 0.03, 0.1, Math.abs(z1 - z0) || 0.03, M.rail, (x0 + x1) / 2, y0 + 0.05, (z0 + z1) / 2);
+    }
+  }
+
   function handrailBox(p, x0, x1, z0, z1, y, skip = []) {
     const edges = [
       ['n', [x0, z0], [x1, z0]],
@@ -1198,14 +1234,7 @@ export function buildPlant(scene) {
     ];
     for (const [id, a, b] of edges) {
       if (skip.includes(id)) continue;
-      for (const hy of [0.55, 1.05]) seg(p, [a[0], y + hy, a[1]], [b[0], y + hy, b[1]], 0.025, M.rail, 6);
-      const len = Math.hypot(b[0] - a[0], b[1] - a[1]);
-      const n = Math.max(1, Math.round(len / 1.5));
-      for (let i = 0; i <= n; i++) {
-        const t = i / n;
-        box(p, 0.04, 1.05, 0.04, M.rail, a[0] + (b[0] - a[0]) * t, y + 0.53, a[1] + (b[1] - a[1]) * t);
-      }
-      box(p, Math.abs(b[0] - a[0]) || 0.03, 0.1, Math.abs(b[1] - a[1]) || 0.03, M.rail, (a[0] + b[0]) / 2, y + 0.05, (a[1] + b[1]) / 2);
+      handrail(p, [a[0], y, a[1]], [b[0], y, b[1]], { toeBoard: true });
     }
   }
 
@@ -1369,21 +1398,46 @@ export function buildPlant(scene) {
     roof.scale.y = 1;
     cyl(tankGroup, 0.25, 0.5, M.steel, tx, H + 1.35, tz, 'y', 12);
     cyl(tankGroup, 0.18, 0.4, M.steel, tx + 2, H + 0.9, tz + 1, 'y', 12);
-    // Roof edge handrail
-    torus(tankGroup, R - 0.1, 0.025, M.rail, tx, H + 1.25, tz);
-    // Spiral stair (starts between the two outlet lines so it is reachable from the bund stair)
+    // Leave a gap in the roof guardrail where the spiral stair reaches it.
     const sweep = a0 > 0 ? 1.6 : -1.6;
+    const exit = a0 + sweep;
+    const roofRailR = R - 0.1;
+    const roofRailY = H + 0.25 + 0.9 * (1 - (roofRailR - 0.35) / (R + 0.1 - 0.35));
+    const roofOpening = 0.13;
+    const railStart = exit + roofOpening;
+    const railSweep = Math.PI * 2 - 2 * roofOpening;
+    for (const height of [0.55, 1.05]) {
+      const rail = torus(tankGroup, roofRailR, 0.025, M.rail, tx, roofRailY + height, tz, Math.PI / 2, railSweep);
+      rail.rotation.z = railStart;
+    }
+    for (let i = 0; i <= 20; i++) {
+      const a = railStart + railSweep * i / 20;
+      box(tankGroup, 0.04, 1.05, 0.04, M.rail,
+        tx + Math.cos(a) * roofRailR, roofRailY + 0.525, tz + Math.sin(a) * roofRailR);
+    }
+    // The spiral foot sits between the outlet lines, accessible from the bund stair.
     addCircle(tx, tz, R + 0.02, 0, H + 0.2);
     addSpiral(tx, tz, R + 0.05, R + 0.9, a0, a0 + sweep, 0.25, H + 0.2);
     addCone(tx, tz, R + 0.1, H + 0.25, H + 1.15);
-    for (let i = 0; i < 30; i++) {
-      const a = a0 + (i / 30) * sweep;
-      const y = 0.4 + (i / 30) * (H - 0.2);
+    const spiralRailR = R + 0.82;
+    for (let i = 0; i <= 30; i++) {
+      const t = i / 30;
+      const a = a0 + t * sweep;
+      const y = 0.25 + t * (H - 0.05);
       const sx = tx + Math.cos(a) * (R + 0.45);
       const sz = tz + Math.sin(a) * (R + 0.45);
       const step = box(tankGroup, 0.8, 0.05, 0.3, M.grating, sx, y, sz);
       step.rotation.y = -a;
-      box(tankGroup, 0.04, 1.0, 0.04, M.rail, tx + Math.cos(a) * (R + 0.85), y + 0.5, tz + Math.sin(a) * (R + 0.85));
+      if (i % 3 === 0) {
+        box(tankGroup, 0.04, 1.05, 0.04, M.rail, tx + Math.cos(a) * spiralRailR, y + 0.525, tz + Math.sin(a) * spiralRailR);
+      }
+      if (i > 0) {
+        const previous = a - sweep / 30;
+        for (const height of [0.55, 1.05]) seg(tankGroup,
+          [tx + Math.cos(previous) * spiralRailR, y - (H - 0.05) / 30 + height, tz + Math.sin(previous) * spiralRailR],
+          [tx + Math.cos(a) * spiralRailR, y + height, tz + Math.sin(a) * spiralRailR],
+          0.025, M.rail, 6);
+      }
     }
     // Shell manway, nozzles, level gauge
     cyl(tankGroup, 0.4, 0.4, M.tank, tx - R - 0.1, 1.2, tz, 'x', 16);
@@ -1486,12 +1540,10 @@ export function buildPlant(scene) {
       if (axis === 'x') box(p, len / n + 0.02, 0.05, z1 - z0, M.grating, a, y, (z0 + z1) / 2);
       else box(p, x1 - x0, 0.05, len / n + 0.02, M.grating, (x0 + x1) / 2, y, a);
     }
-    const sides = axis === 'x' ? [[z0, z0], [z1, z1]] : [[x0, x0], [x1, x1]];
-    for (const [c] of sides) {
-      for (const hy of [0.55, 1.05]) {
-        if (axis === 'x') seg(p, [a0, y0 + hy, c], [a1, y1 + hy, c], 0.025, M.rail, 6);
-        else seg(p, [c, y0 + hy, a0], [c, y1 + hy, a1], 0.025, M.rail, 6);
-      }
+    const sides = axis === 'x' ? [z0, z1] : [x0, x1];
+    for (const edge of sides) {
+      if (axis === 'x') handrail(p, [a0, y0, edge], [a1, y1, edge], { treads: n });
+      else handrail(p, [edge, y0, a0], [edge, y1, a1], { treads: n });
     }
     seg(p, axis === 'x' ? [a0, Math.max(0, y0 - 0.1), (z0 + z1) / 2] : [(x0 + x1) / 2, Math.max(0, y0 - 0.1), a0], axis === 'x' ? [a1, y1 - 0.1, (z0 + z1) / 2] : [(x0 + x1) / 2, y1 - 0.1, a1], 0.07, M.struct, 6);
     addStair(Math.min(x0, x1), Math.max(x0, x1), Math.min(z0, z1), Math.max(z0, z1), axis, a0, a1, y0, y1);
@@ -1521,6 +1573,12 @@ export function buildPlant(scene) {
   }
   handrailBox(exchGroup, sx0 - 0.15, sx1 + 0.15, sz0 - 0.15, sz1 + 0.15, L1, ['s']);
   handrailBox(exchGroup, sx0 - 0.15, sx1 + 0.15, sz0 - 0.15, sz1 + 0.15, L2, ['s']);
+  // Leave the south edge open only where each switchback landing meets its deck.
+  for (const [y, gapStart, gapEnd] of [[L1, -14.85, -13.15], [L2, -8.6, -7.6]]) {
+    const edge = sz1 + 0.15;
+    handrail(exchGroup, [sx0 - 0.15, y, edge], [gapStart, y, edge], { toeBoard: true });
+    handrail(exchGroup, [gapEnd, y, edge], [sx1 + 0.15, y, edge], { toeBoard: true });
+  }
   for (const cz of [sz0, sz1]) for (const y of [L2 + 1.2]) box(exchGroup, sx1 - sx0, 0.22, 0.22, M.struct, (sx0 + sx1) / 2, y, cz);
   // Exchanger shells (x from west channel to east head)
   const shell = (x0, x1, y, z, r, floorY) => {
@@ -1544,6 +1602,10 @@ export function buildPlant(scene) {
   // Stair tower on the south face: grade → L1 (flight along -x), L1 → L2 (flight along +x)
   box(exchGroup, 1.7, 0.08, 2.2, M.grating, -14.0, L1, 1.15);
   box(exchGroup, 1.0, 0.08, 2.2, M.grating, -8.1, L2, 1.15);
+  handrail(exchGroup, [-14.85, L1, 0.15], [-14.85, L1, 2.25], { toeBoard: true });
+  handrail(exchGroup, [-14.85, L1, 2.25], [-13.15, L1, 2.25], { toeBoard: true });
+  handrail(exchGroup, [-7.6, L2, 0.15], [-7.6, L2, 2.25], { toeBoard: true });
+  handrail(exchGroup, [-8.6, L2, 2.25], [-7.6, L2, 2.25], { toeBoard: true });
   stairFlight(exchGroup, -13.15, -8.2, 0.1, 1.1, 'x', -8.2, -13.15, 0, L1);
   stairFlight(exchGroup, -13.15, -8.6, 1.2, 2.2, 'x', -13.15, -8.6, L1, L2);
   addFloor(-14.85, -13.1, 0.05, 2.25, L1);
@@ -1659,16 +1721,18 @@ export function buildPlant(scene) {
   sphere(furnace, 0.12, aviation, fcx, 26.0, fcz + 0.7, 10);
   // Side platform at peep door level + ladder
   box(furnace, 6.6, 0.08, 1.0, M.grating, fcx, 4.3, fz1 + 0.6);
-  handrailBox(furnace, fx0 - 0.3, fx1 + 0.3, fz1 + 0.1, fz1 + 1.1, 4.3, ['n']);
+  handrail(furnace, [fx0 - 0.3, 4.3, fz1 + 1.1], [fx1 + 0.9, 4.3, fz1 + 1.1], { toeBoard: true });
+  handrail(furnace, [fx1 + 0.9, 4.3, fz1 + 0.1], [fx1 + 0.9, 4.3, fz1 + 1.1], { toeBoard: true });
   ladder(furnace, fx0 - 0.6, fz1 + 0.6, 0, 4.3, -Math.PI / 2, true);
-  box(furnace, 5.8, 0.08, 1.0, M.grating, 0.5, 8.0, fz1 + 0.4);
-  handrailBox(furnace, -2.4, 3.4, fz1 - 0.1, fz1 + 0.9, 8.0, ['n']);
-  ladder(furnace, fx1 + 0.5, fz1 + 0.4, 4.3, 8.0, -Math.PI / 2, true);
+  const upperHeaterEdge = fx1 + 0.3;
+  box(furnace, upperHeaterEdge + 2.4, 0.08, 1.0, M.grating, (upperHeaterEdge - 2.4) / 2, 8.0, fz1 + 0.4);
+  handrailBox(furnace, -2.4, upperHeaterEdge, fz1 - 0.1, fz1 + 0.9, 8.0, ['n', 'e']);
+  ladder(furnace, fx1 + 0.5, fz1 + 0.4, 4.3, 8.0, Math.PI / 2, true);
   box(furnace, 0.6, 0.08, 1.0, M.grating, fx1 + 0.6, 4.3, fz1 + 0.6);
   addFloor(fx0 - 0.3, fx1 + 0.9, fz1 + 0.1, fz1 + 1.1, 4.3);
-  addFloor(-2.4, 3.4, fz1 - 0.1, fz1 + 0.9, 8.0);
+  addFloor(-2.4, upperHeaterEdge, fz1 - 0.1, fz1 + 0.9, 8.0);
   addLadder(fx0 - 0.6, fz1 + 0.6, -Math.PI / 2, 0, 4.3, [fx0 - 1.15, fz1 + 0.6], [fx0 + 0.3, fz1 + 0.6], 'H-1101 platform 4.3 m');
-  addLadder(fx1 + 0.5, fz1 + 0.4, -Math.PI / 2, 4.3, 8.0, [fx1 + 0.45, fz1 + 0.6], [fx1 - 0.3, fz1 + 0.4], 'H-1101 convection platform 8 m');
+  addLadder(fx1 + 0.5, fz1 + 0.4, Math.PI / 2, 4.3, 8.0, [fx1 + 0.45, fz1 + 0.6], [fx1 - 0.3, fz1 + 0.4], 'H-1101 convection platform 8 m');
   const furnaceLight = new THREE.PointLight('#ff6b1a', 5, 16);
   furnaceLight.position.set(fcx, 1.0, fcz);
   furnace.add(furnaceLight);
@@ -1987,9 +2051,14 @@ export function buildPlant(scene) {
   box(condGroup, ex1 - ex0 + 0.3, 0.08, ez1 - ez0 + 0.3, M.grating, (ex0 + ex1) / 2, OH1, (ez0 + ez1) / 2);
   addFloor(ex0 - 0.15, ex1 + 0.15, ez0 - 0.15, ez1 + 0.15, OH1);
   handrailBox(condGroup, ex0 - 0.15, ex1 + 0.15, ez0 - 0.15, ez1 + 0.15, OH1, ['e']);
+  handrail(condGroup, [ex1 + 0.15, OH1, ez0 - 0.15], [ex1 + 0.15, OH1, -2.3], { toeBoard: true });
   stairFlight(condGroup, ex1 + 0.4, ex1 + 1.5, -1.0, 2.8, 'z', 2.8, -1.0, 0, OH1);
   box(condGroup, 1.6, 0.08, 1.3, M.grating, ex1 + 0.7, OH1, -1.65);
   addFloor(ex1 - 0.1, ex1 + 1.5, -2.3, -1.0, OH1);
+  handrail(condGroup, [ex1 + 0.15, OH1, -2.3], [ex1 + 1.5, OH1, -2.3], { toeBoard: true });
+  handrail(condGroup, [ex1 + 1.5, OH1, -2.3], [ex1 + 1.5, OH1, -1.0], { toeBoard: true });
+  handrail(condGroup, [ex1 + 0.4, OH1, -1.0], [ex1 + 0.15, OH1, -1.0]);
+  handrail(condGroup, [ex1 + 0.15, OH1, -1.0], [ex1 + 0.15, OH1, ez1 + 0.15], { toeBoard: true });
   addCollider(ex1 + 1.5, ex1 + 1.6, -2.3, 2.8);                 // outer stair rail
   addCollider(ex1 + 0.3, ex1 + 0.38, -0.9, 2.8, 0, OH1 + 1.2);  // inner stair rail
   ladder(condGroup, 19.0, -0.8, OH1, 7.6, 0, true);
@@ -2101,7 +2170,7 @@ export function buildPlant(scene) {
     tpaFans.push(rotor);
   }
   box(tpaGroup, 8.2, 0.08, 0.8, M.grating, 4, 8.6, -11.7);
-  handrailBox(tpaGroup, -0.1, 8.1, -12.1, -11.3, 8.6, ['n']);
+  handrailBox(tpaGroup, -0.1, 8.1, -12.1, -11.3, 8.6, ['n', 'e']);
   addFloor(-0.1, 8.1, -12.1, -11.3, 8.6);
   ladder(tpaGroup, 8.5, -11.7, 0, 8.6, Math.PI / 2, true);
   addLadder(8.5, -11.7, Math.PI / 2, 0, 8.6, [9.35, -11.0], [7.4, -11.7], 'E-1112 cooler deck 8.6 m');
@@ -2266,10 +2335,12 @@ export function buildPlant(scene) {
     for (const z of [cz0 + 0.25, cz1 - 0.25]) box(ctGroup, 0.2, 7.7, 0.2, M.struct, x, 4.75, z);
   }
   box(ctGroup, cx1 - cx0, 0.3, cz1 - cz0, M.ctPanel, (cx0 + cx1) / 2, 8.75, (cz0 + cz1) / 2);
-  handrailBox(ctGroup, cx0, cx1, cz0, cz1, 8.9, ['e']);
-  for (const [z0, z1] of [[cz0 + 0.9, cz1]]) {
-    for (const hy of [0.55, 1.05]) seg(ctGroup, [cx1, 8.9 + hy, z0], [cx1, 8.9 + hy, z1], 0.025, M.rail, 6);
-  }
+  const towerDeckY = 8.9;
+  const towerStairTop = cz0 + 0.9;
+  const towerStairInner = cx1 + 0.35;
+  const towerStairOuter = cx1 + 1.65;
+  handrailBox(ctGroup, cx0, cx1, cz0, cz1, towerDeckY, ['e']);
+  handrail(ctGroup, [cx1, towerDeckY, towerStairTop], [cx1, towerDeckY, cz1], { toeBoard: true });
   const ctFans = [];
   const plumes = [];
   const stackMat = std('#8ea5b8', 0.2, 0.55, { side: THREE.DoubleSide });
@@ -2302,17 +2373,16 @@ export function buildPlant(scene) {
   }
   // Basin water visible at the end + stair
   // Stair up the east end to the fan deck (8.9 m)
-  for (let i = 0; i < 17; i++) box(ctGroup, 1.3, 0.06, 0.32, M.grating, cx1 + 1.0, 0.5 + i * 0.5, cz1 - 0.3 - i * 0.44);
-  box(ctGroup, 1.8, 0.08, 0.9, M.grating, cx1 + 0.8, 8.9, cz0 + 0.25);
-  for (const hy of [1.0, 0.5]) seg(ctGroup, [cx1 + 1.7, hy, cz1 - 0.3], [cx1 + 1.7, 8.9 + hy, cz1 - 7.6], 0.03, M.rail, 6);
-  for (let i = 0; i <= 8; i++) {
-    const t = i / 8;
-    box(ctGroup, 0.04, 1.0, 0.04, M.rail, cx1 + 1.7, 0.5 + t * 8.4 + 0.5, cz1 - 0.3 - t * 7.3);
-  }
-  addStair(cx1 + 0.25, cx1 + 1.65, cz1 - 7.6, cz1 - 0.1, 'z', cz1 - 0.1, cz1 - 7.6, 0.2, 8.9);
-  addFloor(cx1 - 0.1, cx1 + 1.65, cz0 - 0.2, cz1 - 7.4, 8.9);
-  addFloor(cx0, cx1 + 0.1, cz0, cz1, 8.9);
-  addCollider(cx1 + 1.65, cx1 + 1.85, cz0 - 0.2, cz1 + 0.2);   // stair outer handrail
+  const towerStairFoot = cz1 - 0.1;
+  stairFlight(ctGroup, towerStairInner, towerStairOuter, towerStairTop, towerStairFoot, 'z', towerStairFoot, towerStairTop, 0.2, towerDeckY);
+  box(ctGroup, towerStairOuter - cx1, 0.08, towerStairTop - cz0, M.grating,
+    (cx1 + towerStairOuter) / 2, towerDeckY, (cz0 + towerStairTop) / 2);
+  handrail(ctGroup, [cx1, towerDeckY, cz0], [towerStairOuter, towerDeckY, cz0], { toeBoard: true });
+  handrail(ctGroup, [towerStairOuter, towerDeckY, cz0], [towerStairOuter, towerDeckY, towerStairTop], { toeBoard: true });
+  handrail(ctGroup, [cx1, towerDeckY, towerStairTop], [towerStairInner, towerDeckY, towerStairTop]);
+  addFloor(cx1, towerStairOuter, cz0, towerStairTop, towerDeckY);
+  addFloor(cx0, cx1, cz0, cz1, towerDeckY);
+  addCollider(towerStairOuter, towerStairOuter + 0.2, cz0, towerStairFoot, 0, towerDeckY + 1.05);
   for (const fxp of [46, 54]) addCircle(fxp, (cz0 + cz1) / 2, 2.65, 8.9, 13);
   tagPlate(ctGroup, 'CT-101 COOLING TOWER', (cx0 + cx1) / 2, 7.5, cz1 + 0.02, 0, 4.0, 0.6);
   finishEquip(ctGroup, 'CT-101', V(50, 14.5, -27));
@@ -2357,7 +2427,7 @@ export function buildPlant(scene) {
   for (const sx of [47.5, 50.5]) cyl(boilerGroup, 0.12, 0.5, M.redPaint, sx, 4.0, -6, 'y', 10);
   cyl(boilerGroup, 0.28, 0.4, M.cladding, 49.5, 3.85, -6, 'y', 14);
   box(boilerGroup, 8.3, 0.08, 1.2, M.grating, 49.45, 4.0, -4.3);
-  handrailBox(boilerGroup, 45.3, 53.6, -4.9, -3.7, 4.0, ['n']);
+  handrailBox(boilerGroup, 45.3, 53.6, -4.9, -3.7, 4.0, ['n', 'e']);
   ladder(boilerGroup, 53.75, -4.3, 0, 4.0, Math.PI / 2, true);
   addFloor(45.3, 53.6, -4.9, -3.7, 4.0);
   addLadder(53.75, -4.3, Math.PI / 2, 0, 4.0, [54.55, -4.3], [52.7, -4.3], 'B-101 top platform 4 m');
@@ -2588,6 +2658,7 @@ export function buildPlant(scene) {
     cyl(dcsGroup, 0.04, 0.45, M.steel, chx, 0.25, 30.3, 'y', 6);
   }
   finishEquip(dcsGroup, 'DCS-01', V(25, 2.3, 31.4));
+  fieldStations.push({ id: 'computer', room: 'CR-101', x: 24.1, z: 30.35, y: 0, radius: 0.76 });
   addCollider(21.4, 28.6, 30.8, 32.0);
 
   // ---- MCC-101 Electrical Substation ------------------------------------------
@@ -2684,6 +2755,11 @@ export function buildPlant(scene) {
   box(clinicGroup, 0.91, 0.15, 2.12, M.white, -10.05, 0.67, 30.8);
   box(clinicGroup, 0.73, 0.13, 0.44, M.white, -10.05, 0.8, 31.54);
   addCollider(-10.52, -9.58, 29.72, 31.88);
+  box(clinicGroup, 0.94, 0.58, 2.15, M.frame, -15.15, 0.31, 31.75);
+  box(clinicGroup, 0.91, 0.15, 2.12, M.white, -15.15, 0.67, 31.75);
+  box(clinicGroup, 0.73, 0.13, 0.44, M.white, -15.15, 0.8, 32.49);
+  addCollider(-15.62, -14.68, 30.67, 32.83);
+  tagPlate(clinicGroup, 'REST', -15.15, 1.56, 33.68, Math.PI, 0.72, 0.2);
   box(clinicGroup, 1.55, 1.95, 0.46, M.frame, -8.1, 0.98, 33.55);
   addCollider(-8.89, -7.31, 33.31, 33.79);
   tagPlate(clinicGroup, 'TREATMENT', -10.1, 1.65, 33.76, Math.PI, 1.25, 0.23);
@@ -2694,7 +2770,11 @@ export function buildPlant(scene) {
     for (const offset of [-0.23, 0.23]) box(clinicGroup, 0.45, 0.43, 0.045, M.steel, x, 0.22, z + offset);
     fieldStations.push({ id: `chair-clinic-${index + 1}`, room: 'CL-101', x, z, y: 0, yaw: Math.PI / 2, radius: 0.9 });
   }
-  fieldStations.push({ id: 'clinic-bed', room: 'CL-101', x: -11.5, z: 30.8, y: 0, radius: 1.5 });
+  fieldStations.push(
+    { id: 'clinic-bed', room: 'CL-101', x: -11.5, z: 30.8, y: 0, radius: 1.5 },
+    { id: 'clinic-rest', room: 'CL-101', x: -13.85, z: 31.75, y: 0, radius: 1.2,
+      yaw: -Math.PI / 2, rest: { x: -15.15, y: 0.75, z: 30.85 } },
+  );
   finishEquip(clinicGroup, 'CL-101', V(-12.5, 5.1, 29.5));
   enterableRooms.push({
     id: 'CL-101', name: 'Administration Clinic (CL-101)',
@@ -2728,6 +2808,72 @@ export function buildPlant(scene) {
   optimize(cars);
   scene.add(cars);
   addCollider(-0.2, 14.2, 26.3, 30.7);
+
+  const hostelLot = new THREE.Mesh(new THREE.PlaneGeometry(45, 9.5), roadMat);
+  hostelLot.rotation.x = -Math.PI / 2;
+  hostelLot.position.set(27, 0.037, 47.5);
+  hostelLot.receiveShadow = true;
+  scene.add(hostelLot);
+  walkway(9, 49.5, 51.9, 53.8);
+  signBoard(10.9, 43.7, Math.PI, ['SECURITY GATE', 'SHOW STAFF ID'], { bg: '#334155' });
+  signBoard(11.8, 54.2, Math.PI, ['STAFF HOSTEL', 'ROOMS HS-01 TO HS-07'], { bg: '#1e3a5f' });
+  const booth = buildBuilding({
+    x0: 10.8, x1: 14.3, z0: 38, z1: 41.5, doorX: 12.55, doorW: 1.2, h: 2.6,
+    sign: ['SECURITY', 'Gate 01'], accent: '#334155',
+    windows: [{ side: 'w', from: 38.5, to: 40.75, sill: 1.0, top: 2.1 }],
+  });
+  optimize(booth.group);
+  scene.add(booth.group);
+
+  const hostelRooms = [];
+  const vehicles = [];
+  for (let slot = 0; slot < HOSTEL_COUNT; slot++) {
+    const x = roomX(slot);
+    const z = HOSTEL_Z;
+    const id = assignedRoom(slot);
+    const room = buildBuilding({
+      x0: x - 2.48, x1: x + 2.48, z0: z, z1: z + 6.5, h: 2.9, doorX: x,
+      doorW: 1.55, sign: [id, 'STAFF RESIDENCE'], accent: '#304b57', floorColor: ROOM_FLOORS[0],
+    });
+    const paint = box(room.group, 4.32, 2.45, 0.04, std(ROOM_COLORS[0]), x, 1.43, z + 6.17);
+    paint.userData.dynamic = true;
+    box(room.group, 1.02, 0.47, 2.15, M.struct, x - 1.55, 0.26, z + 4.66);
+    box(room.group, 0.99, 0.18, 2.13, M.white, x - 1.55, 0.55, z + 4.66);
+    box(room.group, 0.84, 0.14, 0.47, M.white, x - 1.55, 0.68, z + 5.41);
+    addCollider(x - 2.06, x - 1.04, z + 3.58, z + 5.75);
+    box(room.group, 0.8, 0.82, 1.32, M.frame, x + 1.63, 0.42, z + 4.75);
+    box(room.group, 0.83, 0.06, 1.34, M.steel, x + 1.63, 0.86, z + 4.75);
+    addCollider(x + 1.2, x + 2.06, z + 4.07, z + 5.43);
+    const lamp = new THREE.Group();
+    lamp.userData.dynamic = true;
+    cyl(lamp, 0.025, 0.33, M.struct, x + 1.6, 1.05, z + 5.05, 'y', 8);
+    cyl(lamp, 0.15, 0.18, M.guard, x + 1.6, 1.28, z + 5.05, 'y', 10, 0.08);
+    lamp.visible = false;
+    room.group.add(lamp);
+    fieldStations.push({ id: 'hostel-locker', room: id, x: x + 0.8, y: 0, z: z + 4.56, radius: 1.35 });
+    enterableRooms.push({ id, roof: room.roof,
+      bounds: { minX: x - 2.48, maxX: x + 2.48, minZ: z, maxZ: z + 6.5 },
+      approachPoint: V(x, 0, z - 1.2), entryTarget: V(x, 0, z + 2.4) });
+    hostelRooms.push({ paint, floor: room.floor, lamp });
+    optimize(room.group);
+    scene.add(room.group);
+    const vehicle = new THREE.Group();
+    const body = std(carCols[slot % carCols.length], 0.45, 0.34);
+    box(vehicle, 1.75, 0.64, 4.1, body, 0, 0.66, 0);
+    box(vehicle, 1.54, 0.56, 2.05, M.glass, 0, 1.25, 0.19);
+    box(vehicle, 1.57, 0.075, 1.98, body, 0, 1.55, 0.19);
+    for (const side of [-1, 1]) {
+      for (const axle of [-1.36, 1.36]) cyl(vehicle, 0.34, 0.24, M.rubber, side * 0.8, 0.34, axle, 'x', 12);
+      box(vehicle, 0.36, 0.14, 0.05, M.white, side * 0.56, 0.76, -2.06);
+      box(vehicle, 0.3, 0.12, 0.05, M.redPaint, side * 0.57, 0.75, 2.06);
+    }
+    optimize(vehicle);
+    const spawn = carSpawn(slot);
+    vehicle.position.set(spawn.x, 0, spawn.z);
+    vehicle.visible = slot === 0;
+    vehicles.push(vehicle);
+    scene.add(vehicle);
+  }
 
   // =========================================================================
   // Per-frame animation driven by the simulation state
@@ -3003,6 +3149,7 @@ export function buildPlant(scene) {
     getFireSources: () => [...fires.values()].map((f) => ({ x: f.g.position.x, y: f.g.position.y, z: f.g.position.z, level: f.light.intensity / 20 })),
     flareTip: FLARE_TIP,
     fieldValves: Object.fromEntries(Object.entries(fieldValves).map(([k, f]) => [k, { label: f.label, tag: f.tag }])),
-    bounds: { minX: -61, maxX: 65, minZ: -45, maxZ: 41 },
+    bounds: { minX: -61, maxX: 65, minZ: -45, maxZ: 64 },
+    gate, hostelRooms, vehicles,
   };
 }

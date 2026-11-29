@@ -373,10 +373,18 @@ export async function createCduBridge() {
     return `steady:${S.grade || 'BACH HO'}`;
   }
 
+  function sendGameCommand(command) {
+    // Keep the field/lab origin when sending a physical interaction to the co-op host.
+    if (role === 'op' && (command.src === 'LAB-101' || String(command.src).startsWith('FIELD'))) {
+      return sendCmd?.(command);
+    }
+    return CDU.cmd(command);
+  }
+
   return {
     CDU,
     getS: () => CDU.rt.S,
-    cmd: (c) => CDU.cmd(c),
+    cmd: sendGameCommand,
     view,
     setRole,
     getRole: () => role,
@@ -388,8 +396,8 @@ export async function createCduBridge() {
     setNames: (map) => { names = map || {}; },
     sessionOptions,
     startSession,
-    setDuty: (unit) => { if (unit === 'A' || unit === 'B') CDU.cmd({ type: 'fieldValve', k: 'duty', v: unit, src: 'FIELD' }); },
-    setValve: (k, open) => CDU.cmd({ type: 'fieldValve', k, open: !!open, src: 'FIELD' }),
+    setDuty: (unit) => { if (unit === 'A' || unit === 'B') sendGameCommand({ type: 'fieldValve', k: 'duty', v: unit, src: 'FIELD' }); },
+    setValve: (k, open) => sendGameCommand({ type: 'fieldValve', k, open: !!open, src: 'FIELD' }),
     valveLabel: (k) => FV[k] || k,
     setRoleFilter: (fn) => { roleFilter = fn; },
     currentSessionValue,

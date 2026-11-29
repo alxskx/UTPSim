@@ -421,7 +421,7 @@ function applyInteraction(pose, name, progress) {
  * @param {*} av avatar from buildEngineerAvatar
  * @param {{ moving: boolean, running?: boolean, talking?: boolean, dt: number }} st
  */
-export function animateAvatar(av, { moving, running = false, talking = false, climbing = false, interaction = null, downed = false, carried = false, carrying = false, seated = false, crouched = false, dt }) {
+export function animateAvatar(av, { moving, running = false, talking = false, climbing = false, interaction = null, downed = false, carried = false, carrying = false, seated = false, sleeping = false, crouched = false, dt }) {
   const j = av.joints;
   const k = Math.min(1, dt * 12);
   av.idleT += dt;
@@ -450,6 +450,11 @@ export function animateAvatar(av, { moving, running = false, talking = false, cl
     t.bodyZ = carried ? -0.24 : 0;
     t.shoulderLZ = -0.22; t.shoulderRZ = 0.22;
     t.elbowL = -0.32; t.elbowR = -0.32;
+  } else if (sleeping) {
+    t.bodyRoll = -Math.PI / 2;
+    t.bob = 0.14 + Math.sin(av.idleT * 1.7) * 0.008;
+    t.elbowL = t.elbowR = -0.24;
+    t.headY = 0;
   } else if (seated) {
     t.hipL = t.hipR = -Math.PI / 2;
     t.kneeL = t.kneeR = Math.PI / 2;

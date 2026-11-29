@@ -90,6 +90,7 @@ const fieldAllowed = () => canDoField(profile.role, isSolo());
 const shiftMenu = $('shift-menu');
 const fieldNotice = $('field-notice');
 const fieldReport = $('field-report');
+const backpack = $('backpack');
 const reducedMotionInput = $('reduced-motion');
 reducedMotionInput.checked = matchMedia('(prefers-reduced-motion: reduce)').matches;
 let drill = false;
@@ -118,6 +119,8 @@ function setShiftMenu(open) {
 }
 
 function resetFieldRun() {
+  if (dcsOpen) closeDcs();
+  if (backpack.open) backpack.close();
   fieldEvents = [];
   sampleRequest = null;
   selectedSample = null;
@@ -474,6 +477,10 @@ const coop = createCoopClient({
     const me = (coop.getSession()?.players || []).find((p) => p.playerId === coop.getSession()?.playerId);
     if (me?.roleKey && me.roleKey !== profile.role) { profile.role = me.roleKey; applyProfile(); }
   },
+  onSiteCorrection: (correction) => {
+    sceneCtrl?.correctSitePose(correction);
+    fieldToast(correction.message);
+  },
   onStatusChange: (status) => {
     const statusKey = `${status.connected}|${status.isHost}|${status.room}|${status.players.length}|${status.callsign}`;
     if (statusKey === lastStatusKey) return;
@@ -499,12 +506,19 @@ const coop = createCoopClient({
   },
 });
 bridge.attachCoop(coop);
+function dcsRole() {
+  const session = coop.getSession();
+  return session?.players.find((player) => player.playerId === session.playerId)?.roleKey ?? profile.role;
+}
 bridge.setRoleFilter((c) => {
-  if (c && c.src && String(c.src).startsWith('FIELD')) return true;
+  if (c?.type === 'spot' && c.src === 'LAB-101') return true;
+  if (['fieldValve', 'motor'].includes(c?.type) && String(c.src).startsWith('FIELD')) return true;
+  if (!dcsOpen || !sceneCtrl?.canUseDcs()) return false;
   if (!coopAllows(c)) return false;
   if (c && c.type === 'freeze' && !c.on) return true;   // anyone may put the plant back to RUN
-  const ok = canSendDcs(profile.role, c, isSolo());
-  if (!ok) fieldToast(`${ROLES[profile.role].label}: the DCS is view-only for your role — ask a board operator or engineer.`);
+  const role = dcsRole();
+  const ok = canSendDcs(role, c, isSolo());
+  if (!ok) fieldToast(`${ROLES[role].label}: the DCS is view-only for your role — ask a board operator or engineer.`);
   return ok;
 });
 
@@ -515,16 +529,20 @@ function syncMovementLock() {
   const modalVisible = !modalOverlay.classList.contains('hidden');
   const coopVisible = !coopOverlay.classList.contains('hidden') || !$('crew-overlay').classList.contains('hidden');
   const typing = comms?.isTyping() ?? false;
-  sceneCtrl?.setMovementEnabled(!dcsOpen && !modalVisible && !coopVisible && !typing && !fieldReport.open && shiftMenu.classList.contains('hidden'));
+  sceneCtrl?.setMovementEnabled(!dcsOpen && !modalVisible && !coopVisible && !typing && !fieldReport.open && !backpack.open && shiftMenu.classList.contains('hidden'));
 }
 
 function openDcsFromField(page, target) {
+  if (!sceneCtrl?.canUseDcs()) return openDcs(page);
   const open = () => openDcs(page);
   if (!sceneCtrl?.playInteraction('terminal', target, open)) open();
 }
 
 function openDcs(page = 'index') {
-  if (sceneCtrl?.getFieldState().health === 0) return;
+  if (!sceneCtrl?.canUseDcs()) {
+    fieldToast('DCS access requires an operator inside CR-101');
+    return;
+  }
   setShiftMenu(false);
   dcsOpen = true;
   sceneCtrl?.releaseMouseLook();
@@ -534,7 +552,7 @@ function openDcs(page = 'index') {
   dcsOverlay.classList.remove('hidden');
   btnOpenDcs.classList.add('active');
   walkHint.classList.add('hidden');
-  const r = ROLES[profile.role];
+  const r = ROLES[dcsRole()];
   dcsRoleEl.textContent = isSolo() ? '' : `${r.short}${r.dcs ? '' : ' · VIEW ONLY'}${isCoopClient ? ' · host runs the plant' : ''}`;
   syncMovementLock();
   setTimeout(() => dcsFrame.focus(), 50);
@@ -552,6 +570,39 @@ function closeDcs() {
 }
 
 const toggleDcs = () => (dcsOpen ? closeDcs() : openDcs());
+
+function refreshBackpack() {
+  const pack = sceneCtrl.getBackpack();
+  const atLocker = sceneCtrl.atOwnLocker();
+  const field = sceneCtrl.getFieldState();
+  $('backpack-room').textContent = 'Assigned room · ' + sceneCtrl.getRoomAssignment();
+  $('backpack-help').textContent = atLocker ? 'Pack your staff ID before heading to the gate.' : 'Pack or store items at your assigned hostel locker.';
+  $('pack-id-status').textContent = pack.id ? 'Staff ID · Packed' : 'Staff ID · In locker';
+  $('pack-water-status').textContent = pack.water ? 'Water flask · Packed' : 'Water flask · At locker';
+  $('pack-id').textContent = pack.id ? 'Store ID' : 'Pack ID';
+  $('pack-id').disabled = !atLocker;
+  $('pack-water').textContent = pack.water ? (atLocker ? 'Store flask' : 'Drink water') : 'Pack water';
+  $('pack-water').disabled = !atLocker && !pack.water;
+  const ppe = [field.harness && 'Harness', field.earmuffs && 'Earmuffs'].filter(Boolean);
+  $('backpack-ppe').textContent = ppe.length ? 'Worn PPE · ' + ppe.join(' · ') : '';
+  $('hostel-decor').classList.toggle('hidden', !atLocker);
+  const style = sceneCtrl.getRoomStyle();
+  $('hostel-wall').value = style.wall;
+  $('hostel-floor').value = style.floor;
+  $('hostel-lamp').checked = style.desk;
+}
+
+function openBackpack() {
+  if (!sceneCtrl || sceneCtrl.getFieldState().health <= 0 || sceneCtrl.isDriving() ||
+      dcsOpen || fieldReport.open || !modalOverlay.classList.contains('hidden') ||
+      !coopOverlay.classList.contains('hidden') || !$('crew-overlay').classList.contains('hidden')) return;
+  setShiftMenu(false);
+  $('hostel-save').textContent = '';
+  refreshBackpack();
+  if (!backpack.open) backpack.showModal();
+  sceneCtrl.releaseMouseLook();
+  syncMovementLock();
+}
 
 window.addEventListener('message', (e) => {
   if (e.origin !== location.origin || !e.data || e.data.type !== 'cdu-key') return;
@@ -637,7 +688,8 @@ function showBriefingModal() {
     ? steps.slice(0, 6).map((st, i) => `${i + 1}. ${st[0]}`).concat(steps.length > 6 ? [`… ${steps.length - 6} more steps — follow the step tracker in the DCS`] : [])
     : [
       'Walk the plant (WASD or the on-screen stick) and inspect equipment with E',
-      'Press Q for the DCS: preheat, heater, fractionator, overhead, rundown, trends, alarms',
+      'Pack your staff ID at your hostel locker, then present it at the security gate.',
+      'Use the CR-101 console or press Q once inside the control room.',
       'Start / stop the crude charge pumps P-6001A/B at their local stations',
       'Restart tripped motors from the MCC-101 substation, check samples in LAB-101',
     ];
@@ -788,6 +840,7 @@ function updateFieldHud() {
   const field = sceneCtrl?.getFieldState();
   if (!field) return;
   const walking = sceneCtrl.getEngineerMode();
+  $('btn-exit-car').classList.toggle('hidden', !sceneCtrl.isDriving());
   const crouched = sceneCtrl.isCrouched();
   if (IS_TOUCH) {
     const crouchButton = $('tb-crouch');
@@ -829,8 +882,11 @@ function updateFieldHud() {
 
 function useFieldStation(id, target) {
   const field = sceneCtrl.getFieldState();
-  if (id.startsWith('chair-')) {
-    if (!sceneCtrl.sitAt(target)) fieldToast('This chair is occupied');
+  if (id.startsWith('chair-') || id === 'clinic-rest') {
+    if (!sceneCtrl.sitAt(target)) fieldToast(id === 'clinic-rest' ? 'The rest bed is occupied' : 'This chair is occupied');
+  } else if (id === 'hostel-locker') {
+    if (sceneCtrl.atOwnLocker()) openBackpack();
+    else fieldToast('This locker belongs to another resident');
   } else if (id === 'sample-bench') {
     if (selectedSample != null || sampleRequest) {
       const open = () => showFieldReport('sample');
@@ -913,7 +969,7 @@ function showInspector(equipId) {
     addBtn(equipId === 'LAB-101' ? 'Walk to lab' : 'Walk inside', () => { sceneCtrl?.walkToRoom(equipId); updateCamButtons(true); }, true);
   }
   if (equipId === 'LAB-101' && selectedSample != null) addBtn('View spot sample', () => showFieldReport('sample'));
-  if (meta.dcsPage) addBtn(`DCS: ${meta.dcsPage}`, () => openDcs(meta.dcsPage), !['CR-101', 'MCC-101', 'LAB-101'].includes(equipId));
+  if (meta.dcsPage && sceneCtrl?.canUseDcs()) addBtn(`DCS: ${meta.dcsPage}`, () => openDcs(meta.dcsPage), !['CR-101', 'MCC-101', 'LAB-101'].includes(equipId));
   if (equipId === 'OP-01') addBtn('Walk mode (WASD)', () => { sceneCtrl?.setEngineerMode(true); updateCamButtons(true); }, true);
   inspActions.classList.toggle('hidden', inspActions.children.length === 0);
   inspectorToast.classList.remove('hidden');
@@ -1001,7 +1057,16 @@ function updateProximityPrompt() {
     return;
   }
   if (sceneCtrl.getSeat()) {
-    showProximity('[E] Stand up', 'stand');
+    const seated = sceneCtrl.getSeat();
+    showProximity(seated.sleeping ? '[E] Wake up' : sceneCtrl.canUseDcs() ? '[E] Stand up · [Q] Operate DCS' : '[E] Stand up', 'stand');
+    return;
+  }
+  if (near?.kind === 'gate') {
+    showProximity(near.opened ? 'Gate open · Proceed' : near.status || (near.inside ? '[E] Open exit gate' : '[E] Present staff ID'), near.opened ? '' : 'gate');
+    return;
+  }
+  if (near?.kind === 'vehicle' || near?.kind === 'driving') {
+    showProximity(near.kind === 'driving' ? (IS_TOUCH ? '[E] Exit vehicle · Use stick to steer' : '[E] Exit vehicle · WASD to drive') : '[E] Enter assigned car', near.kind);
     return;
   }
   if (rescue.carry && near?.kind !== 'ladder' && near?.kind !== 'climbing') {
@@ -1052,11 +1117,18 @@ function updateProximityPrompt() {
       'heater-platform': workHold ? 'Heater work stopped by HSE' : 'Inspect heater platform',
       'sample-bench': selectedSample != null || sampleRequest ? 'Review spot sample' : 'Take spot sample',
     };
-    text = near.id.startsWith('chair-') ? '[E] Sit down' : near.id === 'clinic-bed' ? 'Treatment bed · CL-101' : `[E] ${actions[near.id]}`;
-    action = near.id === 'clinic-bed' ? '' : `station:${near.id}`;
+    if (near.id === 'computer') {
+      text = '[E] Operate DCS';
+      action = 'dcs:index';
+    } else {
+      text = near.id.startsWith('chair-') ? (near.inside && sceneCtrl.canUseDcs() ? '[E] Sit down · [Q] Operate DCS' : '[E] Sit down') :
+        near.id === 'clinic-rest' ? '[E] Sleep on rest bed' : near.id === 'clinic-bed' ? 'Treatment bed · CL-101' :
+        near.id === 'hostel-locker' ? (sceneCtrl.atOwnLocker() ? '[E] Open locker and renovate room' : 'Assigned resident locker') : `[E] ${actions[near.id]}`;
+      action = near.id === 'clinic-bed' || (near.id === 'hostel-locker' && !sceneCtrl.atOwnLocker()) ? '' : `station:${near.id}`;
+    }
   } else if (near.id === 'CR-101' || near.id === 'DCS-01') {
-    text = near.inside ? 'Inside CR-101 · [E] Open DCS-01' : 'CR-101 door · [E] Open DCS';
-    action = 'dcs:index';
+    text = sceneCtrl.canUseDcs() ? 'Inside CR-101 · [Q] Operate DCS' : 'CR-101 door · [E] Walk inside';
+    action = sceneCtrl.canUseDcs() ? 'dcs:index' : 'walk-control';
   } else if (near.id === 'MCC-101') {
     const tripped = trippedMotors();
     if (tripped.length) {
@@ -1084,11 +1156,11 @@ function updateProximityPrompt() {
     text = `P-6001${near.pump} local station · ${running ? 'RUNNING' : v?.dutyUnit === near.pump ? 'STOPPED (duty)' : 'STANDBY'} · ${fieldAllowed() ? `[E] ${running ? 'STOP' : 'START'}` : 'field crew only'}`;
     action = fieldAllowed() ? `lcs:${near.pump}` : '';
   } else if (near.id === 'FV-092') {
-    text = `FV-092 crude feed valve · PIC-011 OP ${fmt(s.ctl['PIC-011'].op, 0)} % · desalter ${fmt(s.p.Pd, 2)} kg/cm²g · [E] DCS`;
-    action = 'dcs:preheat';
+    text = `FV-092 crude feed valve · PIC-011 OP ${fmt(s.ctl['PIC-011'].op, 0)} % · desalter ${fmt(s.p.Pd, 2)} kg/cm²g`;
   } else if (near.id === 'FT-069') {
-    text = `FT-069 charge flow · FIC-069 ${fmt(s.p.F, 0)} t/h (SP ${fmt(s.ctl['FIC-069'].sp, 0)}) · [E] DCS`;
-    action = 'dcs:preheat';
+    text = `FT-069 charge flow · FIC-069 ${fmt(s.p.F, 0)} t/h (SP ${fmt(s.ctl['FIC-069'].sp, 0)})`;
+  } else if (near.id.startsWith('HS-')) {
+    text = near.id === sceneCtrl.getRoomAssignment() ? `${near.id} · Your hostel room` : `${near.id} · Assigned resident room`;
   } else if (near.id === 'E-1111' && !s.eq.E1111) {
     text = '[E] Field start: E-1111 overhead condenser fans';
     action = 'motor:E1111';
@@ -1105,8 +1177,12 @@ function updateProximityPrompt() {
   showProximity(text, action);
 }
 
+function exitAssignedCar() {
+  if (sceneCtrl?.isDriving() && !sceneCtrl.exitCar()) fieldToast('Stop the car and leave room beside a door');
+}
+
 function triggerProximityAction() {
-  if (fieldReport.open || !modalOverlay.classList.contains('hidden') || !shiftMenu.classList.contains('hidden') ||
+  if (dcsOpen || backpack.open || fieldReport.open || !modalOverlay.classList.contains('hidden') || !shiftMenu.classList.contains('hidden') ||
       !coopOverlay.classList.contains('hidden') || !$('crew-overlay').classList.contains('hidden')) return;
   updateProximityPrompt();
   if (proximityHint.classList.contains('hidden')) return;
@@ -1117,6 +1193,11 @@ function triggerProximityAction() {
   const target = sceneCtrl.getNearbyEquipment()?.target;
   if (kind === 'rescue') void requestRescue(arg, arg2);
   else if (kind === 'stand') sceneCtrl.standUp();
+  else if (kind === 'gate') {
+    if (!sceneCtrl.showId()) fieldToast('Entry denied · Pack your staff ID at your hostel locker');
+  } else if (kind === 'vehicle') sceneCtrl.enterCar();
+  else if (kind === 'driving') exitAssignedCar();
+  else if (kind === 'walk-control') sceneCtrl.walkToRoom('CR-101');
   else if (kind === 'unclip') sceneCtrl.clearLifeline();
   else if (kind === 'clip') {
     if (sceneCtrl.attachLifeline(arg)) {
@@ -1289,6 +1370,20 @@ btnSound.addEventListener('click', () => {
 btnBriefing.addEventListener('click', () => { setShiftMenu(false); showBriefingModal(); });
 btnReset.addEventListener('click', () => startShift(drill ? HEATER_DRILL : bridge.currentSessionValue()));
 btnOpenDcs.addEventListener('click', () => toggleDcs());
+$('btn-backpack').addEventListener('click', openBackpack);
+$('btn-exit-car').addEventListener('click', exitAssignedCar);
+backpack.addEventListener('close', syncMovementLock);
+$('pack-id').addEventListener('click', () => { sceneCtrl.togglePacked('id'); refreshBackpack(); coop.pushPose(); });
+$('pack-water').addEventListener('click', () => {
+  if (sceneCtrl.atOwnLocker()) sceneCtrl.togglePacked('water');
+  else sceneCtrl.drinkWater();
+  refreshBackpack();
+});
+$('hostel-decor').addEventListener('change', () => {
+  const saved = sceneCtrl.decorateRoom({ wall: Number($('hostel-wall').value), floor: Number($('hostel-floor').value), desk: $('hostel-lamp').checked });
+  $('hostel-save').textContent = saved ? 'Room saved on this device' : 'Room updated for this session';
+  coop.pushPose();
+});
 btnAlarmPill.addEventListener('click', () => openDcs('alarms'));
 btnCloseDcs.addEventListener('click', () => closeDcs());
 $('btn-more').addEventListener('click', () => setShiftMenu(shiftMenu.classList.contains('hidden')));
@@ -1409,6 +1504,14 @@ document.querySelectorAll('[data-cam]').forEach((btn) => {
 btnWalk.addEventListener('click', () => { updateCamButtons(sceneCtrl?.setEngineerMode(true) ?? true); $('cam-bar').open = false; });
 
 window.addEventListener('keydown', (e) => {
+  if (backpack.open) {
+    if (e.code === 'Escape') {
+      e.preventDefault();
+      backpack.close();
+      syncMovementLock();
+    }
+    return;
+  }
   if (fieldReport.open || (e.target && /INPUT|SELECT|TEXTAREA/.test(e.target.tagName))) return;
   if (e.code === 'Tab') {
     if (!comms.isActive() || !shiftMenu.classList.contains('hidden') || !coopOverlay.classList.contains('hidden') ||
@@ -1445,6 +1548,8 @@ window.addEventListener('keydown', (e) => {
   if (!e.repeat && !e.ctrlKey && !e.metaKey && !e.altKey) {
     if (e.code === 'KeyC' && !rescuePending) sceneCtrl?.toggleCrouch();
     if (e.code === 'KeyF') sceneCtrl?.punch();
+    if (e.code === 'KeyB') openBackpack();
+    if (e.code === 'KeyX' && sceneCtrl?.isDriving()) exitAssignedCar();
   }
   if (e.code === 'KeyV') {
     const on = sceneCtrl?.setEngineerMode(!sceneCtrl.getEngineerMode()) ?? true;
@@ -1595,6 +1700,7 @@ function animate(now) {
   adaptQuality(dtReal);
 
   if (!sceneCtrl) return;
+  if (dcsOpen && !sceneCtrl.canUseDcs()) closeDcs();
   // While the DCS covers the screen the 3D plant is not visible: skip rendering
   sceneAccum += dtReal;
   if (dcsOpen) {

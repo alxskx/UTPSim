@@ -14,11 +14,13 @@ export function createCoopClient({
   onVoiceClips,
   onRtcSignals,
   onProfileError,
+  onSiteCorrection,
   onConnectionNotice,
   onPulse,
 } = {}) {
   let session = null; // { room, playerId, callsign, color, isHost, players, chat }
   let syncTick = 0;
+  let lastSiteReply = 0;
   let lastRevApplied = -1;
   let lastVoiceId = 0;
   let lastRtcId = 0;
@@ -83,6 +85,7 @@ export function createCoopClient({
         room: session.room,
         playerId: session.playerId,
         pose: getPose ? getPose() : { x: 4, z: 12, rotY: 3.14, moving: false },
+        poseSeq: syncTick,
         voiceSince: lastVoiceId,
         rtcSince: lastRtcId,
         rtcKey: current.rtcKey,
@@ -134,6 +137,10 @@ export function createCoopClient({
       if (typeof data.voiceLatestId === 'number') lastVoiceId = Math.max(lastVoiceId, data.voiceLatestId);
 
       onRemotePlayers?.(session.players, session.playerId);
+      if (payload.poseSeq > lastSiteReply) {
+        lastSiteReply = payload.poseSeq;
+        if (data.siteCorrection) onSiteCorrection?.(data.siteCorrection);
+      }
       for (const signal of data.rtcSignals || []) {
         if (signal.id <= lastRtcId) continue;
         lastRtcId = signal.id;
@@ -323,6 +330,7 @@ export function createCoopClient({
     rescue,
     /** Host: a fresh plant state is ready — send it now instead of waiting for the poll. */
     pushState: () => { if (session?.isHost) void pushNow(); },
+    pushPose: () => { if (session) void pushNow(); },
     updateProfile: (p) => { if (session) { pendingProfile = p; void pushNow(); } },
     isConnected: () => Boolean(session),
     isHost: () => Boolean(session?.isHost),

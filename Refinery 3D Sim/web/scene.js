@@ -4,6 +4,7 @@ import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { buildPlant } from './plant.js';
 import { buildEngineerAvatar, animateAvatar, interactionDuration } from './avatar.js';
 import { createFieldState, updateFieldState } from './fieldwork.js';
+import { GATE, HOSTEL_COUNT, ROOM_COLORS, ROOM_FLOORS, assignedRoom, carSpawn, hostelSpawn, loadRoomStyle, saveRoomStyle, isInControlRoom } from './site.js';
 
 export const CAMERA_PRESETS = Object.freeze({
   overview:    { pos: [62, 52, 74], target: [0, 4, -4], label: 'Overview' },
@@ -218,7 +219,8 @@ export function createRefineryScene(
   }
   let localTalking = false;
   void darkSteelMat;
-  engineerGroup.position.set(4, 0, 12);
+  const initialSpawn = hostelSpawn(0);
+  engineerGroup.position.set(initialSpawn.x, 0, initialSpawn.z);
   engineerGroup.rotation.y = Math.PI;
 
   tagEquipment(engineerGroup, 'OP-01');
@@ -229,6 +231,10 @@ export function createRefineryScene(
   // Co-op Remote Engineers registry
   const remoteAvatars = new Map();
   function syncRemotePlayers(playersList, selfId) {
+    const occupiedSlots = new Set((playersList || []).map((person) => person.siteSlot));
+    plant.vehicles.forEach((car, slot) => {
+      car.visible = slot === roomSlot || occupiedSlots.has(slot);
+    });
     const activeIds = new Set();
     for (const p of playersList || []) {
       if (!p || p.playerId === selfId) continue;
@@ -283,6 +289,14 @@ export function createRefineryScene(
         entry.carrying = Boolean(p.carry);
         entry.crouched = p.pose.crouched === true;
         entry.seat = p.pose.seat ?? null;
+        entry.driving = p.pose.vehicle?.driving === true;
+        entry.gatePermit = p.pose.gatePermit === true;
+        const car = plant.vehicles[p.siteSlot];
+        if (car && p.pose.vehicle) {
+          car.position.set(p.pose.vehicle.x, 0, p.pose.vehicle.z);
+          car.rotation.y = p.pose.vehicle.yaw;
+        }
+        if (plant.hostelRooms[p.siteSlot] && p.pose.decor) paintRoom(p.siteSlot, p.pose.decor);
         entry.room = p.pose.activeRoom ?? null;
         const action = p.pose.interaction;
         const duration = interactionDuration(action?.name);
@@ -350,7 +364,11 @@ export function createRefineryScene(
     THREE.MathUtils.clamp(Math.floor((x - NB.minX) / NAV_CELL), 0, navW - 1),
     THREE.MathUtils.clamp(Math.floor((z - NB.minZ) / NAV_CELL), 0, navH - 1),
   ];
-  const navFree = (i, j) => i >= 0 && j >= 0 && i < navW && j < navH && !navBlocked[j * navW + i];
+  function navFree(i, j) {
+    if (i < 0 || j < 0 || i >= navW || j >= navH || navBlocked[j * navW + i]) return false;
+    const point = { x: NB.minX + (i + 0.5) * NAV_CELL, z: NB.minZ + (j + 0.5) * NAV_CELL };
+    return !plant.vehicles.some((car) => car.visible && carContains(car, point, 0.5));
+  }
   const navCenter = (i, j) => new THREE.Vector3(NB.minX + (i + 0.5) * NAV_CELL, 0, NB.minZ + (j + 0.5) * NAV_CELL);
   function navNearestFree(i, j) {
     if (navFree(i, j)) return [i, j];
@@ -469,9 +487,9 @@ export function createRefineryScene(
   const BODY_H = 1.75;
   const CROUCH_H = 1.4;
   const STEP = 0.55;
+  const CAR_REACH = 2.85;
   /** Push `pos` out of every solid that overlaps the player's current height. */
-  function resolveCollisions(pos, y = 0, bodyHeight = BODY_H) {
-    const r = 0.35;
+  function resolveCollisions(pos, y = 0, bodyHeight = BODY_H, r = 0.35) {
     pos.x = THREE.MathUtils.clamp(pos.x, NB.minX + 0.5, NB.maxX - 0.5);
     pos.z = THREE.MathUtils.clamp(pos.z, NB.minZ + 0.5, NB.maxZ - 0.5);
     const feet = y + 0.2;   // small objects under the feet can be stepped over
@@ -574,6 +592,12 @@ export function createRefineryScene(
     for (let i = 0; i < steps; i++) {
       next.set(p.x + dx / steps, p.y, p.z + dz / steps);
       resolveCollisions(next, p.y, crouched ? CROUCH_H : BODY_H);
+      if (gateBlocks(p, next)) {
+        stopWalking();
+        return i > 0;
+      }
+      if (p.y < 1.45 && plant.vehicles.some((car) =>
+        car.visible && carContains(car, next, 0.35) && !carContains(car, p, 0.35))) return i > 0;
       const height = standHeight(next.x, next.z, p.y);
       if (height == null) return i > 0;
       p.set(next.x, height, next.z);
@@ -591,6 +615,117 @@ export function createRefineryScene(
   let crouched = false;
   let localCrewId = null;
   let rescue = { carry: null, carrier: null, recovery: 0 };
+  let roomSlot = 0;
+  let roomStyle = loadRoomStyle(roomSlot);
+  let gatePass = false;
+  let gateHint = '';
+  let driving = false;
+  let carSpeed = 0;
+  let inventory = { id: false, water: false };
+
+  function paintRoom(slot, style) {
+    const room = plant.hostelRooms[slot];
+    room.paint.material.color.set(ROOM_COLORS[style.wall] ?? ROOM_COLORS[0]);
+    room.floor.material.color.set(ROOM_FLOORS[style.floor] ?? ROOM_FLOORS[0]);
+    room.lamp.visible = style.desk === true;
+  }
+  paintRoom(roomSlot, roomStyle);
+
+  function gateBlocks(from, to, radius = 0.35) {
+    if (Math.min(from.z, to.z) > GATE.z + radius || Math.max(from.z, to.z) < GATE.z - radius) return false;
+    if (to.x < GATE.minX + radius || to.x > GATE.maxX - radius) return true;
+    // Always let a player already in the threshold step back away from it.
+    if (Math.abs(to.z - GATE.z) > Math.abs(from.z - GATE.z) && (from.z - GATE.z) * (to.z - GATE.z) >= 0) return false;
+    if (from.z >= GATE.z && to.z < GATE.z && !inventory.id) return true;
+    return !gatePass;
+  }
+
+  function showId() {
+    const pos = engineerGroup.position;
+    if (Math.abs(pos.z - GATE.z) > 3.4 || Math.abs(pos.x - GATE.x) > 3.8 || field.health <= 0) return false;
+    if (pos.z >= GATE.z && !inventory.id) {
+      gateHint = 'Entry denied · Pack your staff ID at your hostel locker';
+      return false;
+    }
+    gatePass = true;
+    gateHint = '';
+    return true;
+  }
+
+  function carContains(car, point, padding) {
+    const dx = point.x - car.position.x;
+    const dz = point.z - car.position.z;
+    const c = Math.cos(car.rotation.y);
+    const s = Math.sin(car.rotation.y);
+    return Math.abs(c * dx - s * dz) < 0.92 + padding && Math.abs(s * dx + c * dz) < 2.12 + padding;
+  }
+
+  function enterCar() {
+    if (driving || climb || seat || rescue.carry || field.health <= 0 || !engineerMode) return false;
+    const car = plant.vehicles[roomSlot];
+    if (Math.abs(engineerGroup.position.y) > 0.25 || engineerGroup.position.distanceTo(car.position) > CAR_REACH) return false;
+    if (crouched && !toggleCrouch()) return false;
+    stopWalking();
+    interaction = null;
+    driving = true;
+    carSpeed = 0;
+    engineerGroup.position.copy(car.position);
+    return true;
+  }
+
+  function exitCar() {
+    if (!driving || Math.abs(carSpeed) > 0.8) return false;
+    const car = plant.vehicles[roomSlot];
+    const yaw = car.rotation.y;
+    for (const side of [-1, 1]) {
+      const exit = car.position.clone().add(new THREE.Vector3(Math.cos(yaw) * side * 1.45, 0, -Math.sin(yaw) * side * 1.45));
+      const clear = exit.clone();
+      resolveCollisions(clear);
+      if (clear.distanceToSquared(exit) > 0.01 || gateBlocks(car.position, exit)) continue;
+      if (plant.vehicles.some((other) => other !== car && other.visible && carContains(other, exit, 0.35))) continue;
+      engineerGroup.position.copy(exit);
+      driving = false;
+      carSpeed = 0;
+      return true;
+    }
+    return false;
+  }
+
+  function updateCar(dt) {
+    const car = plant.vehicles[roomSlot];
+    const pressed = (...codes) => codes.some((code) => keysDown.has(code));
+    const controlsActive = movementEnabled && engineerMode;
+    const throttle = controlsActive ? Number(pressed('KeyW', 'ArrowUp')) - Number(pressed('KeyS', 'ArrowDown')) - stick.y : 0;
+    const steer = controlsActive ? Number(pressed('KeyA', 'ArrowLeft')) - Number(pressed('KeyD', 'ArrowRight')) - stick.x : 0;
+    const requested = THREE.MathUtils.clamp(throttle, -1, 1) * (throttle < 0 ? 3 : 8);
+    const speedChange = THREE.MathUtils.clamp(requested - carSpeed, -dt * 10, dt * 6);
+    carSpeed += speedChange;
+    const yaw = car.rotation.y + steer * dt * 1.55 * THREE.MathUtils.clamp(carSpeed / 2, -1, 1);
+    const forward = new THREE.Vector3(-Math.sin(yaw), 0, -Math.cos(yaw));
+    const next = car.position.clone().addScaledVector(forward, carSpeed * dt);
+    const otherCars = plant.vehicles.filter((other) => other !== car && other.visible);
+    const blocked = gateBlocks(car.position, next, 1.04) || [-1.15, 0, 1.15].some((offset) => {
+      const end = next.clone().addScaledVector(forward, offset);
+      const cleared = end.clone();
+      resolveCollisions(cleared, 0, 1.55, 1.04);
+      const pedestrian = [...remoteAvatars.values()].some((person) =>
+        !person.driving && !person.carried && person.targetPos.y < 1.55 &&
+        Math.hypot(person.targetPos.x - end.x, person.targetPos.z - end.z) < 1.4);
+      return cleared.distanceToSquared(end) > 0.0025 || pedestrian || otherCars.some((other) =>
+        [-1.15, 0, 1.15].some((otherOffset) => Math.hypot(
+          other.position.x - Math.sin(other.rotation.y) * otherOffset - end.x,
+          other.position.z - Math.cos(other.rotation.y) * otherOffset - end.z,
+        ) < 2.08));
+    });
+    if (blocked) carSpeed = 0;
+    else {
+      car.position.copy(next);
+      car.rotation.y = yaw;
+    }
+    engineerGroup.position.copy(car.position);
+    engineerGroup.rotation.y = car.rotation.y + Math.PI;
+    return Math.abs(carSpeed) > 0.05;
+  }
 
   function stopWalking() {
     moveTarget = null;
@@ -605,6 +740,8 @@ export function createRefineryScene(
     stick.y = 0;
     seat = null;
     crouched = false;
+    driving = false;
+    carSpeed = 0;
     field.attached = null;
     interaction = null;
     if (climb) {
@@ -620,6 +757,13 @@ export function createRefineryScene(
     if (localCrewId !== id) {
       localCrewId = id;
       rescue = { carry: null, carrier: null, recovery: 0 };
+      roomSlot = player?.siteSlot ?? 0;
+      roomStyle = loadRoomStyle(roomSlot);
+      inventory = { id: false, water: false };
+      paintRoom(roomSlot, roomStyle);
+      resetEngineerPosition();
+      if (!id) plant.vehicles.forEach((car, slot) => { car.visible = slot === roomSlot; });
+      else plant.vehicles[roomSlot].visible = true;
     }
     if (!player || player.recovery < rescue.recovery) return;
     const recovered = player.recovery > rescue.recovery;
@@ -630,6 +774,7 @@ export function createRefineryScene(
       field.heat = 0;
       field.lastBurn = -Infinity;
       seat = null;
+      driving = false;
       crouched = false;
       climb = null;
       stopWalking();
@@ -661,14 +806,15 @@ export function createRefineryScene(
   }
 
   function sitAt(station) {
-    if (field.health <= 0 || rescue.carry || climb || seat) return false;
+    if (field.health <= 0 || rescue.carry || climb || seat || driving) return false;
     if ([...remoteAvatars.values()].some((person) => person.seat === station.id)) return false;
     if (crouched && !toggleCrouch()) return false;
-    seat = { id: station.id, approach: engineerGroup.position.clone() };
+    seat = { id: station.id, approach: engineerGroup.position.clone(), sleeping: Boolean(station.rest) };
     stopWalking();
     interaction = null;
-    engineerGroup.position.set(station.x, station.y, station.z);
-    engineerGroup.rotation.y = station.yaw;
+    const position = station.rest ?? station;
+    engineerGroup.position.set(position.x, position.y, position.z);
+    engineerGroup.rotation.y = station.yaw ?? Math.PI / 2;
     return true;
   }
 
@@ -680,7 +826,7 @@ export function createRefineryScene(
   }
 
   function toggleCrouch() {
-    if (!engineerMode || !movementEnabled || field.health <= 0 || climb || seat || rescue.carry) return false;
+    if (!engineerMode || !movementEnabled || field.health <= 0 || climb || seat || rescue.carry || driving) return false;
     if (crouched) {
       const position = engineerGroup.position;
       const cleared = position.clone();
@@ -698,7 +844,7 @@ export function createRefineryScene(
 
   function playInteraction(name, target = null, complete = null) {
     const duration = interactionDuration(name);
-    if (!duration || !engineerMode || climb || seat || field.health <= 0) return false;
+    if (!duration || !engineerMode || climb || seat || driving || field.health <= 0) return false;
     const position = engineerGroup.position;
     const facing = target && Math.hypot(target.x - position.x, target.z - position.z) > 0.12
       ? Math.atan2(target.x - position.x, target.z - position.z) : null;
@@ -900,7 +1046,7 @@ export function createRefineryScene(
   }
 
   function walkTo(target) {
-    if (climb || field.health <= 0 || seat) return;
+    if (climb || field.health <= 0 || seat || driving) return;
     const pt = new THREE.Vector3(target.x, 0, target.z);
     if (engineerGroup.position.y > 0.4) {   // on a platform: walk straight (stairs / edges handled by stepMove)
       setPath([pt]);
@@ -912,7 +1058,7 @@ export function createRefineryScene(
   }
 
   function walkToRoom(roomId) {
-    if (climb || field.health <= 0 || seat) return false;
+    if (climb || field.health <= 0 || seat || driving) return false;
     const room = enterableRooms.find((r) => r.id === roomId);
     if (!room) return false;
     setEngineerMode(true);
@@ -925,7 +1071,16 @@ export function createRefineryScene(
     interaction = null;
     climb = null;
     crouched = false;
-    engineerGroup.position.set(4, 0, 12);
+    stopWalking();
+    driving = false;
+    gatePass = false;
+    gateHint = '';
+    carSpeed = 0;
+    const spawn = hostelSpawn(roomSlot);
+    const car = carSpawn(roomSlot);
+    plant.vehicles[roomSlot].position.set(car.x, 0, car.z);
+    plant.vehicles[roomSlot].rotation.y = car.yaw;
+    engineerGroup.position.set(spawn.x, 0, spawn.z);
     engineerGroup.rotation.y = Math.PI;
     moveTarget = null;
     moveQueue = [];
@@ -965,10 +1120,25 @@ export function createRefineryScene(
 
   function getNearbyEquipment(direction = 0) {
     const ep = engineerGroup.position;
+    if (Math.abs(ep.z - GATE.z) <= 3.35 && Math.abs(ep.x - GATE.x) <= 3.6 && ep.y < 0.4) {
+      return { id: 'security-gate', kind: 'gate', inside: ep.z < GATE.z, opened: gatePass, status: gateHint };
+    }
+    if (driving) return { id: 'staff-car', kind: 'driving' };
+    const car = plant.vehicles[roomSlot];
+    if (ep.y < 0.25 && !activeRoom && ep.distanceTo(car.position) <= CAR_REACH) {
+      return { id: 'staff-car', kind: 'vehicle' };
+    }
     if (!climb) {
-      const station = plant.fieldStations.find((item) =>
-        (activeRoom?.id ?? null) === item.room && Math.abs(ep.y - item.y) < 0.5 &&
-        Math.hypot(ep.x - item.x, ep.z - item.z) <= item.radius);
+      let station = null;
+      let nearest = Infinity;
+      for (const item of plant.fieldStations) {
+        if ((activeRoom?.id ?? null) !== item.room || Math.abs(ep.y - item.y) >= 0.5) continue;
+        const distance = Math.hypot(ep.x - item.x, ep.z - item.z);
+        if (distance <= item.radius && distance < nearest) {
+          station = item;
+          nearest = distance;
+        }
+      }
       if (station) return { id: station.id, kind: 'field-station', inside: Boolean(activeRoom), target: station };
       if (activeRoom) return { id: activeRoom.id, dist: 0, inside: true, target: labelAnchors[activeRoom.id] };
     }
@@ -1192,6 +1362,7 @@ export function createRefineryScene(
       else playInteraction('recoil');
       onBurn?.(result.surface.name, field.health);
     }
+    if (seat?.sleeping && field.health > 0) field.stamina = Math.min(100, field.stamina + dt * 14);
   }
 
   function update(view, rawDtReal, elapsed, worldHours) {
@@ -1210,7 +1381,7 @@ export function createRefineryScene(
     // 8. Engineer WASD / waypoint movement
     let isMoving = false;
     const moveVec = new THREE.Vector3();
-    if (engineerMode && movementEnabled && field.health > 0 && !seat) {
+    if (engineerMode && movementEnabled && field.health > 0 && !seat && !driving) {
       const forward = new THREE.Vector3(-Math.sin(engYaw), 0, -Math.cos(engYaw));
       const right = new THREE.Vector3(Math.cos(engYaw), 0, -Math.sin(engYaw));
       if (keysDown.has('KeyW') || keysDown.has('ArrowUp')) moveVec.add(forward);
@@ -1226,7 +1397,7 @@ export function createRefineryScene(
     const ascent = keysDown.has('KeyW') || keysDown.has('ArrowUp') || stick.y < -0.25;
     const descent = keysDown.has('KeyS') || keysDown.has('ArrowDown') || stick.y > 0.25;
     const direction = Number(ascent) - Number(descent);
-    if (!climb && engineerMode && movementEnabled && field.health > 0 && !seat) {
+    if (!climb && engineerMode && movementEnabled && field.health > 0 && !seat && !driving) {
       if (direction && moveVec.lengthSq() > 0.001) {
         ladderIntent = direction;
         if (field.attached) {
@@ -1241,7 +1412,9 @@ export function createRefineryScene(
     const stickMag = Math.min(1, Math.hypot(stick.x, stick.y));
     const walkSpeed = crouched || rescue.carry ? 1.65 : 3.3;
     const speed = (running ? 6.5 : walkSpeed) * (stickMag > 0.05 && keysDown.size === 0 ? Math.max(0.35, stickMag) : 1);
-    if (climb) {
+    if (driving) {
+      isMoving = updateCar(dtReal);
+    } else if (climb) {
       isMoving = movementEnabled && updateClimb(dtReal, direction);
     } else if (moveVec.lengthSq() > 0.001) {
       isMoving = true;
@@ -1276,6 +1449,12 @@ export function createRefineryScene(
     }
 
     lastMoving = isMoving;
+    if (Math.abs(engineerGroup.position.z - GATE.z) > 4.7 || Math.abs(engineerGroup.position.x - GATE.x) > 5) {
+      gatePass = false;
+      gateHint = '';
+    }
+    const gateOpen = gatePass || [...remoteAvatars.values()].some((person) => person.gatePermit);
+    plant.gate.position.y = THREE.MathUtils.lerp(plant.gate.position.y, gateOpen ? 2.7 : 0, Math.min(1, dtReal * 8));
     const fieldNow = performance.now() / 1000;
     if (isMoving && interaction && interaction.name !== 'recoil' && interaction.name !== 'punch') interaction = null;
     updateVitals(view, dtReal, fieldNow, running && moveVec.lengthSq() > 0.001, isMoving);
@@ -1290,10 +1469,12 @@ export function createRefineryScene(
     }
     localAvatar.harness.visible = field.harness;
     localAvatar.earmuffs.visible = field.earmuffs;
+    engineerGroup.visible = !driving;
     animateAvatar(localAvatar, {
       moving: isMoving, running: isMoving && !climb && speed > 6, talking: localTalking,
       climbing: Boolean(climb), crouched, interaction: frame, dt: dtReal,
       downed: field.health <= 0, carried: Boolean(rescue.carrier), carrying: Boolean(rescue.carry), seated: Boolean(seat),
+      sleeping: seat?.sleeping === true,
     });
     if (field.attached && !climb && ![1, -1].some((dir) => getNearbyEquipment(dir)?.id === field.attached)) field.attached = null;
 
@@ -1310,6 +1491,7 @@ export function createRefineryScene(
       r.group.rotation.y += diff * Math.min(1, dtReal * 10);
       r.harness.visible = Boolean(r.hasHarness);
       r.earmuffs.visible = r.hasEarmuffs === true;
+      r.group.visible = !r.driving;
       const remoteRunning = r.group.position.distanceTo(r.targetPos) > 1.2;
       const progress = r.interaction ? (nowSec - r.interaction.start) / r.interaction.duration : 1;
       animateAvatar(r, {
@@ -1317,6 +1499,7 @@ export function createRefineryScene(
         climbing: Boolean(r.climbing), crouched: r.crouched,
         interaction: progress < 1 ? { name: r.interaction.name, progress } : null, dt: dtReal,
         downed: r.downed, carried: r.carried, carrying: r.carrying, seated: Boolean(r.seat),
+        sleeping: r.seat === 'clinic-rest',
       });
     }
 
@@ -1341,7 +1524,11 @@ export function createRefineryScene(
 
     // 9. Camera follow (tighter overhead follow when inside a room)
     if (engineerMode) {
-      const activeDist = activeRoom ? Math.min(engDist, 7.2) : engDist;
+      if (driving && !mouseLook && !draggingLook) {
+        const delta = plant.vehicles[roomSlot].rotation.y - engYaw;
+        engYaw += Math.atan2(Math.sin(delta), Math.cos(delta)) * Math.min(1, dtReal * 4);
+      }
+      const activeDist = activeRoom ? Math.min(engDist, activeRoom.id.startsWith('HS-') ? 5.8 : 7.2) : engDist;
       const activePitch = activeRoom ? Math.max(engPitch, 0.52) : engPitch;
       const lookAt = new THREE.Vector3(ep.x, ep.y + (crouched ? 1.1 : 1.45), ep.z);
       const offset = new THREE.Vector3(
@@ -1447,6 +1634,8 @@ export function createRefineryScene(
       movementEnabled = Boolean(flag);
       if (!movementEnabled) {
         keysDown.clear();
+        stick.x = 0;
+        stick.y = 0;
         if (interaction?.complete) interaction = null;
       }
     },
@@ -1488,6 +1677,11 @@ export function createRefineryScene(
       crouched,
       talking: localTalking,
       seat: seat?.id ?? null,
+      siteId: inventory.id,
+      gatePermit: gatePass,
+      decor: roomStyle,
+      vehicle: { x: Number(plant.vehicles[roomSlot].position.x.toFixed(2)), z: Number(plant.vehicles[roomSlot].position.z.toFixed(2)),
+        yaw: Number(plant.vehicles[roomSlot].rotation.y.toFixed(3)), driving },
       recovery: rescue.recovery,
       interaction: interactionFrame(performance.now() / 1000),
       activeRoom: activeRoom?.id || null,
@@ -1503,6 +1697,43 @@ export function createRefineryScene(
     syncRescue,
     getRescue: () => rescue,
     nearbyPatient,
+    canUseDcs: () => field.health > 0 && !driving && !seat?.sleeping && !rescue.carry && isInControlRoom(engineerGroup.position),
+    isDriving: () => driving,
+    enterCar,
+    exitCar,
+    showId,
+    correctSitePose: ({ x, y, z, vehicle, siteId }) => {
+      stopWalking();
+      seat = null;
+      gatePass = false;
+      inventory.id = siteId === true;
+      carSpeed = 0;
+      driving = vehicle.driving === true;
+      const car = plant.vehicles[roomSlot];
+      car.position.set(vehicle.x, 0, vehicle.z);
+      car.rotation.y = vehicle.yaw;
+      engineerGroup.position.set(x, y, z);
+    },
+    getBackpack: () => ({ ...inventory }),
+    getRoomAssignment: () => assignedRoom(roomSlot),
+    getRoomStyle: () => ({ ...roomStyle }),
+    atOwnLocker: () => field.health > 0 && getNearbyEquipment()?.id === 'hostel-locker' && activeRoom?.id === assignedRoom(roomSlot),
+    togglePacked: (item) => {
+      if (!['id', 'water'].includes(item) || field.health <= 0 || getNearbyEquipment()?.id !== 'hostel-locker' || activeRoom?.id !== assignedRoom(roomSlot)) return;
+      inventory[item] = !inventory[item];
+    },
+    drinkWater: () => {
+      if (!inventory.water || field.health <= 0 || driving) return false;
+      inventory.water = false;
+      field.stamina = Math.min(100, field.stamina + 30);
+      return true;
+    },
+    decorateRoom: (style) => {
+      if (field.health <= 0 || getNearbyEquipment()?.id !== 'hostel-locker' || activeRoom?.id !== assignedRoom(roomSlot)) return false;
+      roomStyle = style;
+      paintRoom(roomSlot, roomStyle);
+      return saveRoomStyle(roomSlot, roomStyle);
+    },
     sitAt,
     standUp,
     toggleCrouch,
