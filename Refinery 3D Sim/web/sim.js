@@ -36,7 +36,7 @@ export const EQUIPMENT_META = Object.freeze({
   'P-101': {
     id: 'P-101',
     name: 'Crude Charge Pumps (P-101A/B)',
-    role: 'Centrifugal feed pump pair delivering raw crude from tank farm through preheat train.',
+    role: 'Centrifugal feed pump pair (duty/standby) delivering crude from the tank farm. Each pump has suction & discharge block valves and a local START/STOP station; the common discharge goes through control valve FV-101 and flow meter FT-101.',
     tags: ['FI-101', 'FV-101'],
   },
   'E-101': {
@@ -96,8 +96,38 @@ export const EQUIPMENT_META = Object.freeze({
   'T-101': {
     id: 'T-101',
     name: 'Crude Tank Farm (T-101A/B)',
-    role: 'Floating-roof atmospheric storage tanks inside a concrete containment bund supplying raw crude to P-101A/B.',
+    role: 'Fixed-roof atmospheric crude storage tanks inside a concrete containment bund supplying raw crude to P-101A/B.',
     tags: ['TANK', 'FEED'],
+  },
+  'E-103': {
+    id: 'E-103',
+    name: 'Column Reboiler (E-103)',
+    role: 'Kettle reboiler heated by LP steam from the utility area. Boils column bottoms liquid and returns vapour to the bottom of C-101.',
+    tags: ['LP STEAM', 'LI-101'],
+  },
+  'E-104': {
+    id: 'E-104',
+    name: 'Residue Cooler (E-104)',
+    role: 'Water-cooled shell-and-tube cooler for atmospheric residue, supplied with cooling water from CT-101.',
+    tags: ['CW', 'LV-101'],
+  },
+  'P-102': {
+    id: 'P-102',
+    name: 'Reflux / Naphtha Pump (P-102)',
+    role: 'Takes condensed naphtha from reflux drum V-101: part returns to the column top as reflux (FV-103), the rest goes to storage.',
+    tags: ['FV-103', 'LI-102'],
+  },
+  'CT-101': {
+    id: 'CT-101',
+    name: 'Cooling Tower (CT-101)',
+    role: 'Induced-draft cooling tower in the utility area. Circulates cooling water through CW pumps P-401A/B to process coolers.',
+    tags: ['UTILITY', 'CW'],
+  },
+  'B-101': {
+    id: 'B-101',
+    name: 'Package Steam Boiler (B-101)',
+    role: 'Fire-tube boiler in the utility area generating LP steam for the column reboiler E-103. Condensate returns to deaerator D-401.',
+    tags: ['UTILITY', 'STEAM'],
   },
   'DCS-01': {
     id: 'DCS-01',
@@ -410,6 +440,52 @@ export function startStandbyPump(state) {
   state.equipment.pumpBRunning = true;
   addEvent(state, 'ok', 'ACTION: Standby crude pump P-101B started.');
   return true;
+}
+
+/**
+ * Local Control Station (LCS) start for a crude charge pump.
+ * @param {'A'|'B'} pumpId
+ */
+export function startPump(state, pumpId) {
+  if (state.outcome !== 'running' || state.equipment.esdActive) return false;
+  const eq = state.equipment;
+  if (pumpId === 'A') {
+    if (eq.pumpARunning) return false;
+    if (eq.pumpARepairTimer > 0) {
+      addEvent(state, 'warn', `P-101A start blocked: seal repair in progress (${Math.ceil(eq.pumpARepairTimer)} s).`);
+      return false;
+    }
+    eq.pumpARunning = true;
+    addEvent(state, 'ok', 'ACTION: P-101A started from local control station.');
+    return true;
+  }
+  if (pumpId === 'B') {
+    if (eq.pumpBRunning) return false;
+    eq.pumpBRunning = true;
+    addEvent(state, 'ok', 'ACTION: P-101B started from local control station.');
+    return true;
+  }
+  return false;
+}
+
+/**
+ * Local Control Station (LCS) stop for a crude charge pump.
+ * @param {'A'|'B'} pumpId
+ */
+export function stopPump(state, pumpId) {
+  if (state.outcome !== 'running') return false;
+  const eq = state.equipment;
+  if (pumpId === 'A' && eq.pumpARunning) {
+    eq.pumpARunning = false;
+    addEvent(state, 'warn', 'ACTION: P-101A stopped from local control station.');
+    return true;
+  }
+  if (pumpId === 'B' && eq.pumpBRunning) {
+    eq.pumpBRunning = false;
+    addEvent(state, 'warn', 'ACTION: P-101B stopped from local control station.');
+    return true;
+  }
+  return false;
 }
 
 export function resetStandbyFan(state) {

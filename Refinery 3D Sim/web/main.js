@@ -6,6 +6,8 @@ import {
   applyControl,
   triggerFault,
   startStandbyPump,
+  startPump,
+  stopPump,
   resetStandbyFan,
   triggerESD,
   acknowledgeAlarms,
@@ -147,6 +149,122 @@ function playAlarmTone(isCrit) {
   }
 }
 
+// ---- Pump motor sounds (always on: contactor clunk + motor run-up / run-down) ----
+function ensureAudio() {
+  try {
+    if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+    if (audioCtx.state === 'suspended') audioCtx.resume();
+  } catch {
+    return null;
+  }
+  return audioCtx;
+}
+window.addEventListener('pointerdown', ensureAudio, { once: true });
+window.addEventListener('keydown', ensureAudio, { once: true });
+
+function noiseBurst(ctx, when, dur, vol, freq) {
+  const len = Math.floor(ctx.sampleRate * dur);
+  const buf = ctx.createBuffer(1, len, ctx.sampleRate);
+  const data = buf.getChannelData(0);
+  for (let i = 0; i < len; i++) data[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / len, 3);
+  const src = ctx.createBufferSource();
+  src.buffer = buf;
+  const lp = ctx.createBiquadFilter();
+  lp.type = 'lowpass';
+  lp.frequency.value = freq;
+  const g = ctx.createGain();
+  g.gain.value = vol;
+  src.connect(lp).connect(g).connect(ctx.destination);
+  src.start(when);
+}
+
+function playPumpSound(starting, loudness = 1) {
+  const ctx = ensureAudio();
+  if (!ctx) return;
+  const t0 = ctx.currentTime + 0.02;
+  const vol = 0.5 * loudness;
+  noiseBurst(ctx, t0, 0.09, 0.9 * vol, 900); // contactor clunk
+  const out = ctx.createGain();
+  const lp = ctx.createBiquadFilter();
+  lp.type = 'lowpass';
+  lp.frequency.value = 900;
+  lp.connect(out).connect(ctx.destination);
+  const hum = ctx.createOscillator();
+  hum.type = 'sawtooth';
+  const whine = ctx.createOscillator();
+  whine.type = 'sine';
+  const whineGain = ctx.createGain();
+  whineGain.gain.value = 0.25;
+  hum.connect(lp);
+  whine.connect(whineGain).connect(lp);
+  const dur = starting ? 2.6 : 3.4;
+  if (starting) {
+    hum.frequency.setValueAtTime(18, t0);
+    hum.frequency.exponentialRampToValueAtTime(100, t0 + 1.8);
+    whine.frequency.setValueAtTime(140, t0);
+    whine.frequency.exponentialRampToValueAtTime(980, t0 + 1.8);
+    out.gain.setValueAtTime(0.0001, t0);
+    out.gain.exponentialRampToValueAtTime(0.16 * vol, t0 + 0.35);
+    out.gain.setValueAtTime(0.16 * vol, t0 + 1.8);
+    out.gain.exponentialRampToValueAtTime(0.0001, t0 + dur);
+  } else {
+    hum.frequency.setValueAtTime(100, t0);
+    hum.frequency.exponentialRampToValueAtTime(14, t0 + dur);
+    whine.frequency.setValueAtTime(980, t0);
+    whine.frequency.exponentialRampToValueAtTime(80, t0 + dur);
+    out.gain.setValueAtTime(0.14 * vol, t0);
+    out.gain.exponentialRampToValueAtTime(0.0001, t0 + dur);
+  }
+  hum.start(t0);
+  whine.start(t0);
+  hum.stop(t0 + dur + 0.05);
+  whine.stop(t0 + dur + 0.05);
+}
+
+// Continuous running hum, louder as OP-01 walks closer to a running pump
+let pumpHum = null;
+function updatePumpHum() {
+  if (!audioCtx || audioCtx.state !== 'running' || !sceneCtrl) return;
+  if (!pumpHum) {
+    const osc = audioCtx.createOscillator();
+    osc.type = 'sawtooth';
+    osc.frequency.value = 99;
+    const osc2 = audioCtx.createOscillator();
+    osc2.type = 'sine';
+    osc2.frequency.value = 985;
+    const g2 = audioCtx.createGain();
+    g2.gain.value = 0.18;
+    const lp = audioCtx.createBiquadFilter();
+    lp.type = 'lowpass';
+    lp.frequency.value = 700;
+    const gain = audioCtx.createGain();
+    gain.gain.value = 0;
+    osc.connect(lp);
+    osc2.connect(g2).connect(lp);
+    lp.connect(gain).connect(audioCtx.destination);
+    osc.start();
+    osc2.start();
+    pumpHum = { gain };
+  }
+  const ep = sceneCtrl.getEngineerPosition();
+  let level = 0;
+  for (const p of sceneCtrl.getPumpPositions()) {
+    const d = Math.hypot(ep.x - p.x, ep.z - p.z);
+    level = Math.max(level, p.spin * Math.max(0, 1 - d / 16));
+  }
+  pumpHum.gain.gain.setTargetAtTime(0.05 * level * level, audioCtx.currentTime, 0.15);
+}
+
+function pumpLoudness(pumpId) {
+  if (!sceneCtrl) return 1;
+  const ep = sceneCtrl.getEngineerPosition();
+  const p = sceneCtrl.getPumpPositions().find((q) => q.id === pumpId);
+  if (!p) return 1;
+  const d = Math.hypot(ep.x - p.x, ep.z - p.z);
+  return Math.max(0.25, 1 - d / 40);
+}
+let lastPumpState = null;
+
 function updateCamButtons(engineerActive, presetName = null) {
   btnWalk.classList.toggle('active', engineerActive);
   walkHint.classList.toggle('hidden', !engineerActive || dcsOpen);
@@ -164,6 +282,8 @@ function syncMovementLock() {
 function executeAction(type, payload) {
   if (type === 'control') applyControl(sim, payload.key, payload.value);
   else if (type === 'start_pump') startStandbyPump(sim);
+  else if (type === 'pump_start') startPump(sim, payload);
+  else if (type === 'pump_stop') stopPump(sim, payload);
   else if (type === 'reset_fan') resetStandbyFan(sim);
   else if (type === 'ack') acknowledgeAlarms(sim);
   else if (type === 'esd') triggerESD(sim);
@@ -192,7 +312,7 @@ function showRadioToast(msg) {
 }
 
 const coop = createCoopClient({
-  getPose: () => sceneCtrl?.getEngineerPose() || { x: 7.5, z: 10.5, rotY: 3.14, moving: false },
+  getPose: () => sceneCtrl?.getEngineerPose() || { x: 4, z: 12, rotY: 3.14, moving: false },
   getSimSnapshot: () => exportSnapshot(sim),
   onStateSync: (snap) => {
     const prevScenario = sim.scenarioId;
@@ -554,6 +674,16 @@ function updateProximityPrompt() {
   } else if (near.id === 'LAB-101') {
     proximityHint.textContent = `${near.inside ? 'Inside LAB-101 QC Lab' : 'At LAB-101 Door'} · Spec ${Math.round(sim.metrics.specQuality)}% · [E] Lab Report`;
     proximityHint.dataset.action = 'lab_report';
+  } else if (near.kind === 'pump_lcs') {
+    const running = near.pump === 'A' ? sim.equipment.pumpARunning : sim.equipment.pumpBRunning;
+    proximityHint.textContent = `P-101${near.pump} Local Station · ${running ? 'RUNNING' : 'STOPPED'} · [E] ${running ? 'STOP' : 'START'} pump`;
+    proximityHint.dataset.action = `pump_toggle:${near.pump}`;
+  } else if (near.id === 'FV-101') {
+    proximityHint.textContent = `FV-101 Crude Flow Control Valve · ${Math.round(sim.controls.feedValve)}% open · set from DCS [Tab]`;
+    proximityHint.dataset.action = 'open_dcs';
+  } else if (near.id === 'FT-101') {
+    proximityHint.textContent = `FT-101 Flow Meter · FI-101 = ${sim.pvs.feedFlow.toFixed(1)} m³/h`;
+    proximityHint.dataset.action = 'inspect:P-101';
   } else if (near.id === 'P-101' && !sim.equipment.pumpARunning && !sim.equipment.pumpBRunning) {
     proximityHint.textContent = '[E] Field Start: Standby Charge Pump P-101B';
     proximityHint.dataset.action = 'start_pump';
@@ -580,6 +710,13 @@ function triggerProximityAction() {
   if (act === 'open_dcs') openDcsComputer();
   else if (act === 'start_pump') { dispatchAction('start_pump'); renderHud(); }
   else if (act === 'reset_fan') { dispatchAction('reset_fan'); renderHud(); }
+  else if (act.startsWith('pump_toggle:')) {
+    const pid = act.split(':')[1];
+    const running = pid === 'A' ? sim.equipment.pumpARunning : sim.equipment.pumpBRunning;
+    sceneCtrl?.pressPumpButton(pid, running ? 'stop' : 'start');
+    dispatchAction(running ? 'pump_stop' : 'pump_start', pid);
+    renderHud();
+  }
   else if (act === 'lab_report') {
     showInspector('LAB-101');
     inspDesc.textContent = `Live ASTM Cut Quality: ${Math.round(sim.metrics.specQuality)}% | Throughput: ${Math.round(sim.metrics.throughputBph)} bbl/h | Crude Slate Factor: ${sim.equipment.crudeHeaviness.toFixed(2)}× | Flare Header: ${sim.pvs.flareLoad.toFixed(2)} t/h.`;
@@ -848,6 +985,7 @@ window.addEventListener('keydown', (e) => {
     Digit5: 'condenser',
     Digit6: 'flare',
     Digit7: 'controlroom',
+    Digit8: 'utility',
   };
   if (camKeys[e.code]) {
     document.querySelector(`[data-cam="${camKeys[e.code]}"]`)?.click();
@@ -862,6 +1000,11 @@ if (urlRoom) {
   coopRoomInput.value = urlRoom.toUpperCase();
   coopOverlay.classList.remove('hidden');
   syncMovementLock();
+}
+
+// Test hook, only with ?debug in the URL
+if (new URLSearchParams(window.location.search).has('debug')) {
+  window.__cdu = { sim, sceneCtrl, triggerProximityAction };
 }
 
 const remoteLabelEls = new Map();
@@ -909,6 +1052,14 @@ function animate(now) {
     hudAccum = 0;
     renderHud();
   }
+
+  const pumpState = `${sim.equipment.pumpARunning ? 1 : 0}${sim.equipment.pumpBRunning ? 1 : 0}`;
+  if (lastPumpState !== null && pumpState !== lastPumpState) {
+    if (pumpState[0] !== lastPumpState[0]) playPumpSound(pumpState[0] === '1', pumpLoudness('A'));
+    if (pumpState[1] !== lastPumpState[1]) playPumpSound(pumpState[1] === '1', pumpLoudness('B'));
+  }
+  lastPumpState = pumpState;
+  updatePumpHum();
 
   alarmBeepCooldown -= dtReal;
   const unacked = sim.alarms.filter((a) => a.active && !a.acked);
