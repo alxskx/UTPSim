@@ -110,6 +110,8 @@ const ALM = [
   ['PSV161', 'PSV-161', 1, 'PSV-161 LIFTED — T-1101 overhead relieving to flare', 'fract', (S) => !!(S.psv && S.psv['PSV-161'] && S.psv['PSV-161'].open)],
   ['PSV237', 'PSV-237', 1, 'PSV-237 LIFTED — stabilizer relieving to flare', 'overhead', (S) => !!(S.psv && S.psv['PSV-237'] && S.psv['PSV-237'].open)],
   ['FLARE', 'FL-901', 2, 'Flare load high > 10 t/h', 'utilities', (S) => (S.p.flare || 0) > 10],
+  ['FLSMK', 'FL-901', 2, 'Flare SMOKING — load above smokeless steam capacity (check LP steam)', 'utilities', (S) => CDU.flareSmoking && CDU.flareSmoking(S)],
+  ['FIRE', 'FIRE', 1, 'FIRE / EXPLOSION — loss of containment in the unit', 'utilities', (S) => CDU.activeIncidents && CDU.activeIncidents(S).length > 0],
   ['KO', 'D-901', 2, 'Flare knock-out drum level high ≥ 60 %', 'utilities', (S) => (S.p.koLvl || 0) >= 60],
   ['LPS', 'PI-LPS', 1, 'LP steam header pressure low < 2.5 kg/cm²g', 'utilities', (S) => S.p.lpP < 2.5],
   ['MPS', 'PI-MPS', 2, 'MP steam header pressure low < 7 kg/cm²g', 'utilities', (S) => S.p.mpP < 7],

@@ -165,12 +165,38 @@ export async function createCduBridge() {
     }
   }, 400);
 
+  // ---- Loss of containment: explosion + fire when the protection layers are exceeded ----
+  // Thresholds sit beyond the normal trips / PSV set points, so they are only reached with the
+  // SIS bypassed or relief capacity exceeded. Stored in S.incidents → DCS, 3D and co-op agree.
+  const INCIDENTS = [
+    { kind: 'heater', where: 'H-1101 radiant tubes', test: (S) => S.p.skinMax >= 600 || S.p.COT >= 440, x: -0.5, y: 0.2, z: 0.8, fire: 900 },
+    { kind: 'overhead', where: 'T-1101 overhead / D-1103', test: (S) => S.p.Ptop >= 4.6 || S.p.P1103 >= 4.3, x: 21.8, y: 5.0, z: -0.2, fire: 700 },
+    { kind: 'stabilizer', where: 'T-1107 stabilizer', test: (S) => (S.p.Pst || 0) >= 12.5 || (S.p.P1104 || 0) >= 12.0, x: 31.0, y: 12.0, z: -6.0, fire: 700 },
+    { kind: 'desalter', where: 'A-1101 desalters', test: (S) => (S.p.Pd || 0) >= 16.0, x: -21.5, y: 2.2, z: 5.1, fire: 600 },
+  ];
+  function checkIncidents(S) {
+    S.incidents = S.incidents || [];
+    for (const inc of INCIDENTS) {
+      let hit = false;
+      try { hit = inc.test(S); } catch { hit = false; }
+      if (!hit || S.incidents.some((i) => i.kind === inc.kind && S.t < i.until)) continue;
+      S.incidentSeq = (S.incidentSeq || 0) + 1;
+      S.incidents.push({ id: S.incidentSeq, kind: inc.kind, where: inc.where, x: inc.x, y: inc.y, z: inc.z, t: S.t, until: S.t + inc.fire });
+      if (S.incidents.length > 6) S.incidents.shift();
+      CDU.log(S, 'SIS', `LOSS OF CONTAINMENT — EXPLOSION and FIRE at ${inc.where}`);
+      CDU.alert(S, 'sis', 'FIRE', `EXPLOSION / FIRE — ${inc.where}`, 'Loss of containment. Emergency shutdown UX-007 initiated, unit depressurising to the flare. Evacuate the area, account for all personnel.');
+      if (!S.sis.esd) CDU.exec(S, { type: 'esd', on: true, src: 'SIS (fire)' });
+      CDU.flareBurst(S, 90);   // emergency depressurisation → heavy flaring
+    }
+  }
+
   // Plant owner (solo / host): broken line-up trips a running P-6001; spare start swaps duty
   let lastFailP = false;
   setInterval(() => {
     const rt = CDU.rt;
     const S = rt.S;
     if (!S || rt.remote || !rt.leader || S.frozen) return;
+    checkIncidents(S);
     const f = ensureFv(S);
     if (!lastFailP && S.fail.p6001Trip) f.tripped = f.duty;
     if (lastFailP && !S.fail.p6001Trip && S.eq.P6001 && f.duty === f.tripped) {
@@ -234,6 +260,10 @@ export async function createCduBridge() {
       lpSteamBar: p.lpP,
       fv,
       lineupMissing: lineupMissing(S),
+      flareLevel: CDU.flareLevel ? CDU.flareLevel(S) : '',
+      flareSteamCap: CDU.flareSteamCap ? CDU.flareSteamCap(S) : 30,
+      flareSmoking: CDU.flareSmoking ? CDU.flareSmoking(S) : false,
+      incidents: (S.incidents || []).map((i) => ({ ...i, age: S.t - i.t, active: S.t < i.until })),
     };
   }
 
@@ -244,12 +274,19 @@ export async function createCduBridge() {
     out.push({ value: 'startup:BACH HO', label: 'Start-up from cold (Bach Ho)' });
     out.push({ value: 'shutdown:BACH HO', label: 'Controlled shutdown (Bach Ho)' });
     for (const ex of CDU.EXERCISES) out.push({ value: `exercise:${ex.id}`, label: `Drill: ${ex.title}` });
+    out.push({ value: 'runaway:heater', label: 'Drill: Heater runaway — SIS bypassed (explosion risk)' });
     return out;
   }
 
   function startSession(value) {
     const [kind, arg] = String(value).split(/:(.*)/s);
     if (kind === 'exercise') CDU.cmd({ type: 'exercise', id: arg });
+    else if (kind === 'runaway') {
+      // Steady unit, SIS bypassed, then the charge pumps trip while the burners keep firing
+      CDU.cmd({ type: 'session', mode: 'steady', grade: 'BACH HO' });
+      CDU.cmd({ type: 'sisBypass', on: true });
+      CDU.cmd({ type: 'schedFail', name: 'p6001Trip', delay: 45 });
+    }
     else if (kind === 'steady' || kind === 'startup' || kind === 'shutdown') CDU.cmd({ type: 'session', mode: kind, grade: arg });
   }
 
@@ -257,6 +294,7 @@ export async function createCduBridge() {
     const S = CDU.rt.S;
     if (!S) return '';
     if (S.exercise) return `exercise:${S.exercise.id}`;
+    if (S.sis && S.sis.bypass && S.sched && S.sched.some((x) => x.fail === 'p6001Trip')) return 'runaway:heater';
     const mode = S.session?.mode || 'steady';
     if (mode === 'startup' || mode === 'shutdown') return `${mode}:BACH HO`;
     return `steady:${S.grade || 'BACH HO'}`;

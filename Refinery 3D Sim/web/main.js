@@ -240,6 +240,94 @@ function playPumpSound(starting, loudness = 1) {
   whine.stop(t0 + dur + 0.05);
 }
 
+// ---- Fire, explosion and flare sounds (follow the DCS: incidents and flare load) ----
+let noiseBuf = null;
+function getNoise(ctx) {
+  if (noiseBuf) return noiseBuf;
+  const len = ctx.sampleRate * 2;
+  noiseBuf = ctx.createBuffer(1, len, ctx.sampleRate);
+  const d = noiseBuf.getChannelData(0);
+  let last = 0;
+  for (let i = 0; i < len; i++) { last = (last + 0.04 * (Math.random() * 2 - 1)) / 1.04; d[i] = last * 3.5; }   // brown-ish noise
+  return noiseBuf;
+}
+function loopNoise(ctx, type, freq, q) {
+  const src = ctx.createBufferSource();
+  src.buffer = getNoise(ctx);
+  src.loop = true;
+  const f = ctx.createBiquadFilter();
+  f.type = type;
+  f.frequency.value = freq;
+  if (q) f.Q.value = q;
+  const g = ctx.createGain();
+  g.gain.value = 0;
+  src.connect(f).connect(g).connect(ctx.destination);
+  src.start();
+  return { g, f };
+}
+function playExplosion(dist) {
+  const ctx = ensureAudio();
+  if (!ctx) return;
+  const vol = Math.max(0.18, 1 - dist / 160);
+  const delay = Math.min(0.5, dist / 343);                 // sound travels ~343 m/s
+  const t0 = ctx.currentTime + 0.02 + delay;
+  const src = ctx.createBufferSource();
+  src.buffer = getNoise(ctx);
+  const lp = ctx.createBiquadFilter();
+  lp.type = 'lowpass';
+  lp.frequency.setValueAtTime(2400, t0);
+  lp.frequency.exponentialRampToValueAtTime(140, t0 + 2.8);
+  const g = ctx.createGain();
+  g.gain.setValueAtTime(0.0001, t0);
+  g.gain.exponentialRampToValueAtTime(1.4 * vol, t0 + 0.03);
+  g.gain.exponentialRampToValueAtTime(0.0001, t0 + 4.2);
+  src.connect(lp).connect(g).connect(ctx.destination);
+  src.start(t0);
+  src.stop(t0 + 4.3);
+  const thump = ctx.createOscillator();
+  thump.type = 'sine';
+  thump.frequency.setValueAtTime(90, t0);
+  thump.frequency.exponentialRampToValueAtTime(28, t0 + 1.2);
+  const tg = ctx.createGain();
+  tg.gain.setValueAtTime(0.0001, t0);
+  tg.gain.exponentialRampToValueAtTime(0.9 * vol, t0 + 0.02);
+  tg.gain.exponentialRampToValueAtTime(0.0001, t0 + 1.6);
+  thump.connect(tg).connect(ctx.destination);
+  thump.start(t0);
+  thump.stop(t0 + 1.7);
+}
+let fireSnd = null;
+let flareSnd = null;
+const FLARE_GAIN = { 'PILOT ONLY': 0.0, 'SMALL FLARE': 0.05, FLARING: 0.14, 'HEAVY FLARING': 0.32, 'MAJOR FLARING': 0.6 };
+function updateHazardSounds(v) {
+  if (!audioCtx || audioCtx.state !== 'running' || !sceneCtrl || !v) return;
+  if (!fireSnd) {
+    fireSnd = { roar: loopNoise(audioCtx, 'lowpass', 520), crackle: loopNoise(audioCtx, 'bandpass', 2600, 1.4) };
+    flareSnd = { roar: loopNoise(audioCtx, 'bandpass', 380, 0.7), jet: loopNoise(audioCtx, 'bandpass', 1500, 2.0) };
+  }
+  const cam = sceneCtrl.getCameraPosition();
+  const ep = sceneCtrl.getEngineerPosition();
+  const near = (p) => Math.min(Math.hypot(p.x - ep.x, p.z - ep.z), Math.hypot(p.x - cam.x, p.z - cam.z));
+  let fire = 0;
+  for (const f of sceneCtrl.getFireSources()) fire = Math.max(fire, Math.min(1, f.level) * Math.max(0, 1 - near(f) / 90));
+  const now = audioCtx.currentTime;
+  fireSnd.roar.g.gain.setTargetAtTime(0.55 * fire, now, 0.25);
+  fireSnd.crackle.g.gain.setTargetAtTime(0.12 * fire * (0.6 + 0.4 * Math.random()), now, 0.05);
+  const tip = sceneCtrl.getFlareTip();
+  const dFlare = near(tip);
+  const lvl = FLARE_GAIN[v.flareLevel] ?? 0;
+  const atten = Math.max(0.12, 1 - dFlare / 130);
+  flareSnd.roar.g.gain.setTargetAtTime(lvl * atten * (v.flareSmoking ? 1.15 : 1), now, 0.4);
+  flareSnd.jet.g.gain.setTargetAtTime((v.flareSmoking ? 0.02 : 0.08) * lvl * atten, now, 0.4);   // steam-assist hiss
+  for (const ex of sceneCtrl.consumeExplosions()) {
+    const d = near(ex);
+    playExplosion(d);
+    const field = sceneCtrl.getFieldState?.();
+    if (field && d < 70) field.shakeUntil = performance.now() / 1000 + 0.34 + 0.5 * (1 - d / 70);
+    fieldToast(`💥 EXPLOSION — ${ex.where}. Evacuate upwind, account for all crew.`);
+  }
+}
+
 let pumpHum = null;
 function updatePumpHum() {
   if (!audioCtx || audioCtx.state !== 'running' || !sceneCtrl) return;
@@ -1349,6 +1437,7 @@ function animate(now) {
     }
   }
   updatePumpHum();
+  updateHazardSounds(v);
   adaptQuality(dtReal);
 
   if (!sceneCtrl) return;

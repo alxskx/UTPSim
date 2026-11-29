@@ -669,6 +669,11 @@ CDU.relief = function (S, dt) {
   p.koLvl = clamp(lag(p.koLvl == null ? 10 : p.koLvl, 10 + Math.min(load + p.flareCtl, 80) * 0.6, 900, dt), 0, 100);
 };
 CDU.flareBurst = function (S, tph) { S.p.fb = Math.min(120, (S.p.fb || 0) + tph); };
+// GAME EMBED: smokeless flare steam comes from the LP header (≈30 t/h smokeless at 3.5 kg/cm²g)
+CDU.flareSteamCap = (S) => 30 * Math.max(0, Math.min(1.2, ((S.p.lpP || 0) - 1.0) / 2.5));
+CDU.flareSmoking = (S) => (S.p.flare || 0) > CDU.flareSteamCap(S) + 0.6;
+CDU.flareLevel = (S) => { const L = S.p.flare || 0; return L > 60 ? 'MAJOR FLARING' : L > 20 ? 'HEAVY FLARING' : L > 5 ? 'FLARING' : L > 1 ? 'SMALL FLARE' : 'PILOT ONLY'; };
+CDU.activeIncidents = (S) => (S.incidents || []).filter((i) => S.t < i.until);
 CDU.alert = function (S, kind, tag, title, msg) {
   S.alerts = S.alerts || []; S.alertSeq = (S.alertSeq || 0) + 1;
   S.alerts.unshift({ id: S.alertSeq, t: S.t, kind, tag, title, msg, closed: false });

@@ -55,7 +55,7 @@ UI.page({
     const core = document.createElementNS(NSV, 'path'); core.setAttribute('class', 'flame'); fg.appendChild(core);
     const smoke = [0, 1, 2].map(() => { const c = document.createElementNS(NSV, 'circle'); c.setAttribute('fill', '#7d7f82'); c.setAttribute('opacity', 0); fg.appendChild(c); return c; });
     UI.bind(fg, (S) => {
-      const L = S.p.flare || 0.5, big = L > 30, hgt = 14 + Math.min(71, 12 * Math.sqrt(L)), w = 6 + Math.min(28, 3 * Math.sqrt(L));
+      const L = S.p.flare || 0.5, big = CDU.flareSmoking ? CDU.flareSmoking(S) : L > 30, hgt = 14 + Math.min(71, 12 * Math.sqrt(L)), w = 6 + Math.min(28, 3 * Math.sqrt(L));
       flame.setAttribute('d', `M${961 - w},120 Q${961 - w * 1.3},${120 - hgt * 0.5} 961,${120 - hgt} Q${961 + w * 1.3},${120 - hgt * 0.5} ${961 + w},120 Z`);
       flame.setAttribute('fill', L > 60 ? '#ff3d00' : L > 10 ? '#ff6a00' : L > 2 ? '#ff8f1a' : '#ffb020'); flame.setAttribute('opacity', 0.92);
       core.setAttribute('d', `M${961 - w * 0.45},120 Q961,${120 - hgt * 0.55} ${961 + w * 0.45},120 Z`); core.setAttribute('fill', '#ffe680');
@@ -66,7 +66,8 @@ UI.page({
     d.ind(1010, 160, 'Relief load (PSVs)', S => S.p.flareRelief || 0, 't/h', 1, 170);
     d.ind(1010, 200, 'Control vents (PV-064C/068C)', S => S.p.flareCtl || 0, 't/h', 1, 170);
     d.ind(1010, 240, 'LI-901 KO drum level', S => S.p.koLvl == null ? 10 : S.p.koLvl, '%', 0, 170, 'D-901');
-    d.ind(1010, 280, 'Flare status', S => { const L = S.p.flare || 0; return L > 60 ? 'MAJOR FLARING' : L > 20 ? 'HEAVY FLARING' : L > 5 ? 'FLARING' : L > 1 ? 'SMALL FLARE' : 'PILOT ONLY'; }, '', 0, 170, 'FL-901');
+    d.ind(1010, 320, 'Smokeless steam capacity', S => CDU.flareSteamCap ? CDU.flareSteamCap(S) : 30, 't/h', 1, 170);
+    d.ind(1010, 280, 'Flare status', S => (CDU.flareLevel ? CDU.flareLevel(S) : 'FLARING') + (CDU.flareSmoking && CDU.flareSmoking(S) ? ' · SMOKING' : ''), '', 0, 170, 'FL-901');
     d.ind(700, 210, 'Load / capacity', S => (S.p.flare || 0) / (S.p.flareCap || 250) * 100, '%', 0, 105);
     d.dyn(700, 262, S => { const n = S.psv ? Object.values(S.psv).reduce((s, x) => s + (x.n || 0), 0) : 0; return 'PSV lifts this session: ' + n + ' (PSV-005 relieves into T-1101, not to flare)'; }, 'lbl s');
     // ---- utility headers (display)

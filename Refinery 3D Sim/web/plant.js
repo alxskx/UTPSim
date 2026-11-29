@@ -2521,6 +2521,120 @@ export function buildPlant(scene) {
   // Per-frame animation driven by the simulation state
   // =========================================================================
   let lcdAccum = 0;
+  // =========================================================================
+  // FIRE / EXPLOSION / FLARE SMOKE effects (driven by S.incidents and the flare load)
+  // =========================================================================
+  const fxRoot = new THREE.Group();
+  scene.add(fxRoot);
+  const flameGeo = new THREE.ConeGeometry(0.55, 2.2, 8, 1, true);
+  const puffGeo = new THREE.SphereGeometry(1, 10, 8);
+  const flameMats = ['#c2410c', '#ea580c', '#b91c1c', '#f59e0b'].map((c, i) => new THREE.MeshBasicMaterial({
+    color: c, transparent: true, opacity: i === 3 ? 0.35 : 0.5, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide,
+  }));
+  const fires = new Map();          // incident id -> fire fx
+  const explosionEvents = [];       // consumed by the sound system
+  function makeFire(inc) {
+    const g = new THREE.Group();
+    g.position.set(inc.x, inc.y, inc.z);
+    const flames = [];
+    for (let i = 0; i < 26; i++) {
+      const m = new THREE.Mesh(flameGeo, flameMats[i % flameMats.length]);
+      const a = Math.random() * Math.PI * 2;
+      const r = Math.random() * 3.2;
+      flames.push({ m, ox: Math.cos(a) * r, oz: Math.sin(a) * r, ph: Math.random() * 10, s: 0.7 + Math.random() * 1.1 });
+      g.add(m);
+    }
+    const smoke = [];
+    for (let i = 0; i < 34; i++) {
+      const mat = new THREE.MeshStandardMaterial({ color: '#16130f', transparent: true, opacity: 0, roughness: 1, depthWrite: false });
+      const m = new THREE.Mesh(puffGeo, mat);
+      smoke.push({ m, t: i / 34, ox: (Math.random() - 0.5) * 3, oz: (Math.random() - 0.5) * 3 });
+      g.add(m);
+    }
+    const light = new THREE.PointLight('#ff6a1a', 0, 45);
+    light.position.y = 2;
+    g.add(light);
+    // explosion: fireball + shock ring + flash
+    const ball = new THREE.Mesh(new THREE.SphereGeometry(1, 20, 14), new THREE.MeshBasicMaterial({ color: '#ffcf6b', transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false }));
+    const ring = new THREE.Mesh(new THREE.TorusGeometry(1, 0.25, 8, 40), new THREE.MeshBasicMaterial({ color: '#fff1c4', transparent: true, opacity: 0, depthWrite: false }));
+    ring.rotation.x = Math.PI / 2;
+    ring.position.y = -inc.y + 0.3;
+    g.add(ball, ring);
+    fxRoot.add(g);
+    return { g, flames, smoke, light, ball, ring, boomAt: null, kind: inc.kind };
+  }
+  // Flare smoke (black when the load exceeds the smokeless-steam capacity)
+  const flareSmoke = [];
+  for (let i = 0; i < 22; i++) {
+    const mat = new THREE.MeshStandardMaterial({ color: '#121212', transparent: true, opacity: 0, roughness: 1, depthWrite: false });
+    const m = new THREE.Mesh(puffGeo, mat);
+    flareSmoke.push({ m, t: i / 22 });
+    fxRoot.add(m);
+  }
+  const FLARE_TIP = V(-48, 31.5, -38.5);
+
+  function updateFx(v, dt, elapsed) {
+    const live = new Set();
+    for (const inc of v.incidents || []) {
+      // keep smouldering for 90 s of simulation after the fire is out
+      if (inc.age > (inc.until - inc.t) + 90) continue;
+      live.add(inc.id);
+      let f = fires.get(inc.id);
+      if (!f) {
+        f = makeFire(inc);
+        fires.set(inc.id, f);
+        if (inc.age < 25) { f.boomAt = elapsed; explosionEvents.push({ x: inc.x, y: inc.y, z: inc.z, kind: inc.kind, where: inc.where }); }
+      }
+      const burning = inc.active;
+      const fade = burning ? Math.min(1, inc.age / 4 + 0.35) : Math.max(0, 1 - (inc.age - (inc.until - inc.t)) / 20);
+      for (const fl of f.flames) {
+        const k = 0.75 + 0.35 * Math.sin(elapsed * 9 + fl.ph) + 0.15 * Math.sin(elapsed * 23 + fl.ph * 3);
+        const h = fl.s * k * fade * (f.kind === 'heater' ? 2.8 : 3.2) * (1.15 - Math.hypot(fl.ox, fl.oz) / 6);
+        fl.m.visible = h > 0.05;
+        fl.m.scale.set(fl.s * fade, Math.max(0.01, h), fl.s * fade);
+        fl.m.position.set(fl.ox + Math.sin(elapsed * 3 + fl.ph) * 0.2, h * 1.1, fl.oz);
+      }
+      f.light.intensity = fade * (14 + 6 * Math.sin(elapsed * 17));
+      const smokeAmt = burning ? 1 : Math.max(0.25, fade);
+      for (const pf of f.smoke) {
+        pf.t = (pf.t + dt * 0.055) % 1;
+        const t = pf.t;
+        pf.m.position.set(pf.ox + t * 7 + Math.sin(t * 5 + pf.ox) * 1.5, 3 + t * 26, pf.oz + t * 3);
+        pf.m.scale.setScalar(1.2 + t * 5.5);
+        pf.m.material.opacity = 0.62 * smokeAmt * Math.sin(Math.PI * Math.min(1, t * 1.15));
+      }
+      // explosion animation (real time, first 1.6 s after it was first seen)
+      if (f.boomAt != null) {
+        const a = elapsed - f.boomAt;
+        if (a < 1.6) {
+          const r = 1 + a * 14;
+          f.ball.scale.setScalar(Math.min(r, 11));
+          f.ball.material.opacity = Math.max(0, 0.95 - a * 0.9);
+          f.ring.scale.setScalar(1 + a * 28);
+          f.ring.material.opacity = Math.max(0, 0.7 - a * 0.6);
+          f.light.intensity += Math.max(0, 60 * (1 - a / 0.8));
+        } else {
+          f.ball.material.opacity = 0;
+          f.ring.material.opacity = 0;
+          f.boomAt = null;
+        }
+      }
+    }
+    for (const [id, f] of fires) {
+      if (!live.has(id)) { fxRoot.remove(f.g); fires.delete(id); }
+    }
+    // flare smoke
+    const smoking = !!v.flareSmoking;
+    const excess = smoking ? Math.min(1, ((v.flare || 0) - (v.flareSteamCap || 0)) / 40 + 0.35) : 0;
+    for (const pf of flareSmoke) {
+      pf.t = (pf.t + dt * 0.07) % 1;
+      const t = pf.t;
+      pf.m.position.set(FLARE_TIP.x + t * 10, FLARE_TIP.y + 2 + t * 18, FLARE_TIP.z + Math.sin(t * 4 + pf.t) * 1.2);
+      pf.m.scale.setScalar(0.8 + t * 4.5);
+      pf.m.material.opacity = 0.7 * excess * Math.sin(Math.PI * Math.min(1, t * 1.1));
+    }
+  }
+
   /**
    * @param {object} v view from cdubridge.view(): live CDU values mapped for the 3D plant
    */
@@ -2603,8 +2717,10 @@ export function buildPlant(scene) {
     dyn.sgFill.position.y = 5.3 + 0.75 * drumFrac;
     dyn.sgFillMat.color.set(v.drumLevel > 80 || v.drumLevel < 15 ? '#f59e0b' : '#38bdf8');
 
-    // Flare FL-901 (pilot ~0.5 t/h)
-    const flareScale = THREE.MathUtils.clamp(0.45 + Math.log1p(v.flare) * 0.75, 0.4, 3.8);
+    updateFx(v, dt, elapsed);
+    // Flare FL-901 (pilot ~0.5 t/h): smoky flames are lazier and redder, steam-assisted ones brighter
+    const flareScale = THREE.MathUtils.clamp(0.45 + Math.log1p(v.flare) * 0.85, 0.4, 4.6);
+    dyn.flareTip.children[0].material.color.set(v.flareSmoking ? '#ff4a12' : '#ff7a1a');
     const flicker = 0.9 + 0.16 * Math.sin(elapsed * 23) + 0.1 * Math.cos(elapsed * 37);
     dyn.flareTip.scale.set(0.7 + flareScale * 0.35, flareScale * flicker, 0.7 + flareScale * 0.35);
     dyn.flareLight.intensity = 2.0 + flareScale * 4.5 * flicker;
@@ -2667,6 +2783,9 @@ export function buildPlant(scene) {
       return handle.lever.position;
     },
     getPumpPositions,
+    consumeExplosions: () => explosionEvents.splice(0, explosionEvents.length),
+    getFireSources: () => [...fires.values()].map((f) => ({ x: f.g.position.x, y: f.g.position.y, z: f.g.position.z, level: f.light.intensity / 20 })),
+    flareTip: FLARE_TIP,
     fieldValves: Object.fromEntries(Object.entries(fieldValves).map(([k, f]) => [k, { label: f.label, tag: f.tag }])),
     bounds: { minX: -61, maxX: 65, minZ: -45, maxZ: 41 },
   };
