@@ -93,6 +93,16 @@ export const EQUIPMENT_META = Object.freeze({
     role: '32-tray stabilizer at 7.9 kg/cm²g: HP-steam reboiler E-1121, overhead condenser E-1122, reflux drum D-1104, reflux pump P-1114 and LPG pump P-1115.',
     tags: ['TIC-060', 'PIC-068', 'LIC-047', 'LIC-042', 'FQIC-037'], dcsPage: 'overhead', alarmTags: ['TIC-060', 'PIC-068', 'LIC-047', 'LIC-042', 'P-1114', 'PSV-237'],
   },
+  'T-1105': {
+    id: 'T-1105', name: 'Vacuum Dryers T-1105 (LGO) / T-1106 (HGO) + A-1102',
+    role: 'LGO and HGO dried under vacuum (−0.9 kg/cm²g, PIC-049) by the A-1102 MP-steam ejector package before rundown.',
+    tags: ['PIC-049', 'LIC-019', 'LIC-022', 'A-1102'], dcsPage: 'rundown', alarmTags: ['PIC-049', 'LIC-019', 'LIC-022'],
+  },
+  'E-1114': {
+    id: 'E-1114', name: 'Kerosene Coolers (E-1114 / E-1115)',
+    role: 'Cool the kerosene product to the KTU / storage.',
+    tags: ['KERO'], dcsPage: 'rundown', alarmTags: [],
+  },
   'FL-901': {
     id: 'FL-901', name: 'Flare Stack (FL-901) & KO Drum (D-901)',
     role: 'Elevated flare. Receives PSV reliefs and off gas from PIC-064 / PIC-068. Flame size follows the flare load.',

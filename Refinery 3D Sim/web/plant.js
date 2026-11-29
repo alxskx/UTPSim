@@ -563,7 +563,7 @@ export function buildPlant(scene) {
 
   // Floodlight poles
   const lights = new THREE.Group();
-  const poles = [[-45, 14], [-20, 14], [5, 14], [30, 14], [52, 14], [-30, -11.5], [0, -11.5], [25, -11.5], [45, -20], [25, 24.5], [-33, 24.5], [-46, -27]];
+  const poles = [[-45, 14], [-20, 14], [5, 14], [30, 14], [52, 14], [-30, -11.5], [0, -11.5], [25, -11.5], [45, -20], [25, 24.5], [-36.8, 24.4], [-46, -27]];
   poles.forEach(([px, pz], poleIdx) => {
     cyl(lights, 0.12, 11, M.struct, px, 5.5, pz, 'y', 8, 0.08);
     addCircle(px, pz, 0.16);
@@ -1995,6 +1995,36 @@ export function buildPlant(scene) {
   pipe([[31.4, 0.9, 4.0], [31.4, 5.8, 4.0], [33.0, 5.8, 4.0], [33.0, 5.8, -12.0]], 0.1, { label: 'LPG TO STORAGE', style: 'gas', maxLabels: 2 });
   finishEquip(stbGroup, 'T-1107', V(TX, 22.5, TZ));
   proximity.push({ id: 'T-1107', pos: V(TX - 1.6, 0, TZ + 2.2), radius: 3.0 });
+
+  // =========================================================================
+  // 500 RUNDOWN: kero coolers E-1114/E-1115, LGO/HGO vacuum dryers T-1105/T-1106, A-1102 ejectors
+  // =========================================================================
+  const rdGroup = new THREE.Group();
+  shellTube(rdGroup, 16.6, 20.6, 1.0, 8.0, 0.38);
+  shellTube(rdGroup, 16.6, 20.6, 2.0, 8.0, 0.38);
+  for (const sx of [17.6, 19.8]) box(rdGroup, 0.3, 0.62, 0.9, M.concrete, sx, 0.31, 8.0);
+  tagPlate(rdGroup, 'E-1114 / E-1115 KERO COOLERS', 18.6, 2.65, 8.0, 0, 2.4, 0.3).rotation.x = -Math.PI / 2;
+  addCollider(16.2, 21.0, 7.55, 8.45, 0, 2.5);
+  for (const [dx, tag] of [[23.4, 'T-1105 LGO DRYER'], [25.4, 'T-1106 HGO DRYER']]) {
+    cyl(rdGroup, 0.7, 5.2, M.cladding, dx, 3.1, 7.6, 'y', 22);
+    const tp = sphere(rdGroup, 0.7, M.cladding, dx, 5.7, 7.6, 18);
+    tp.scale.y = 0.5;
+    for (const lz of [-0.5, 0.5]) for (const lx of [-0.5, 0.5]) box(rdGroup, 0.12, 0.9, 0.12, M.struct, dx + lx, 0.45, 7.6 + lz);
+    tagPlate(rdGroup, tag, dx, 2.2, 8.32, 0, 1.3, 0.24);
+    addCircle(dx, 7.6, 0.75, 0, 6.2);
+  }
+  // A-1102 ejector package: two ejector stages, inter-condenser and hotwell on a skid
+  box(rdGroup, 2.6, 0.25, 1.6, M.struct, 27.6, 0.12, 8.1);
+  box(rdGroup, 1.4, 0.8, 0.9, M.steel, 27.6, 0.65, 8.1);
+  shellTube(rdGroup, 26.6, 28.6, 1.7, 8.1, 0.28);
+  for (const ez of [7.75, 8.45]) seg(rdGroup, [26.7, 2.4, ez], [28.4, 2.9, ez], 0.07, M.steel, 10);
+  tagPlate(rdGroup, 'A-1102 EJECTORS', 27.6, 1.0, 8.56, 0, 1.2, 0.22);
+  addCollider(26.25, 28.95, 7.25, 8.95, 0, 3.1);
+  pipe([[23.4, 5.9, 7.6], [23.4, 6.4, 7.6], [27.0, 6.4, 7.6], [27.0, 2.9, 7.6]], 0.09, { flanges: false, noSupports: true });
+  pipe([[25.4, 5.9, 7.6], [25.4, 6.4, 7.6]], 0.09, { flanges: false, noSupports: true });
+  finishEquip(rdGroup, 'T-1105', V(25.4, 7.6, 7.6));
+  proximity.push({ id: 'T-1105', pos: V(24.4, 0, 9.6), radius: 3.2 });
+  labelAnchors['E-1114'] = V(18.6, 3.4, 8.0);
 
   // =========================================================================
   // FL-101 FLARE + V-901 KNOCK-OUT DRUM
