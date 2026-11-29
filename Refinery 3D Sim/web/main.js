@@ -1168,6 +1168,14 @@ function updateProximityPrompt() {
       ? `${lbl} · ${status} ${p}% · [E] ${open ? 'CLOSE' : 'OPEN'} valve`
       : `${lbl} · ${status} ${p}% · field operators / engineers operate valves`;
     action = fieldAllowed() ? `valve:${near.id}` : '';
+  } else if (near.kind === 'local_lcs') {
+    // local station + discharge pressure gauge: reflects the real line-up (dead-head / no suction)
+    const running = !!s.eq[near.eq];
+    const fvp = (k) => v?.fv?.pct?.[`${near.eq}${k}`] ?? 100;
+    const pi = !running ? 0.8 : fvp('S') < 50 ? 0.3 : fvp('D') < 50 ? 14.6 : 7.2 + 0.3 * Math.sin(performance.now() / 700);
+    const why = running && fvp('S') < 50 ? ' · CAVITATING (suction shut)' : running && fvp('D') < 50 ? ' · DEAD-HEADED (discharge shut)' : '';
+    text = `${near.tag} local station · ${running ? 'RUNNING' : 'STOPPED'} · PI discharge ${fmt(pi, 1)} kg/cm²g${why} · ${fieldAllowed() ? `[E] ${running ? 'STOP' : 'START'}` : 'field crew only'}`;
+    action = fieldAllowed() ? `llcs:${near.eq}` : '';
   } else if (near.kind === 'pump_lcs') {
     const running = v?.pumps[near.pump];
     text = `P-6001${near.pump} local station · ${running ? 'RUNNING' : v?.dutyUnit === near.pump ? 'STOPPED (duty)' : 'STANDBY'} · ${fieldAllowed() ? `[E] ${running ? 'STOP' : 'START'}` : 'field crew only'}`;
@@ -1252,6 +1260,13 @@ function triggerProximityAction() {
     sceneCtrl.playInteraction('valve', target);
     bridge.setValve(arg, !open);
     fieldToast(`${bridge.valveLabel(arg)} ${open ? 'closing' : 'opening'}…`);
+  }
+  else if (kind === 'llcs' && s) {
+    if (!fieldAllowed()) { fieldToast('Local stations are operated by the field crew.'); return; }
+    const running = !!s.eq[arg];
+    const tag = CDU.EQ[arg]?.tag || arg;
+    sceneCtrl.playInteraction('button', target);
+    fieldCmd({ type: 'motor', eq: arg, on: !running }, `${tag} local ${running ? 'STOP' : 'START'}`);
   }
   else if (kind === 'lcs' && s) {
     const v = bridge.view();

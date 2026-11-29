@@ -1190,7 +1190,7 @@ export function createRefineryScene(
       if (!onGround) continue;
       const dist = Math.hypot(ep.x - item.pos.x, ep.z - item.pos.z);
       if (dist > item.radius) continue;
-      const bonus = item.kind === 'pump_lcs' ? 20 : item.kind === 'valve' ? 15 : item.kind === 'instrument' ? 10 : 0;
+      const bonus = item.kind === 'pump_lcs' || item.kind === 'local_lcs' ? 20 : item.kind === 'valve' ? 15 : item.kind === 'instrument' ? 10 : 0;
       consider(item, dist, dist - bonus);
     }
     for (const room of enterableRooms) {

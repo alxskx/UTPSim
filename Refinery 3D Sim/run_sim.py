@@ -183,6 +183,21 @@ def _allows_cdu_action(player: dict, command: object) -> bool:
         return pose["y"] <= 0.55 and 36.3 <= pose["x"] <= 45.7 and 25.3 <= pose["z"] <= 32.7
     if kind in ("fieldValve", "motor") and isinstance(source, str) and source.startswith("FIELD"):
         return pose["z"] < GATE_Z and player["roleKey"] in ("field", "engineer", "hse")
+    # Crew procedure commands (task panel): who may do what, from anywhere on the radio
+    if kind == "game":
+        op, role = command.get("op"), player["roleKey"]
+        if op == "inspect":
+            return pose["z"] < GATE_Z and role in ("field", "engineer", "hse")
+        if op in ("report", "confirm"):
+            return role in ("field", "engineer", "hse")
+        if op in ("assign", "removeTask"):
+            return role in ("board", "engineer")
+        if op == "rec":
+            return role == "engineer"
+        return False
+    # The shared plant never stays frozen in co-op: any crew member may put it back to RUN
+    if kind == "freeze" and command.get("on") is False:
+        return True
     if (pose["y"] > 0.55 or not 18.3 <= pose["x"] <= 31.7 or not 25.3 <= pose["z"] <= 34.7
             or player.get("carry") or pose.get("seat") == "clinic-rest" or pose.get("vehicle", {}).get("driving")):
         return False

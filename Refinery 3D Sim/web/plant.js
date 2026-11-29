@@ -1555,6 +1555,12 @@ export function buildPlant(scene) {
   // Generic process pump: spins when its CDU motor (S.eq[eqKey]) is running
   // =========================================================================
   dyn.procPumps = [];
+  /** Local START/STOP station for a DCS pump (face towards +z by default); E at the stand point. */
+  function localStation(parent, x, z, rotY, eq, tag, stand) {
+    buildLCS(parent, x, z, rotY, tag);
+    addCollider(x - 0.2, x + 0.2, z - 0.2, z + 0.2, 0, 1.7);
+    proximity.push({ id: `LCS-${eq}`, kind: 'local_lcs', eq, tag, pos: V(stand[0], 0, stand[1]), target: V(x, 1.34, z), radius: 1.4 });
+  }
   function procPump(parent, { x, z, rotY = 0, s = 0.6, tag, eqKey }) {
     const pm = buildPump(parent, { x, z, rotY, s, tag });
     const half = 2.2 * s;
@@ -1708,6 +1714,7 @@ export function buildPlant(scene) {
   // P-1101A block valves sit on the desalted-crude suction and the "to hot train" riser (below)
   gateValve(pipeGroup, [-16.8, 0.73, 6.15], V(0, 0, -1), V(0, 1, 0), 0.15, { id: 'P1101S', tag: 'HV-1101S', label: 'P-1101A suction', stand: [-17.05, 4.35] });
   gateValve(pipeGroup, [-16.0, 2.2, 5.2], V(0, 1, 0), V(0, 0, -1), 0.15, { id: 'P1101D', tag: 'HV-1101D', label: 'P-1101A discharge', stand: [-16.0, 4.3] });
+  localStation(dsGroup, -14.2, 4.1, Math.PI, 'P1101', 'P-1101A', [-14.2, 3.5]);
   // P-1101B: suction tee off the desalted-crude line, discharge into the A riser
   {
     const s = p1101b.suction, d = p1101b.discharge;
@@ -1724,6 +1731,7 @@ export function buildPlant(scene) {
     gateValve(pipeGroup, [-12.62, s.y, pz], V(-1, 0, 0), V(0, 1, 0), 0.08, { id: `${key}S`, tag: `HV-${ptag.slice(2)}S`, label: `${ptag} suction`, stand: [-12.6, pz + dzOut * 1.25] });
     pipe([[d.x, d.y, pz], [d.x, 1.9, pz], [d.x, 1.9, pz + dzOut], [d.x, -0.05, pz + dzOut]], 0.07, { flanges: false, noSupports: true });
     gateValve(pipeGroup, [d.x, 1.45, pz], V(0, 1, 0), V(0, 0, Math.sign(dzOut)), 0.07, { id: `${key}D`, tag: `HV-${ptag.slice(2)}D`, label: `${ptag} discharge`, stand: [-11.3, pz + dzOut * 1.25] });
+    localStation(dsGroup, -9.85, pz, Math.PI / 2, key, ptag, [-9.3, pz]);
   }
   labelAnchors['P-1101'] = V(-13.3, 2.4, 6.2);
   finishEquip(dsGroup, 'D-1101', V(-21.5, 5.6, 5.1));
@@ -1992,6 +2000,7 @@ export function buildPlant(scene) {
       gateValve(pipeGroup, [px, 1.7, ZS], V(0, 1, 0), V(0, 0, 1), 0.08, fvS);
       checkValve(pipeGroup, [px, 1.5, pm.discharge.z], V(0, 1, 0), V(0, 0, 1), 0.07);
       gateValve(pipeGroup, [px, 2.05, pm.discharge.z], V(0, 1, 0), V(0, 0, 1), 0.07, fvD);
+      if (unit === 'A') localStation(alley, px - 1.05, -11.6, 0, key, `${tag}A`, [px - 1.05, -10.95]);
     }
     const [sa, sb] = pms.map((p) => p.suction);
     const [da, db] = pms.map((p) => p.discharge);
@@ -2048,6 +2057,7 @@ export function buildPlant(scene) {
     gateValve(pipeGroup, [37.0, s.y, -12.68], V(0, 0, 1), V(0, 1, 0), 0.08, { id: 'P1122S', tag: 'HV-1122S', label: 'P-1122 suction', stand: [36.4, -11.4] });
     pipe([d, [37.0, 2.0, d.z], [37.9, 2.0, d.z], [37.9, -0.05, d.z]], 0.07, { flanges: false, noSupports: true });
     gateValve(pipeGroup, [37.0, 1.55, d.z], V(0, 1, 0), V(0, 0, 1), 0.07, { id: 'P1122D', tag: 'HV-1122D', label: 'P-1122 discharge', stand: [37.6, -11.4] });
+    localStation(alley, 35.6, -11.6, 0, 'P1122', 'P-1122', [35.6, -10.95]);
   }
   finishEquip(alley, 'P-1102', V(9, 3.2, -14));
   proximity.push({ id: 'P-1102', pos: V(9, 0, -11.2), radius: 3.0 });
@@ -2195,6 +2205,7 @@ export function buildPlant(scene) {
   controlValve(pipeGroup, [26.15, 4.6, 1.8], V(1, 0, 0), V(0, 1, 0), 0.13, 'FV-032');
   gateValve(pipeGroup, [21.15, p102.suction.y, 1.8], V(1, 0, 0), V(0, 1, 0), 0.13, { id: 'P1110S', tag: 'HV-1110S', label: 'P-1110 suction', stand: [21.15, 3.1] });
   gateValve(pipeGroup, [pd.x, 2.35, 1.8], V(0, 1, 0), V(0, 0, 1), 0.13, { id: 'P1110D', tag: 'HV-1110D', label: 'P-1110 discharge', stand: [pd.x, 3.1] });
+  localStation(p102Group, 24.6, 2.9, 0, 'P1110', 'P-1110', [24.6, 3.55]);
 
   // Steam & condensate for reboiler, cooling water for E-104
   pipe([[49.5, 3.8, -6], [49.5, 7.0, -6], [49.5, 7.0, -13.9], [7.4, 7.0, -13.9], [7.4, 7.0, 3.2], [7.4, 1.95, 3.2], [8.0, 1.95, 3.2]], 0.18, { label: 'LP STEAM', style: 'steam', maxLabels: 4 });
@@ -2295,6 +2306,7 @@ export function buildPlant(scene) {
   for (const [pz, ptag, key, hz] of [[2.4, 'P-1114', 'P1114', 2.85], [4.0, 'P-1115', 'P1115', 4.45]]) {
     gateValve(pipeGroup, [30.7, 0.56, pz], V(1, 0, 0), V(0, 1, 0), 0.08, { id: `${key}S`, tag: `HV-${ptag.slice(2)}S`, label: `${ptag} suction`, stand: [29.75, pz - 0.45] });
     gateValve(pipeGroup, [31.38, 1.65, pz], V(0, 1, 0), V(-1, 0, 0), 0.08, { id: `${key}D`, tag: `HV-${ptag.slice(2)}D`, label: `${ptag} discharge`, stand: [29.75, hz] });
+    localStation(stbGroup, 33.65, pz, Math.PI / 2, key, ptag, [34.2, pz]);
   }
   pipe([[31.375, 1.0, 2.4], [31.375, 6.2, 2.4], [34.0, 6.2, 2.4], [34.0, 6.2, -6.0], [34.0, 19.0, -6.0], [TX + TR - 0.03, 19.0, -6.0]], 0.08,
     { label: 'STABILIZER REFLUX', style: 'hc', maxLabels: 1, noSupports: true });
