@@ -136,9 +136,9 @@ CDU.ackAlarm = function (S, id) {
 };
 
 /* ---------------- 2. LAB SAMPLING & HISTORY ---------------- */
-function takeSample(S, kind) {
+function takeSample(S, kind, requestId) {
   S.sampleNo++;
-  S.lab.unshift({ no: S.sampleNo, kind, t: S.t, due: S.t + 900, grade: S.target, props: Object.assign({}, S.p.lab), salt: S.p.salt, bsw: S.p.bsw, route: Object.assign({}, S.route) });
+  S.lab.unshift({ no: S.sampleNo, kind, requestId, t: S.t, due: S.t + 900, grade: S.target, props: Object.assign({}, S.p.lab), salt: S.p.salt, bsw: S.p.bsw, route: Object.assign({}, S.route) });
   if (S.lab.length > 40) S.lab.length = 40;
 }
 CDU.HV = {
@@ -282,7 +282,13 @@ CDU.exec = function (S, c) {
     case 'ack': CDU.ackAlarm(S, c.id || 'ALL'); if (c.id === 'ALL' || !c.id) L('Alarms acknowledged (all)'); break;
     case 'noise': S.noiseOn = !!c.on; L('Process noise / disturbances ' + (c.on ? 'ON' : 'OFF')); break;
     case 'alertClose': { for (const a of (S.alerts || [])) if (c.id === 'ALL' || a.id === c.id) { a.closed = true; if (c.ack) CDU.ackAlarm(S, 'ALL'); } return; }
-    case 'spot': takeSample(S, 'SPOT'); L('Spot samples taken (all products)'); break;
+    case 'spot': {
+      const requestId = typeof c.sampleRequest === 'string' && /^[0-9a-f]{32}$/i.test(c.sampleRequest) ? c.sampleRequest : undefined;
+      if (requestId && S.lab.some((sample) => sample.requestId === requestId)) break;
+      takeSample(S, 'SPOT', requestId);
+      L(`Spot sample #${S.sampleNo} taken (all products)`);
+      break;
+    }
     case 'level': { const v = c.v === 'hard' ? 'hard' : 'easy'; if (S.level === v) return; S.level = v; L('Difficulty set to ' + v.toUpperCase() + (v === 'hard' ? ' — recipe hints hidden' : ' — recipe hints shown')); if (S.proc && S.proc.complete == null && v === 'easy') S.proc.easyUsed = true; break; }
     // ---- instructor
     case 'fail': CDU.applyFail(S, c.name, c.on, 'INSTRUCTOR'); break;

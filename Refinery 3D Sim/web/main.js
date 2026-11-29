@@ -7,6 +7,7 @@
  */
 import { EQUIPMENT_META } from './equipment.js';
 import { createRefineryScene } from './scene.js';
+import { HEATER_DRILL, DRILL_STEPS } from './fieldwork.js';
 import { createCoopClient } from './coop.js';
 import { createCrewComms } from './crewchat.js';
 import { createCduBridge } from './cdubridge.js';
@@ -86,6 +87,67 @@ let lastAlertShown = 0;
 const profile = loadProfile();
 const isSolo = () => !coop.isConnected();
 const fieldAllowed = () => canDoField(profile.role, isSolo());
+const shiftMenu = $('shift-menu');
+const fieldNotice = $('field-notice');
+const fieldReport = $('field-report');
+const reducedMotionInput = $('reduced-motion');
+reducedMotionInput.checked = matchMedia('(prefers-reduced-motion: reduce)').matches;
+let drill = false;
+let shiftId = '';
+let workHold = '';
+let fieldEvents = [];
+let sampleRequest = null;
+let selectedSample = null;
+let lastBurnLabel = '';
+let reportKind = null;
+
+function newRequestId() {
+  return Array.from(crypto.getRandomValues(new Uint8Array(16)), (byte) => byte.toString(16).padStart(2, '0')).join('');
+}
+
+function logField(message) {
+  fieldEvents.push({ time: S()?.t ?? 0, message });
+  if (fieldEvents.length > 150) fieldEvents.shift();
+}
+
+function setShiftMenu(open) {
+  shiftMenu.classList.toggle('hidden', !open);
+  $('btn-more').setAttribute('aria-expanded', String(open));
+  if (open) sceneCtrl?.releaseMouseLook();
+  syncMovementLock();
+}
+
+function resetFieldRun() {
+  fieldEvents = [];
+  sampleRequest = null;
+  selectedSample = null;
+  lastBurnLabel = '';
+  sceneCtrl?.resetFieldState();
+  sceneCtrl?.resetEngineerPosition();
+}
+
+function startShift(value) {
+  resetFieldRun();
+  workHold = '';
+  drill = value === HEATER_DRILL;
+  shiftId = newRequestId();
+  bridge.startSession(drill ? 'steady:BACH HO' : value);
+  setShiftMenu(false);
+  if (drill) sceneCtrl?.setEngineerMode(true);
+  showBriefingModal();
+}
+
+function isHseOfficer() {
+  if (isSolo()) return profile.role === 'hse';
+  const session = coop.getSession();
+  return session?.players.some((p) => p.playerId === session.playerId && p.roleKey === 'hse');
+}
+
+function applyWorkHold(stopped, officer) {
+  if (Boolean(workHold) === stopped) return;
+  workHold = stopped ? officer : '';
+  logField(stopped ? `${officer} stopped H-1101 work` : `${officer} cleared H-1101 work`);
+}
 
 // ---------------------------------------------------------------------------
 // Audio: alarm horn, pump motor start/stop, running hum
@@ -231,31 +293,41 @@ let isCoopClient = false;
 let lastRosterKey = '';
 let lastStatusKey = '';
 const coop = createCoopClient({
-  getPose: () => sceneCtrl?.getEngineerPose() || { x: 4, z: 12, rotY: 3.14, moving: false },
+  getPose: () => {
+    const pose = sceneCtrl?.getEngineerPose() ?? { x: 4, z: 12, rotY: 3.14, moving: false };
+    const field = sceneCtrl?.getFieldState();
+    return { ...pose, health: field?.health ?? 100, harness: field?.harness ?? false, attached: Boolean(field?.attached) };
+  },
   getSimSnapshot: () => {
     const cdu = bridge.getHostState();
-    return cdu ? { cdu, worldHours } : null;
+    return cdu ? { cdu, worldHours, drill, shiftId, workHold } : null;
   },
   onStateSync: (snap) => {
     if (!snap) return;
     if (typeof snap.cdu === 'string') bridge.deliverState(snap.cdu);
     if (typeof snap.worldHours === 'number') worldHours = snap.worldHours;
+    if (typeof snap.shiftId === 'string' && shiftId !== snap.shiftId) {
+      resetFieldRun();
+      shiftId = snap.shiftId;
+    }
+    drill = snap.drill === true;
+    if (typeof snap.workHold === 'string') applyWorkHold(Boolean(snap.workHold), snap.workHold || 'HSE');
   },
   onRemotePlayers: (players, selfId) => {
     sceneCtrl?.syncRemotePlayers(players, selfId);
     comms?.onPlayers(players, selfId);
-    const rosterKey = (players || []).map((p) => `${p.playerId}|${p.name}|${p.role}|${p.isHost}`).join(',');
+    const rosterKey = (players || []).map((p) => `${p.playerId}|${p.name}|${p.role}|${p.isHost}|${p.pose?.health}|${p.pose?.harness}|${p.pose?.attached}`).join(',');
     if (rosterKey === lastRosterKey) return;
     lastRosterKey = rosterKey;
     bridge.setNames(Object.fromEntries((players || []).map((p) => [p.callsign, p.name])));
     coopRosterEl.innerHTML = (players || [])
-      .map((p) => `<span class="crew-chip"><i class="crew-dot" style="background:${escapeHtml(p.color)}"></i>${escapeHtml(p.callsign)} · ${escapeHtml(p.name)}${p.isHost ? ' ★' : ''}</span>`)
+      .map((p) => `<span class="crew-chip"><i class="crew-dot" style="background:${escapeHtml(p.color)}"></i>${escapeHtml(p.callsign)} · ${escapeHtml(p.name)}${p.isHost ? ' · Host' : ''}${p.pose?.attached ? ' · Clipped in' : p.pose?.harness ? ' · Harness' : ''}${p.pose?.health < 100 ? ` · Health ${p.pose.health}%` : ''}</span>`)
       .join('');
   },
   onHostActions: (actions) => {
     for (const act of actions) {
       if (act.type === 'cdu') bridge.deliverCmd(act.payload, act.from);
-      else if (act.type === 'jump_time') worldHours = (worldHours + 4) % 24;
+      else if (act.type === 'heater_work' && typeof act.payload === 'boolean') applyWorkHold(act.payload, act.from);
     }
   },
   onChatUpdate: (chat) => {
@@ -266,6 +338,12 @@ const coop = createCoopClient({
     comms?.onChat(chat);
   },
   onVoiceClips: (clips) => comms?.onVoice(clips),
+  onConnectionNotice: (message, room) => {
+    const notice = $('coop-connection');
+    notice.textContent = message;
+    notice.classList.toggle('hidden', !message);
+    if (room) coopRoomInput.value = room;
+  },
   onProfileError: (msg) => {
     fieldToast(msg);
     const me = (coop.getSession()?.players || []).find((p) => p.playerId === coop.getSession()?.playerId);
@@ -281,14 +359,14 @@ const coop = createCoopClient({
     document.body.classList.toggle('coop-on', status.connected);
     document.body.classList.toggle('coop-client', isCoopClient);
     if (status.connected) {
-      btnCoop.textContent = `🤝 ${status.room} (${status.players.length})`;
+      btnCoop.textContent = `Crew ${status.room} · ${status.players.length}`;
       btnCoop.classList.add('active');
       coopSetupView.classList.add('hidden');
       coopActiveView.classList.remove('hidden');
       coopRoomBadge.textContent = status.room;
       coopRoleBadge.textContent = status.isHost ? `${status.callsign} · Host` : `${status.callsign} · Crew`;
     } else {
-      btnCoop.textContent = '🤝 Co-op';
+      btnCoop.textContent = 'Crew radio';
       btnCoop.classList.remove('active');
       coopSetupView.classList.remove('hidden');
       coopActiveView.classList.add('hidden');
@@ -310,10 +388,11 @@ function syncMovementLock() {
   const modalVisible = !modalOverlay.classList.contains('hidden');
   const coopVisible = !coopOverlay.classList.contains('hidden') || !$('crew-overlay').classList.contains('hidden');
   const typing = comms?.isTyping() ?? false;
-  sceneCtrl?.setMovementEnabled(!dcsOpen && !modalVisible && !coopVisible && !typing);
+  sceneCtrl?.setMovementEnabled(!dcsOpen && !modalVisible && !coopVisible && !typing && !fieldReport.open && shiftMenu.classList.contains('hidden'));
 }
 
 function openDcs(page = 'index') {
+  setShiftMenu(false);
   dcsOpen = true;
   sceneCtrl?.releaseMouseLook();
   document.body.classList.add('dcs-open');
@@ -374,6 +453,12 @@ try {
       $('look-hint').classList.toggle('hidden', !on);
       walkHint.classList.toggle('hidden', on || IS_TOUCH || dcsOpen);
     },
+    isWorkStopped: () => Boolean(workHold),
+    reducedMotion: () => reducedMotionInput.checked,
+    onBurn: (source, health) => {
+      lastBurnLabel = health ? `Burn · ${source}` : `Injured · Visit first aid · ${source}`;
+      logField(`Burn · ${source} · Health ${health}%`);
+    },
     mobile: IS_TOUCH,
   });
   sceneCtrl.setLocalLook(profile.role, profile.look);
@@ -399,16 +484,15 @@ for (const opt of bridge.sessionOptions()) {
   o.textContent = opt.label;
   scenarioSelect.appendChild(o);
 }
-scenarioSelect.addEventListener('change', () => {
-  bridge.startSession(scenarioSelect.value);
-  setTimeout(showBriefingModal, 300);
-});
+const heaterOption = new Option('Drill: H-1101 heater inspection', HEATER_DRILL);
+scenarioSelect.appendChild(heaterOption);
+scenarioSelect.addEventListener('change', () => startShift(scenarioSelect.value));
 
 function showBriefingModal() {
   const s = S();
   modalTag.textContent = 'SHIFT BRIEFING';
-  modalTitle.textContent = s?.session?.title || 'CDU Unit 11 — normal operation';
-  modalBody.textContent = s?.session?.brief || 'Unit lined out at design charge. Walk the plant, check the field equipment and keep the products on spec from the DCS.';
+  modalTitle.textContent = drill ? 'H-1101 heater inspection' : s?.session?.title || 'CDU Unit 11 — normal operation';
+  modalBody.textContent = drill ? 'Verify the heater access route and inspect the first platform. A lab sample closes the round.' : s?.session?.brief || 'Unit lined out at design charge. Walk the plant, check the field equipment and keep the products on spec from the DCS.';
   const steps = s?.proc ? [...(CDU.PROCS[s.proc.id]?.steps || [])] : [];
   if (s?.session?.mode === 'startup') steps.splice(1, 0, ['FIELD: trace the crude line and open the block valves (tank outlet, P-6001 suction + discharge, FV-092 isolations) — the DCS cannot start P-6001 before this']);
   const items = steps.length
@@ -419,7 +503,7 @@ function showBriefingModal() {
       'Start / stop the crude charge pumps P-6001A/B at their local stations',
       'Restart tripped motors from the MCC-101 substation, check samples in LAB-101',
     ];
-  modalList.innerHTML = items.map((o) => `<li>${escapeHtml(o)}</li>`).join('');
+  modalList.innerHTML = (drill ? DRILL_STEPS : items).map((o) => `<li>${escapeHtml(o)}</li>`).join('');
   modalOverlay.classList.remove('hidden');
   syncMovementLock();
 }
@@ -450,19 +534,166 @@ function liveSummary(id) {
     case 'FL-901': return `Flare load ${fmt(p.flare || 0.5)} t/h · KO drum ${fmt(p.koLvl || 0, 0)} %`;
     case 'CT-101': return `Cooling water supply ${fmt(p.cwS, 0)} °C`;
     case 'B-101': return `LP ${fmt(p.lpP)} · MP ${fmt(p.mpP)} · HP ${fmt(p.hpP)} kg/cm²g`;
-    case 'LAB-101': return labReport();
+    case 'LAB-101': return 'Spot samples and results are available at the analyzer bench.';
     default: return '';
   }
 }
 
-function labReport() {
+const SAMPLE_TESTS = ['C5', 'C4N', 'KFL', 'FRZ', 'SMK', 'GNK', 'LFL', 'POUR', 'GKL', 'OLH', 'CCR', 'R360'];
+
+function showFieldReport(kind) {
+  reportKind = kind;
+  setShiftMenu(false);
+  sceneCtrl?.releaseMouseLook();
+  if (!fieldReport.open) fieldReport.showModal();
+  renderFieldReport();
+  syncMovementLock();
+}
+
+function debriefEntries() {
+  const process = (S()?.journal ?? []).map((entry) => ({
+    time: entry.t, message: `${entry.src} · ${entry.msg}`,
+  }));
+  return [...process.reverse(), ...fieldEvents].sort((a, b) => a.time - b.time);
+}
+
+function renderFieldReport() {
+  if (!fieldReport.open) return;
+  const title = $('field-report-title');
+  const body = $('field-report-body');
+  $('export-debrief').classList.toggle('hidden', reportKind !== 'debrief');
+  if (reportKind === 'debrief') {
+    title.textContent = 'Shift debrief';
+    const entries = debriefEntries().slice(-60);
+    body.innerHTML = entries.length ? `<ol>${entries.map(({ time, message }) =>
+      `<li><time>${CDU.fmtT(time)}</time> · ${escapeHtml(message)}</li>`).join('')}</ol>` : '<p>No shift events yet.</p>';
+    return;
+  }
+  title.textContent = 'LAB-101 · Spot sample';
   const s = S();
-  if (!s) return '';
-  const lab = s.p.lab || {};
-  const items = [['KFL', 'Kero flash', '°C'], ['FRZ', 'Kero freeze', '°C'], ['LFL', 'LGO flash', '°C'], ['POUR', 'LGO pour', '°C'], ['R360', 'Residue <360', 'vol%'], ['C5', 'LPG C5+', 'mol%'], ['C4N', 'Naphtha C4', 'wt%']];
-  const ok = s.p.ok || {};
-  const prods = ['KERO', 'LGO', 'HGO', 'RES'].map((k) => `${k} ${ok[k] ? '✔' : '✖'}`).join(' · ');
-  return `${items.map(([k, n, u]) => `${n} ${fmt(lab[k])} ${u}`).join(' · ')} — ${prods}`;
+  const sample = (s?.lab ?? []).find((record) => record.no === selectedSample);
+  if (!sample || (sampleRequest && sample.requestId !== sampleRequest.requestId)) {
+    body.textContent = sampleRequest ? 'Requesting sample…' : 'This sample is no longer in the field log. Check DCS Quality for the current records.';
+    return;
+  }
+  const ready = s.t >= sample.due;
+  const meta = `<p>Sample #${sample.no} · Collected ${CDU.fmtT(sample.t)} · ${escapeHtml(sample.grade)}</p>`;
+  if (!ready) {
+    body.innerHTML = meta + `<p>Pending · Due at ${CDU.fmtT(sample.due)} simulation time</p>`;
+    return;
+  }
+  const specs = CDU.GRADES[sample.grade]?.spec ?? {};
+  const tests = SAMPLE_TESTS.map((key) => {
+    const property = CDU.PROPS[key], value = sample.props[key], spec = specs[key];
+    const failed = spec && value != null && (value < spec[0] || value > spec[1]);
+    const verdict = value == null ? 'Unavailable' : failed ? 'Off spec' : spec ? 'In spec' : '—';
+    return { property, value, spec, failed, verdict };
+  }).sort((a, b) => Number(Boolean(b.failed)) - Number(Boolean(a.failed)));
+  body.innerHTML = meta + '<table><thead><tr><th>Test</th><th>Result</th><th>Spec</th><th>Status</th></tr></thead><tbody>' +
+    tests.map(({ property, value, spec, failed, verdict }) =>
+      `<tr${failed ? ' class="off-spec"' : ''}><td>${escapeHtml(property.label)}</td><td>${fmt(value, property.dec)}</td><td>${spec ? spec.join(' to ') : '—'}</td><td>${verdict}</td></tr>`).join('') +
+    '</tbody></table><button class="btn" id="sample-quality">Open DCS Quality</button>';
+  $('sample-quality').onclick = () => { fieldReport.close(); openDcs('quality'); };
+  if (!sampleRequest && sceneCtrl?.getNearbyEquipment()?.id === 'sample-bench') {
+    const newSample = document.createElement('button');
+    newSample.className = 'btn';
+    newSample.textContent = 'Take another sample';
+    newSample.onclick = () => { fieldReport.close(); collectSample(); };
+    body.append(' ', newSample);
+  }
+}
+
+function collectSample() {
+  if (sampleRequest) return;
+  const requestId = newRequestId();
+  sampleRequest = { requestId, requestedAt: performance.now() };
+  cmd({ type: 'spot', sampleRequest: requestId, src: 'LAB-101' });
+  fieldToast('Spot sample requested');
+}
+
+function updateSample(s) {
+  if (!sampleRequest) return;
+  const sample = (s.lab ?? []).find((record) => record.requestId === sampleRequest.requestId);
+  if (!sample) {
+    if (performance.now() - sampleRequest.requestedAt > 10000) {
+      sampleRequest = null;
+      fieldToast('Sample request was not confirmed. Try again at the bench.');
+    }
+    return;
+  }
+  if (selectedSample !== sample.no) {
+    selectedSample = sample.no;
+    fieldToast(`Sample #${sample.no} collected · Pending`);
+    sceneCtrl?.signalSample();
+    logField(`Sample #${sample.no} collected at LAB-101`);
+    const field = sceneCtrl?.getFieldState();
+    if (drill && field?.step === 3) field.step = DRILL_STEPS.length;
+  }
+  if (s.t >= sample.due) {
+    fieldToast(`Sample #${sample.no} ready · Review at the bench or in DCS Quality`);
+    logField(`Sample #${sample.no} ready`);
+    sampleRequest = null;
+  }
+}
+
+function updateFieldHud() {
+  const field = sceneCtrl?.getFieldState();
+  if (!field) return;
+  const walking = sceneCtrl.getEngineerMode();
+  $('field-status').classList.toggle('hidden', !walking);
+  $('health-bar').value = Math.ceil(field.health);
+  $('stamina-bar').value = Math.ceil(field.stamina);
+  const condition = field.heat === 2 ? `${lastBurnLabel ? lastBurnLabel + ' · ' : 'Hot surface · '}Step back` :
+    field.heat === 1 ? 'Hot surface nearby' :
+      lastBurnLabel || (field.attached ? 'Lifeline attached' : field.harness ? 'Harness equipped' : '');
+  if ($('field-condition').textContent !== condition) $('field-condition').textContent = condition;
+  if (drill && field.step === 1) {
+    const { x, y, z } = sceneCtrl.getEngineerPose();
+    if (y < 0.6 && x >= -5.1 && x <= -3.7 && z >= -0.4 && z <= 3.3) {
+      field.step = 2;
+      logField('Reached the marked H-1101 access lane');
+    }
+  }
+  $('drill-card').classList.toggle('hidden', !drill && !workHold);
+  $('drill-objective').textContent = drill ? DRILL_STEPS[field.step] ?? 'Round complete · Review the shift debrief' : '';
+  const workStatus = $('work-status');
+  workStatus.classList.toggle('hidden', !workHold);
+  workStatus.textContent = workHold ? `Stop work · ${workHold} · Descend if on the ladder` : '';
+  const safety = $('hse-control');
+  safety.classList.toggle('hidden', !isHseOfficer());
+  safety.textContent = workHold ? 'Clear heater work hold' : 'Stop heater work';
+}
+
+function useFieldStation(id) {
+  const field = sceneCtrl.getFieldState();
+  if (id === 'sample-bench') {
+    if (selectedSample != null || sampleRequest) showFieldReport('sample');
+    else collectSample();
+  } else if (id === 'coffee') {
+    if (performance.now() / 1000 < field.coffeeUntil) return;
+    field.stamina = Math.min(100, field.stamina + 32);
+    field.coffeeUntil = performance.now() / 1000 + 30;
+    fieldToast('Coffee taken · Stamina recovery increased');
+  } else if (id === 'harness') {
+    if (field.harness) return;
+    field.harness = true;
+    if (drill && field.step === 0) field.step = 1;
+    logField('Harness checked and equipped');
+    fieldToast('Harness equipped · Clip in at the ladder');
+  } else if (id === 'first-aid') {
+    if (field.health === 100) return;
+    field.health = 100;
+    lastBurnLabel = '';
+    logField('First aid used at CR-101');
+    fieldToast('First aid complete');
+  } else if (id === 'heater-platform' && !workHold) {
+    const climb = sceneCtrl.getLastClimb();
+    if (drill && field.step === 2 && climb?.dir === 1 && climb.name === 'H-1101 platform 4.3 m') {
+      field.step = 3;
+      logField('H-1101 first platform inspected');
+      fieldToast('Platform checked · Descend and collect a lab sample');
+    } else fieldToast('H-1101 platform checked');
+  }
 }
 
 function showInspector(equipId) {
@@ -482,8 +713,9 @@ function showInspector(equipId) {
     inspActions.appendChild(b);
   };
   if (['CR-101', 'MCC-101', 'LAB-101'].includes(equipId)) {
-    addBtn('Walk inside', () => { sceneCtrl?.walkToRoom(equipId); updateCamButtons(true); }, true);
+    addBtn(equipId === 'LAB-101' ? 'Walk to lab' : 'Walk inside', () => { sceneCtrl?.walkToRoom(equipId); updateCamButtons(true); }, true);
   }
+  if (equipId === 'LAB-101' && selectedSample != null) addBtn('View spot sample', () => showFieldReport('sample'));
   if (meta.dcsPage) addBtn(`DCS: ${meta.dcsPage}`, () => openDcs(meta.dcsPage), !['CR-101', 'MCC-101', 'LAB-101'].includes(equipId));
   if (equipId === 'OP-01') addBtn('Walk mode (WASD)', () => { sceneCtrl?.setEngineerMode(true); updateCamButtons(true); }, true);
   inspActions.classList.toggle('hidden', inspActions.children.length === 0);
@@ -512,10 +744,10 @@ for (const meta of Object.values(EQUIPMENT_META)) {
 // ---------------------------------------------------------------------------
 let fieldToastTimer = null;
 function fieldToast(text) {
-  plantAlertEl.innerHTML = `<span>${escapeHtml(text)}</span>`;
-  plantAlertEl.className = 'plant-alert field';
+  fieldNotice.textContent = text;
+  fieldNotice.classList.remove('hidden');
   clearTimeout(fieldToastTimer);
-  fieldToastTimer = setTimeout(() => plantAlertEl.classList.add('hidden'), 3500);
+  fieldToastTimer = setTimeout(() => fieldNotice.classList.add('hidden'), 3500);
 }
 
 /** Run a CDU command from the field and report what the plant said back (journal). */
@@ -554,8 +786,28 @@ function updateProximityPrompt() {
     text = `Climbing — ${near.name}`;
     action = '';
   } else if (near.kind === 'ladder') {
-    text = near.dir > 0 ? `[E] Climb up ladder → ${near.name}` : `[E] Climb down ladder (to ${fmt(near.toY, 1)} m)`;
-    action = `ladder:${near.id}:${near.dir}`;
+    const field = sceneCtrl.getFieldState();
+    const heaterLadder = near.name.startsWith('H-1101');
+    if (near.dir > 0 && workHold && heaterLadder) text = 'Heater work stopped by HSE';
+    else if (near.dir > 0 && field.health <= 0) text = 'First aid required before climbing';
+    else if (near.requiresHarness && !field.harness) {
+      text = '[E] Harness required · Check PPE at CR-101';
+      action = 'ppe-notice';
+    } else if (near.requiresHarness && field.attached !== near.id) {
+      text = '[E] Clip into ladder lifeline';
+      action = `clip:${near.id}`;
+    } else {
+      text = near.dir > 0 ? `[E] Climb · ${near.name}` : '[E] Descend · Lifeline attached';
+      action = `ladder:${near.id}:${near.dir}`;
+    }
+  } else if (near.kind === 'field-station') {
+    const actions = {
+      coffee: 'Use coffee machine', harness: 'Check and equip harness', 'first-aid': 'Use first aid',
+      'heater-platform': workHold ? 'Heater work stopped by HSE' : 'Inspect heater platform',
+      'sample-bench': selectedSample != null || sampleRequest ? 'Review spot sample' : 'Take spot sample',
+    };
+    text = `[E] ${actions[near.id]}`;
+    action = `station:${near.id}`;
   } else if (near.id === 'CR-101' || near.id === 'DCS-01') {
     text = near.inside ? 'Inside CR-101 · [E] Open DCS-01' : 'CR-101 door · [E] Open DCS';
     action = 'dcs:index';
@@ -569,8 +821,8 @@ function updateProximityPrompt() {
       action = 'inspect:MCC-101';
     }
   } else if (near.id === 'LAB-101') {
-    text = `${near.inside ? 'Inside LAB-101' : 'LAB-101 door'} · [E] Take spot samples & read results`;
-    action = 'lab';
+    text = near.inside ? 'Spot sampling · Analyzer bench at the east wall' : '[E] Walk to lab';
+    action = near.inside ? '' : 'walk-lab';
   } else if (near.kind === 'valve') {
     const open = !!v?.fv?.[near.id];
     const lbl = bridge.valveLabel(near.id);
@@ -607,11 +859,22 @@ function updateProximityPrompt() {
 }
 
 function triggerProximityAction() {
+  if (fieldReport.open || !modalOverlay.classList.contains('hidden') || !shiftMenu.classList.contains('hidden') ||
+      !coopOverlay.classList.contains('hidden') || !$('crew-overlay').classList.contains('hidden')) return;
+  updateProximityPrompt();
   if (proximityHint.classList.contains('hidden')) return;
   const act = proximityHint.dataset.action || '';
   const [kind, arg, arg2] = act.split(':');
+  if (!kind) return;
   const s = S();
   if (kind === 'ladder') sceneCtrl?.startClimb(arg, Number(arg2));
+  else if (kind === 'clip') {
+    if (sceneCtrl?.attachLifeline(arg)) logField('Clipped into ladder lifeline');
+  } else if (kind === 'ppe-notice') {
+    fieldToast('Harness required · PPE cabinet in CR-101');
+    logField('Climb blocked · Harness required');
+  } else if (kind === 'station') useFieldStation(arg);
+  else if (kind === 'walk-lab') sceneCtrl?.walkToRoom('LAB-101');
   else if (kind === 'dcs') openDcs(arg);
   else if (kind === 'inspect') showInspector(arg);
   else if (kind === 'motor') {
@@ -622,10 +885,7 @@ function triggerProximityAction() {
     bridge.setValve(arg, !open);
     fieldToast(`${bridge.valveLabel(arg)} ${open ? 'closing' : 'opening'}…`);
   }
-  else if (kind === 'lab') {
-    fieldCmd({ type: 'spot' }, 'Spot samples taken — results below');
-    showInspector('LAB-101');
-  } else if (kind === 'lcs' && s) {
+  else if (kind === 'lcs' && s) {
     const v = bridge.view();
     const running = v?.pumps[arg];
     sceneCtrl?.pressPumpButton(arg, running ? 'stop' : 'start');
@@ -648,21 +908,22 @@ function renderHud() {
   const s = S();
   if (!s) return;
   shiftTimerEl.textContent = CDU.fmtT(s.t);
-  btnPause.textContent = s.frozen ? 'Frozen' : 'Run';
+  btnPause.textContent = s.frozen ? 'Resume' : 'Pause';
   btnPause.classList.toggle('active', !s.frozen);
   btnSpeed.textContent = `${s.speed}×`;
   btnSpeed.classList.toggle('active', s.speed > 1);
   const hFloat = ((worldHours % 24) + 24) % 24;
   const hh = String(Math.floor(hFloat)).padStart(2, '0');
   const mn = String(Math.floor((hFloat % 1) * 60)).padStart(2, '0');
-  const icon = hFloat >= 19.0 || hFloat < 5.8 ? '🌙' : hFloat >= 16.8 || hFloat < 7.2 ? '🌇' : '☀';
-  btnTime.textContent = `${icon} ${hh}:${mn}`;
+  $('plant-clock').textContent = `${hh}:${mn}`;
 
   const active = (s.alarms || []).filter((a) => a.active);
   const hasCrit = active.some((a) => a.prio === 1);
   simStatusDot.classList.toggle('crit', hasCrit);
   simStatusDot.classList.toggle('warn', !hasCrit && active.length > 0);
   topAlarmCountEl.textContent = String(active.length);
+  const firstAlarm = active.find((alarm) => alarm.prio === 1) ?? active[0];
+  $('top-alarm-detail').textContent = firstAlarm ? `· ${firstAlarm.tag}` : '';
   btnAlarmPill.classList.toggle('has-crit', hasCrit);
   btnAlarmPill.classList.toggle('has-warn', !hasCrit && active.length > 0);
 
@@ -672,9 +933,9 @@ function renderHud() {
   topScoreValEl.textContent = String(score);
   topScoreValEl.style.color = score >= 90 ? 'var(--ok)' : score >= 70 ? 'var(--warn)' : 'var(--crit)';
 
-  if (document.activeElement !== scenarioSelect) scenarioSelect.value = bridge.currentSessionValue();
+  if (document.activeElement !== scenarioSelect) scenarioSelect.value = drill ? HEATER_DRILL : bridge.currentSessionValue();
   const proc = s.proc && CDU.PROCS[s.proc.id];
-  scenarioSub.textContent = proc
+  scenarioSub.textContent = drill ? 'H-1101 heater inspection' : proc
     ? `${proc.title}: step ${Math.min(s.proc.i + 1, proc.steps.length)}/${proc.steps.length}${s.proc.complete != null ? ' — COMPLETE' : ''}`
     : (s.session?.title || `Normal operation — ${s.grade}`);
   for (const el of document.querySelectorAll('.host-only button, button.host-only, #scenario-select')) el.disabled = isCoopClient;
@@ -690,6 +951,16 @@ function renderHud() {
   }
   if (!inspectorToast.classList.contains('hidden') && inspLive.dataset.equip) inspLive.textContent = liveSummary(inspLive.dataset.equip);
   renderLineup(s);
+  updateSample(s);
+  updateFieldHud();
+  if (reportKind === 'sample' && fieldReport.open) {
+    const record = s.lab?.find((item) => item.no === selectedSample);
+    const key = `${selectedSample}:${record ? s.t >= record.due : false}:${Boolean(sampleRequest)}`;
+    if (fieldReport.dataset.sampleKey !== key) {
+      fieldReport.dataset.sampleKey = key;
+      renderFieldReport();
+    }
+  }
   updateProximityPrompt();
 }
 
@@ -733,10 +1004,7 @@ btnSpeed.addEventListener('click', () => {
   const cur = S()?.speed || 1;
   cmd({ type: 'speed', v: SPEEDS[(SPEEDS.indexOf(cur) + 1) % SPEEDS.length] });
 });
-btnTime.addEventListener('click', () => {
-  if (isCoopClient) coop.sendAction('jump_time', 4);
-  else worldHours = (worldHours + 4) % 24;
-});
+btnTime.addEventListener('click', () => { if (!isCoopClient) worldHours = (worldHours + 4) % 24; });
 btnLabels.addEventListener('click', () => {
   showLabels = !showLabels;
   labelsLayer.classList.toggle('tags-off', !showLabels);
@@ -745,17 +1013,35 @@ btnLabels.addEventListener('click', () => {
 btnLabels.classList.toggle('active', showLabels);
 btnSound.addEventListener('click', () => {
   soundEnabled = !soundEnabled;
-  btnSound.textContent = soundEnabled ? 'Sound: On' : 'Sound: Off';
+  btnSound.textContent = soundEnabled ? 'Alarm sound on' : 'Alarm sound off';
   btnSound.classList.toggle('active', soundEnabled);
 });
-btnBriefing.addEventListener('click', () => showBriefingModal());
-btnReset.addEventListener('click', () => bridge.startSession(bridge.currentSessionValue()));
+btnBriefing.addEventListener('click', () => { setShiftMenu(false); showBriefingModal(); });
+btnReset.addEventListener('click', () => startShift(drill ? HEATER_DRILL : bridge.currentSessionValue()));
 btnOpenDcs.addEventListener('click', () => toggleDcs());
 btnAlarmPill.addEventListener('click', () => openDcs('alarms'));
 btnCloseDcs.addEventListener('click', () => closeDcs());
-$('btn-more').addEventListener('click', () => document.querySelector('.topbar').classList.toggle('show-more'));
+$('btn-more').addEventListener('click', () => setShiftMenu(shiftMenu.classList.contains('hidden')));
+$('close-shift').addEventListener('click', () => setShiftMenu(false));
+$('btn-debrief').addEventListener('click', () => showFieldReport('debrief'));
+$('close-field-report').addEventListener('click', () => fieldReport.close());
+fieldReport.addEventListener('close', syncMovementLock);
+$('export-debrief').addEventListener('click', () => {
+  const data = debriefEntries().map(({ time, message }) => `${CDU.fmtT(time)} · ${message}`).join('\n');
+  const url = URL.createObjectURL(new Blob([data], { type: 'text/plain' }));
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = 'utpsim-shift-debrief.txt';
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+});
+$('hse-control').addEventListener('click', () => {
+  if (!isHseOfficer()) return;
+  if (isCoopClient) coop.sendAction('heater_work', !workHold);
+  else applyWorkHold(!workHold, coop.getSession()?.callsign ?? 'HSE');
+});
 
-btnCoop.addEventListener('click', () => { coopOverlay.classList.toggle('hidden'); syncMovementLock(); });
+btnCoop.addEventListener('click', () => { setShiftMenu(false); coopOverlay.classList.toggle('hidden'); syncMovementLock(); });
 $('coop-close').addEventListener('click', () => { coopOverlay.classList.add('hidden'); syncMovementLock(); });
 async function joinRoom(room) {
   const err = $('coop-error');
@@ -807,6 +1093,7 @@ function applyProfile() {
   renderCrewPicker();
 }
 function openCrewPicker() {
+  setShiftMenu(false);
   sceneCtrl?.releaseMouseLook();
   renderCrewPicker();
   crewOverlay.classList.remove('hidden');
@@ -845,15 +1132,18 @@ document.querySelectorAll('[data-cam]').forEach((btn) => {
   btn.addEventListener('click', () => {
     sceneCtrl?.setPreset(btn.dataset.cam);
     updateCamButtons(false, btn.dataset.cam);
+    $('cam-bar').open = false;
   });
 });
-btnWalk.addEventListener('click', () => updateCamButtons(sceneCtrl?.setEngineerMode(true) ?? true));
+btnWalk.addEventListener('click', () => { updateCamButtons(sceneCtrl?.setEngineerMode(true) ?? true); $('cam-bar').open = false; });
 
 window.addEventListener('keydown', (e) => {
-  if (e.target && /INPUT|SELECT|TEXTAREA/.test(e.target.tagName)) return;
+  if (fieldReport.open || (e.target && /INPUT|SELECT|TEXTAREA/.test(e.target.tagName))) return;
   if (e.code === 'Tab') {
+    if (!comms.isActive() || !shiftMenu.classList.contains('hidden') || !coopOverlay.classList.contains('hidden') ||
+        !$('crew-overlay').classList.contains('hidden') || !modalOverlay.classList.contains('hidden')) return;
     e.preventDefault();
-    if (comms.isActive()) comms.tabDown(e.repeat);   // Tab = walkie-talkie only
+    comms.tabDown(e.repeat);   // Tab = walkie-talkie only
     return;
   }
   if (e.code === 'KeyQ' && !e.repeat && !e.ctrlKey && !e.metaKey) {
@@ -862,19 +1152,24 @@ window.addEventListener('keydown', (e) => {
     return;
   }
   if (e.code === 'Escape') {
+    if (!shiftMenu.classList.contains('hidden')) { setShiftMenu(false); return; }
     if (!coopOverlay.classList.contains('hidden')) { coopOverlay.classList.add('hidden'); syncMovementLock(); return; }
     if (!$('crew-overlay').classList.contains('hidden')) { closeCrew(); return; }
     if (dcsOpen) { closeDcs(); return; }
-    inspectorToast.classList.add('hidden');
+    if (!modalOverlay.classList.contains('hidden')) return;
+    if (!inspectorToast.classList.contains('hidden')) { inspectorToast.classList.add('hidden'); return; }
+    if (sceneCtrl?.isMouseLook()) return;
+    setShiftMenu(shiftMenu.classList.contains('hidden'));
+    return;
   }
   if (e.code === 'Enter' && comms.isActive() && !dcsOpen && coopOverlay.classList.contains('hidden')) {
     e.preventDefault();
     comms.startTyping();
     return;
   }
-  if (dcsOpen || !coopOverlay.classList.contains('hidden')) return;
+  if (dcsOpen || !coopOverlay.classList.contains('hidden') || !shiftMenu.classList.contains('hidden') || !modalOverlay.classList.contains('hidden')) return;
   if (e.code === 'Space' && !isCoopClient) { e.preventDefault(); cmd({ type: 'freeze', on: !S()?.frozen }); }
-  if (e.code === 'KeyE') triggerProximityAction();
+  if (e.code === 'KeyE' && !e.repeat) triggerProximityAction();
   if (e.code === 'KeyV') {
     const on = sceneCtrl?.setEngineerMode(!sceneCtrl.getEngineerMode()) ?? true;
     updateCamButtons(on, on ? null : 'overview');
@@ -884,7 +1179,6 @@ window.addEventListener('keydown', (e) => {
 });
 window.addEventListener('keyup', (e) => {
   if (e.code === 'Tab') {
-    e.preventDefault();
     comms.tabUp();
   }
 });
@@ -1024,9 +1318,15 @@ function animate(now) {
   if (!sceneCtrl) return;
   // While the DCS covers the screen the 3D plant is not visible: skip rendering
   sceneAccum += dtReal;
-  if (dcsOpen) return;
-  sceneCtrl.update(v, sceneAccum, now / 1000, worldHours);
+  if (dcsOpen) {
+    sceneCtrl.updateVitals(v, sceneAccum, now / 1000);
+    sceneAccum = 0;
+    return;
+  }
+  sceneCtrl.update(v, Math.min(sceneAccum, 0.1), now / 1000, worldHours);
   sceneAccum = 0;
+  $('heat-warning').dataset.level = sceneCtrl.getEngineerMode() ? sceneCtrl.getFieldState().heat : 0;
+  const nearby = sceneCtrl.getNearbyEquipment()?.id;
   const projected = sceneCtrl.getProjectedLabels();
   comms.updateBubbles(projected, dcsOpen);
   if (!showLabels) return;
@@ -1053,7 +1353,8 @@ function animate(now) {
     }
     const el = labelEls[item.id];
     if (!el) continue;
-    const inView = item.visible && item.x >= 24 && item.x <= W - 24 && item.y >= 60 && item.y <= H - 60;
+    const relevant = !sceneCtrl.getEngineerMode() || item.id === nearby || (EQUIPMENT_META[item.id]?.alarmTags || []).some((tag) => alarmTags.has(tag));
+    const inView = relevant && item.visible && item.x >= 24 && item.x <= W - 24 && item.y >= 60 && item.y <= H - 60;
     el.classList.toggle('hidden', !inView);
     if (inView) {
       el.style.transform = `translate3d(${item.x.toFixed(0)}px, ${item.y.toFixed(0)}px, 0) translate(-50%, -100%)`;

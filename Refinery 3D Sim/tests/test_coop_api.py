@@ -69,6 +69,27 @@ def main() -> int:
     assert hs2["pendingActions"][0]["type"] == "control"
     assert hs2["pendingActions"][0]["payload"]["value"] == 48
 
+    # The HSE seat can relay a work hold. The field seat cannot impersonate it.
+    officer = post("/api/coop/join", {"room": code, "name": "Safety", "roleKey": "hse"})
+    post("/api/coop/sync", {
+        "room": code,
+        "playerId": c["playerId"],
+        "pose": {"health": 84, "harness": True, "attached": True},
+        "actions": [{"type": "heater_work", "payload": False}],
+    })
+    post("/api/coop/sync", {
+        "room": code,
+        "playerId": officer["playerId"],
+        "actions": [{"type": "heater_work", "payload": True}],
+    })
+    safety = post("/api/coop/sync", {"room": code, "playerId": h["playerId"]})
+    assert safety["pendingActions"] == [
+        {"from": officer["callsign"], "type": "heater_work", "payload": True}
+    ]
+    field = next(p["pose"] for p in safety["players"] if p["playerId"] == c["playerId"])
+    assert field["health"] == 84 and field["harness"] and field["attached"]
+    post("/api/coop/leave", {"room": code, "playerId": officer["playerId"]})
+
     # 6. Host leaves -> client promotes to host cleanly
     post("/api/coop/leave", {"room": code, "playerId": h["playerId"]})
     cs2 = post("/api/coop/sync", {

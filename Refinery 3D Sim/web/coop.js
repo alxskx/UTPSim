@@ -13,6 +13,7 @@ export function createCoopClient({
   onStatusChange,
   onVoiceClips,
   onProfileError,
+  onConnectionNotice,
 } = {}) {
   let session = null; // { room, playerId, callsign, color, isHost, players, chat }
   let syncTimer = null;
@@ -32,7 +33,7 @@ export function createCoopClient({
       body: JSON.stringify(body),
     });
     if (!resp.ok) {
-      throw new Error(`HTTP ${resp.status}`);
+      throw Object.assign(new Error(`HTTP ${resp.status}`), { status: resp.status });
     }
     return resp.json();
   }
@@ -57,6 +58,7 @@ export function createCoopClient({
     if (!session || syncInFlight) return;
     syncInFlight = true;
     syncTick += 1;
+    const current = session;
     try {
       const payload = {
         room: session.room,
@@ -81,6 +83,8 @@ export function createCoopClient({
       }
 
       const data = await postJson('/api/coop/sync', payload);
+      if (session !== current) return;
+      onConnectionNotice?.('');
       session.isHost = Boolean(data.isHost);
       session.players = data.players || [];
       session.slots = data.slots || session.slots;
@@ -109,7 +113,14 @@ export function createCoopClient({
       if (chatChanged) onChatUpdate?.(session.chat);
       emitStatus();
     } catch (err) {
-      console.warn('Co-op sync error:', err);
+      if (session !== current) return;
+      if (err.status === 404) {
+        const room = current.room;
+        void leave();
+        onConnectionNotice?.(`Room ${room} ended. Open Crew radio to rejoin or host a new shift.`, room);
+      } else {
+        onConnectionNotice?.('Crew connection interrupted · Reconnecting…');
+      }
     } finally {
       syncInFlight = false;
     }
@@ -124,6 +135,7 @@ export function createCoopClient({
     });
     const data = await resp.json().catch(() => ({}));
     if (!resp.ok) throw new Error(data.error || `HTTP ${resp.status}`);
+    onConnectionNotice?.('');
     lastRevApplied = -1;
     lastVoiceId = Number(data.voiceLatestId || 0);
     lastChatId = -1;

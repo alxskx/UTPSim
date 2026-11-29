@@ -24,7 +24,7 @@ export const ROLES = Object.freeze({
   hse: {
     key: 'hse', label: 'HSE / Safety Officer', short: 'HSE', max: 1,
     dcs: false, field: true, esd: true,
-    desc: 'Watches the crew and the plant for hazards, can hit the field emergency stop and checks gas / flare / PSV events.',
+    desc: 'Checks crew harness and lifeline status, can stop and clear H-1101 work, and responds to plant safety events.',
     outfit: { coverall: '#1f3a68', vest: '#16a34a', helmet: '#16a34a', vestText: 'SAFETY' },
   },
 });

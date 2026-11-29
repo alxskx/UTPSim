@@ -324,8 +324,8 @@ export function buildPlant(scene) {
     concreteDark: std('#8c8a84', 0.02, 0.92),
     cladding: std('#d3d8dd', 0.75, 0.3),
     tank: std('#eceff2', 0.25, 0.5),
-    pumpCasing: std('#23456a', 0.45, 0.42),
-    motor: std('#50708f', 0.45, 0.45),
+    pumpCasing: std('#244968', 0.18, 0.52),
+    motor: std('#456886', 0.24, 0.5),
     motorDark: std('#2d3d4f', 0.5, 0.5),
     guard: std('#f0b429', 0.25, 0.5),
     valve: std('#30363c', 0.55, 0.48),
@@ -353,6 +353,8 @@ export function buildPlant(scene) {
   const enterableRooms = [];
   const colliders = [];
   const proximity = [];
+  const fieldStations = [];
+  const hotSurfaces = [];
   const roomFloors = new Set();
   const lampMaterials = [];
   const floodLights = [];
@@ -390,6 +392,7 @@ export function buildPlant(scene) {
     const oz = Math.cos(rotY) * 0.35;
     walk.ladders.push({
       id: `L${walk.ladders.length}`, name, y0, y1,
+      requiresHarness: true,
       x: x + ox, z: z + oz, yaw: rotY + Math.PI,
       bottom: { x: bottom ? bottom[0] : x + ox * 1.6, z: bottom ? bottom[1] : z + oz * 1.6 },
       top: { x: top[0], z: top[1] },
@@ -424,7 +427,9 @@ export function buildPlant(scene) {
     const w = x1 - x0;
     const d = z1 - z0;
     const tex = canvasTex(concreteTexture(color, joints), [w / 12, d / 12]);
-    const m = new THREE.Mesh(new THREE.BoxGeometry(w, 0.12, d), std('#ffffff', 0.02, 0.9, { map: tex }));
+    const bump = tex.clone();
+    bump.colorSpace = THREE.NoColorSpace;
+    const m = new THREE.Mesh(new THREE.BoxGeometry(w, 0.12, d), std('#ffffff', 0.02, 0.87, { map: tex, bumpMap: bump, bumpScale: 0.036 }));
     m.position.set((x0 + x1) / 2, y - 0.04, (z0 + z1) / 2);
     m.receiveShadow = true;
     ground.add(m);
@@ -579,7 +584,7 @@ export function buildPlant(scene) {
     const w = opts.w ?? 4.2;
     const h = opts.h ?? 1.05;
     for (const dx of [-w / 2 + 0.25, w / 2 - 0.25]) cyl(g, 0.06, 2.4, M.steel, dx, 1.2, 0, 'y', 6);
-    const mat = new THREE.MeshStandardMaterial({ map: canvasTex(signCanvas(lines, opts)), roughness: 0.5 });
+    const mat = new THREE.MeshStandardMaterial({ map: canvasTex(signCanvas(lines, { ...opts, w: 1024, h: 256 })), roughness: 0.5 });
     const board = new THREE.Mesh(new THREE.BoxGeometry(w, h, 0.06), [M.frame, M.frame, M.frame, M.frame, mat, mat]);
     board.position.y = 2.2;
     board.castShadow = true;
@@ -588,7 +593,7 @@ export function buildPlant(scene) {
     g.rotation.y = rotY;
     signs.add(g);
     for (const dx of [-w / 2 + 0.25, w / 2 - 0.25]) addCircle(x + Math.cos(rotY) * dx, z - Math.sin(rotY) * dx, 0.1);
-    addCollider(x - w / 2, x + w / 2, z - 0.05, z + 0.05, 1.65, 2.75);
+    addCollider(x - w / 2, x + w / 2, z - 0.05, z + 0.05, 2.2 - h / 2, 2.2 + h / 2);
   }
   signBoard(-8, 9.6, 0, ['CDU-101 PROCESS AREA', 'Hard hat · FR clothing · H2S monitor required']);
   signBoard(41.5, 4.0, 0, ['UTILITY AREA', 'Cooling water · Steam · Boiler'], { bg: '#14532d' });
@@ -1097,6 +1102,7 @@ export function buildPlant(scene) {
     const h = y1 - y0;
     for (const s of [-0.22, 0.22]) box(g, 0.05, h, 0.06, M.rail, s, y0 + h / 2, 0);
     for (let y = y0 + 0.3; y < y1; y += 0.3) box(g, 0.44, 0.03, 0.03, M.rail, 0, y, 0);
+    box(g, 0.025, h + 0.35, 0.025, M.steel, 0, y0 + h / 2 + 0.175, 0.07);
     if (cage && h > 3) {
       for (let y = y0 + 2.4; y <= y1; y += 0.9) {
         const hoop = torus(g, 0.36, 0.018, M.rail, 0, y, 0.36, Math.PI / 2, Math.PI);
@@ -1449,10 +1455,11 @@ export function buildPlant(scene) {
   box(furnace, 5.8, 0.08, 1.0, M.grating, 0.5, 8.0, fz1 + 0.4);
   handrailBox(furnace, -2.4, 3.4, fz1 - 0.1, fz1 + 0.9, 8.0, ['n']);
   ladder(furnace, fx1 + 0.5, fz1 + 0.4, 4.3, 8.0, -Math.PI / 2, true);
-  addFloor(fx0 - 0.3, fx1 + 0.3, fz1 + 0.1, fz1 + 1.1, 4.3);
+  box(furnace, 0.6, 0.08, 1.0, M.grating, fx1 + 0.6, 4.3, fz1 + 0.6);
+  addFloor(fx0 - 0.3, fx1 + 0.9, fz1 + 0.1, fz1 + 1.1, 4.3);
   addFloor(-2.4, 3.4, fz1 - 0.1, fz1 + 0.9, 8.0);
   addLadder(fx0 - 0.6, fz1 + 0.6, -Math.PI / 2, 0, 4.3, [fx0 - 1.15, fz1 + 0.6], [fx0 + 0.3, fz1 + 0.6], 'H-1101 platform 4.3 m');
-  addLadder(fx1 + 0.5, fz1 + 0.4, -Math.PI / 2, 4.3, 8.0, null, [fx1 - 0.3, fz1 + 0.4], 'H-1101 convection platform 8 m');
+  addLadder(fx1 + 0.5, fz1 + 0.4, -Math.PI / 2, 4.3, 8.0, [fx1 + 0.45, fz1 + 0.6], [fx1 - 0.3, fz1 + 0.4], 'H-1101 convection platform 8 m');
   const furnaceLight = new THREE.PointLight('#ff6b1a', 5, 16);
   furnaceLight.position.set(fcx, 1.0, fcz);
   furnace.add(furnaceLight);
@@ -1470,8 +1477,20 @@ export function buildPlant(scene) {
   for (const bx of [-2.1, -0.9, 0.3, 1.5]) seg(pipeGroup, [bx, 0.9, -3.2], [bx, 1.2, -3.2], 0.05, M.pipe, 8);
   addCollider(-5.8, -5.2, -7.2, -0.6);
 
-  // Transfer line to column flash zone
-  pipe([[2.55, 3.2, -3.2], [6.5, 3.2, -3.2], [6.5, 5.0, -3.2], [9.1, 5.0, -3.2]], 0.24, { label: 'TRANSFER LINE 360°C', style: 'hc' });
+  // The insulated transfer line has a reachable, exposed instrument riser.
+  pipe([[2.55, 3.2, -3.2], [6.5, 3.2, -3.2], [6.5, 5.0, -3.2], [9.1, 5.0, -3.2]], 0.24, { label: 'HEATER TRANSFER', style: 'hc' });
+  const riserX = 4.8, riserZ = -3.2;
+  cyl(pipeGroup, 0.12, 1.63, M.cladding, riserX, 2.36, riserZ, 'y', 16);
+  cyl(pipeGroup, 0.09, 0.50, M.steel, riserX, 1.31, riserZ, 'y', 16);
+  cyl(pipeGroup, 0.18, 0.12, M.flange, riserX, 1.24, riserZ, 'y', 16);
+  addCircle(riserX, riserZ, 0.18, 1.06, 3.2);
+  hotSurfaces.push({ name: 'H-1101 outlet instrument flange', x: riserX, z: riserZ, radius: 0.18, minY: 1.06, maxY: 1.56 });
+  signBoard(5.85, -3.5, 0, ['CAUTION', 'HOT SURFACE'], { bg: '#eab308', fg: '#161616', w: 1.35, h: 0.48 });
+  // Keep the designated platform approach on the west side, clear of the outlet piping.
+  for (const x of [-4.65, -4.05]) box(pipeGroup, 0.09, 0.015, 3.0, M.rail, x, 0.025, 1.5);
+  signBoard(-5.65, 0.8, 0, ['H-1101 ACCESS', 'HARNESS REQUIRED'], { bg: '#1e3a5f', w: 1.15, h: 0.42 });
+  fieldStations.push({ id: 'heater-platform', room: null, x: -1.6, z: -0.1, y: 4.3, radius: 0.8 });
+
 
   // =========================================================================
   // C-101 ATMOSPHERIC DISTILLATION COLUMN
@@ -1997,6 +2016,22 @@ export function buildPlant(scene) {
     windows: [{ side: 'n', from: 24.2, to: 31.0, sill: 1.1, top: 3.0 }, { side: 'e', from: 27, to: 33 }],
   });
   const crGroup = cr.group;
+  // Keep the break and PPE stations against the wall, outside the door and desk aisles.
+  box(crGroup, 1.55, 0.92, 0.63, M.frame, 19.0, 0.46, 31.7);
+  box(crGroup, 0.46, 0.52, 0.42, M.black, 18.75, 1.19, 31.68);
+  box(crGroup, 0.20, 0.20, 0.07, M.steel, 18.75, 1.14, 31.91);
+  cyl(crGroup, 0.075, 0.12, M.white, 18.75, 1.01, 31.94, 'y', 12);
+  box(crGroup, 0.82, 1.72, 0.52, M.struct, 19.0, 0.86, 33.7);
+  tagPlate(crGroup, 'FALL PROTECTION', 19.0, 1.42, 33.97, 0, 0.74, 0.20);
+  box(crGroup, 0.38, 0.34, 0.17, M.white, 18.15, 1.41, 29.6);
+  tagPlate(crGroup, 'FIRST AID', 18.15, 1.43, 29.70, 0, 0.34, 0.12);
+  addCollider(18.22, 19.78, 31.36, 32.04);
+  addCollider(18.57, 19.43, 33.42, 33.98);
+  fieldStations.push(
+    { id: 'coffee', room: 'CR-101', x: 19, z: 31.7, y: 0, radius: 1.3 },
+    { id: 'harness', room: 'CR-101', x: 19, z: 33.7, y: 0, radius: 1.35 },
+    { id: 'first-aid', room: 'CR-101', x: 18.25, z: 29.6, y: 0, radius: 1.3 },
+  );
   const dcsTex = canvasTex(dcsScreenCanvas());
   const dcsScreenMat = new THREE.MeshStandardMaterial({ map: dcsTex, emissive: '#ffffff', emissiveMap: dcsTex, emissiveIntensity: 0.9, roughness: 0.2 });
   // Video wall on the south wall
@@ -2087,6 +2122,7 @@ export function buildPlant(scene) {
     windows: [{ side: 'n', from: 41, to: 45, sill: 1.0, top: 2.6 }, { side: 'e', from: 26.5, to: 31.5 }],
   });
   const labGroup = lab.group;
+  fieldStations.push({ id: 'sample-bench', room: 'LAB-101', x: 44.8, z: 29.8, y: 0, radius: 1.65 });
   box(labGroup, 1.0, 0.92, 6.0, std('#e5e7eb', 0.2, 0.5), 45.0, 0.46, 29);
   box(labGroup, 1.05, 0.05, 6.05, M.black, 45.0, 0.94, 29);
   for (const [fz, col] of [[26.8, '#fbbf24'], [27.2, '#f59e0b'], [27.6, '#38bdf8'], [28.0, '#a3e635']]) {
@@ -2094,6 +2130,10 @@ export function buildPlant(scene) {
   }
   box(labGroup, 0.6, 0.55, 0.5, M.white, 45.0, 1.24, 30.0);
   plane(labGroup, 0.35, 0.22, dcsScreenMat, 44.69, 1.3, 30.0, -Math.PI / 2);
+  const sampleLight = std('#77b891', 0.1, 0.5, { emissive: '#7afeb7', emissiveIntensity: 0.2 });
+  const indicator = sphere(labGroup, 0.035, sampleLight, 44.67, 1.40, 30.18, 8);
+  indicator.userData.dynamic = true;
+  let sampleFlashUntil = 0;
   // Fume hood on south wall
   box(labGroup, 2.0, 2.4, 0.8, std('#d1d5db', 0.3, 0.45), 40, 1.2, 32.2);
   plane(labGroup, 1.7, 0.9, M.glassIn, 40, 1.5, 31.79, Math.PI);
@@ -2144,6 +2184,7 @@ export function buildPlant(scene) {
    * @param {object} v view from cdubridge.view(): live CDU values mapped for the 3D plant
    */
   function update(v, dt, elapsed) {
+    sampleLight.emissiveIntensity = elapsed < sampleFlashUntil ? 2.6 : 0.2;
     if (!v) return;
     // P-6001A/B: spin inertia, LCS lamps, gauges, button presses
     for (const pid of ['A', 'B']) {
@@ -2255,6 +2296,9 @@ export function buildPlant(scene) {
     colliders,
     walk,
     proximity,
+    fieldStations,
+    hotSurfaces,
+    signalSample: () => { sampleFlashUntil = performance.now() / 1000 + 1.25; },
     roomFloors,
     lampMaterials,
     floodLights,

@@ -204,6 +204,20 @@ export function buildEngineerAvatar({ helmetHex = null, ringHex = '#0284c7', wit
     spine.add(collar);
     spine.add(mesh(new THREE.BoxGeometry(0.05, 0.07, 0.01), m.white || base.eyeWhite, 0, 0.3, 0.135));
   }
+  const harness = new THREE.Group();
+  const webbing = new THREE.MeshStandardMaterial({ color: '#993b22', roughness: 0.88 });
+  for (const x of [-0.095, 0.095]) {
+    for (const z of [-0.164, 0.164]) {
+      harness.add(mesh(new THREE.BoxGeometry(0.036, 0.39, 0.025), webbing, x, 0.27, z));
+    }
+    harness.add(mesh(new THREE.BoxGeometry(0.04, 0.035, 0.32), webbing, x, 0.46, 0));
+  }
+  harness.add(mesh(new THREE.BoxGeometry(0.20, 0.036, 0.027), webbing, 0, 0.28, -0.17));
+  harness.userData.dynamic = true;
+  harness.visible = false;
+  spine.add(harness);
+  optimize(harness);
+
   // Radio & gas detector clipped to the vest
   const chestRadio = mesh(new THREE.BoxGeometry(0.05, 0.11, 0.03), m.radio, -0.1, 0.36, 0.145);
   spine.add(chestRadio);
@@ -305,6 +319,7 @@ export function buildEngineerAvatar({ helmetHex = null, ringHex = '#0284c7', wit
     helmetMat,
     handRadio,
     chestRadio,
+    harness,
     phase: Math.random() * Math.PI * 2,
     idleT: Math.random() * 10,
   };

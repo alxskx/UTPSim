@@ -204,6 +204,12 @@ def coop_join(payload: dict) -> tuple[int, dict]:
         }
 
 
+def _pose_health(value: object) -> int:
+    if isinstance(value, (int, float)) and 0 <= value <= 100:
+        return round(value)
+    return 100
+
+
 def coop_sync(payload: dict) -> tuple[int, dict]:
     now = time.time()
     code = str(payload.get("room") or "").strip().upper()
@@ -230,6 +236,9 @@ def coop_sync(payload: dict) -> tuple[int, dict]:
                 "y": max(0.0, min(40.0, float(pose.get("y", 0.0) or 0.0))),
                 "climbing": bool(pose.get("climbing", False)),
                 "activeRoom": pose.get("activeRoom"),
+                "health": _pose_health(pose.get("health")),
+                "harness": pose.get("harness") is True,
+                "attached": pose.get("harness") is True and pose.get("attached") is True,
             }
 
         # Role / look change while in the room (role seats still limited)
@@ -269,6 +278,10 @@ def coop_sync(payload: dict) -> tuple[int, dict]:
             if isinstance(actions, list):
                 for act in actions[:20]:
                     if isinstance(act, dict) and "type" in act:
+                        if act["type"] == "heater_work" and (
+                            player.get("roleKey") != "hse" or not isinstance(act.get("payload"), bool)
+                        ):
+                            continue
                         room["pendingActions"].append({
                             "from": player["callsign"],
                             "type": act["type"],

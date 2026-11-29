@@ -42,36 +42,64 @@
     <strong>3D Engine Warning:</strong> Failed to load Three.js from CDN (unpkg.com). Press <kbd>Q</kbd> to use the DCS without the 3D plant.
   </div>
 
-  <!-- Top status bar -->
   <header class="topbar">
     <div class="brand">
-      <span class="badge-live" id="sim-status-dot"></span>
-      <div>
-        <div class="brand-title">CDU UNIT 11 // 3D PLANT</div>
-        <div class="brand-sub" id="scenario-subtitle">Normal operation</div>
-      </div>
+      <span id="sim-status-dot" class="hidden" aria-hidden="true"></span>
+      <strong class="brand-title">CDU 11</strong>
+      <span class="brand-sub" id="crew-role-label">Field Op</span>
     </div>
-
+    <time id="plant-clock">08:00</time>
     <div class="top-controls" id="top-controls">
-      <select id="scenario-select" aria-label="Session / drill"></select>
-      <div class="timer-pill" id="shift-timer">00:00:00</div>
-      <div class="btn-group host-only">
-        <button class="btn" id="btn-pause" title="Freeze / run the simulation (Space)">Run</button>
-        <button class="btn" id="btn-speed" title="Simulation speed">1×</button>
-      </div>
-      <button class="btn alarm-pill" id="btn-alarm-pill" title="Open DCS alarm page">Alarms: <span id="top-alarm-count">0</span></button>
-      <div class="score-pill" title="Products on-spec this session">On-spec: <strong id="top-score-val">100</strong>%</div>
-      <button class="btn btn-primary" id="btn-open-dcs" title="Open the CDU DCS (Q)">🖥 DCS [Q]</button>
-      <button class="btn" id="btn-coop" title="Co-op crew &amp; radio">🤝 Co-op</button>
-      <button class="btn" id="btn-crew" title="Choose your role and character">👷 <span id="crew-role-label">Field Op</span></button>
-      <button class="btn optional" id="btn-time" title="Plant clock (24 h in 20 min) — click +4 h">☀ 08:00</button>
-      <button class="btn optional" id="btn-labels" title="Show / hide 3D equipment tags">Tags</button>
-      <button class="btn optional" id="btn-sound" title="Alarm horn on / off">Sound: Off</button>
-      <button class="btn optional" id="btn-briefing" title="Session briefing">Briefing</button>
-      <button class="btn optional host-only" id="btn-reset" title="Restart the current session">Reset</button>
+      <button class="btn alarm-pill" id="btn-alarm-pill" title="Open alarms">Alarms <span id="top-alarm-count">0</span><span id="top-alarm-detail"></span></button>
+      <button class="btn" id="btn-open-dcs" title="Open the CDU DCS (Q)">DCS <kbd>Q</kbd></button>
+      <button class="btn" id="btn-more" aria-controls="shift-menu" aria-expanded="false">Shift <kbd>Esc</kbd></button>
     </div>
-    <button class="btn top-more" id="btn-more" title="More" aria-label="More options">⋯</button>
   </header>
+
+  <div id="shift-menu" class="shift-menu hidden" aria-label="Shift menu">
+    <div class="shift-menu-head">
+      <div><h2>Shift</h2><p id="scenario-subtitle">Normal operation</p></div>
+      <button class="btn" id="close-shift" aria-label="Close shift menu">Close</button>
+    </div>
+    <div class="shift-stats"><span>Elapsed <strong id="shift-timer">00:00:00</strong></span><span>On spec <strong id="top-score-val">100</strong>%</span></div>
+    <div class="shift-menu-controls host-only" aria-label="Host controls">
+      <label for="scenario-select">Session</label><select id="scenario-select"></select>
+      <button class="btn" id="btn-pause">Run</button>
+      <button class="btn" id="btn-speed">1×</button>
+      <button class="btn" id="btn-time">Advance daylight</button>
+      <button class="btn" id="btn-reset">Restart</button>
+    </div>
+    <div class="shift-menu-controls">
+      <button class="btn" id="btn-coop">Crew radio</button>
+      <button class="btn" id="btn-crew">Role &amp; character</button>
+      <button class="btn" id="btn-briefing">Briefing</button>
+      <button class="btn" id="btn-labels">Equipment tags</button>
+      <button class="btn" id="btn-sound">Alarm sound off</button>
+      <label class="motion-setting"><input type="checkbox" id="reduced-motion"> Reduce camera motion</label>
+      <button class="btn" id="btn-debrief">Shift debrief</button>
+    </div>
+  </div>
+
+  <div id="field-notice" class="hidden" role="status"></div>
+  <div id="heat-warning" aria-hidden="true"></div>
+  <aside id="field-status" class="hidden" aria-label="Operator status">
+    <label for="health-bar">Health</label><meter id="health-bar" min="0" max="100" value="100">100</meter>
+    <label for="stamina-bar">Stamina</label><meter id="stamina-bar" min="0" max="100" value="100">100</meter>
+    <p id="field-condition" role="status"></p>
+  </aside>
+  <aside id="drill-card" class="hidden" aria-label="Heater inspection">
+    <strong>Heater inspection</strong>
+    <p id="drill-objective"></p>
+    <p id="work-status" role="status" class="hidden"></p>
+  </aside>
+  <button id="hse-control" class="btn hidden">Stop heater work</button>
+
+  <dialog id="field-report">
+    <div class="field-report-head"><h2 id="field-report-title"></h2><button type="button" id="close-field-report" class="btn">Close</button></div>
+    <div id="field-report-body"></div>
+    <button type="button" id="export-debrief" class="btn hidden">Download debrief</button>
+  </dialog>
+  <div id="coop-connection" class="hidden" role="status"></div>
 
   <!-- Unit inspector -->
   <div class="inspector-toast hidden" id="inspector-toast">
@@ -88,14 +116,16 @@
   <!-- Proximity prompt & controls hint -->
   <button id="proximity-hint" class="proximity-hint hidden"></button>
   <div id="walk-hint" class="walk-hint">
-    <strong>Click</strong> view = mouse-look · <strong>WASD</strong> walk · <strong>Shift</strong> run · <strong>Scroll</strong> zoom · <strong>E</strong> use · <strong>Q</strong> DCS · <strong>Enter</strong> chat · hold <strong>Tab</strong> radio
+    <strong>WASD</strong> walk · <strong>Shift</strong> sprint · <strong>Click</strong> look · <strong>E</strong> interact
   </div>
 
   <!-- Alert banner (SIS trips, PSV lifts …) -->
   <div id="plant-alert" class="plant-alert hidden"></div>
 
   <!-- Camera bar -->
-  <nav class="cam-bar" id="cam-bar">
+  <details class="cam-bar" id="cam-bar">
+    <summary>Views</summary>
+    <nav aria-label="Camera views">
     <button class="cam-btn active" id="btn-walk">V Walk</button>
     <button class="cam-btn" data-cam="overview">1 Overview</button>
     <button class="cam-btn" data-cam="pumps">2 Pumps</button>
@@ -105,7 +135,8 @@
     <button class="cam-btn" data-cam="flare">6 Flare</button>
     <button class="cam-btn" data-cam="controlroom">7 Control Room</button>
     <button class="cam-btn" data-cam="utility">8 Utilities</button>
-  </nav>
+    </nav>
+  </details>
 
   <!-- CDU Unit 11 DCS (your DCS simulator pages, running on the same plant) -->
   <div id="dcs-overlay" class="dcs-overlay hidden">
