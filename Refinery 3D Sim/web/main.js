@@ -550,7 +550,13 @@ function updateProximityPrompt() {
   const v = bridge.view();
   let text = '';
   let action = '';
-  if (near.id === 'CR-101' || near.id === 'DCS-01') {
+  if (near.kind === 'climbing') {
+    text = `Climbing — ${near.name}`;
+    action = '';
+  } else if (near.kind === 'ladder') {
+    text = near.dir > 0 ? `[E] Climb up ladder → ${near.name}` : `[E] Climb down ladder (to ${fmt(near.toY, 1)} m)`;
+    action = `ladder:${near.id}:${near.dir}`;
+  } else if (near.id === 'CR-101' || near.id === 'DCS-01') {
     text = near.inside ? 'Inside CR-101 · [E] Open DCS-01' : 'CR-101 door · [E] Open DCS';
     action = 'dcs:index';
   } else if (near.id === 'MCC-101') {
@@ -603,9 +609,10 @@ function updateProximityPrompt() {
 function triggerProximityAction() {
   if (proximityHint.classList.contains('hidden')) return;
   const act = proximityHint.dataset.action || '';
-  const [kind, arg] = act.split(':');
+  const [kind, arg, arg2] = act.split(':');
   const s = S();
-  if (kind === 'dcs') openDcs(arg);
+  if (kind === 'ladder') sceneCtrl?.startClimb(arg, Number(arg2));
+  else if (kind === 'dcs') openDcs(arg);
   else if (kind === 'inspect') showInspector(arg);
   else if (kind === 'motor') {
     if (!fieldAllowed()) { fieldToast('Only field operators / engineers restart motors in the field.'); return; }
@@ -968,9 +975,11 @@ function adaptQuality(dtReal) {
   fpsTime = 0;
   fpsFrames = 0;
   let next = pixelRatio;
-  // Below ~18 fps the browser is usually throttling a hidden/background window
-  if (lastFps >= 18 && lastFps < 40) next = Math.max(PR_MIN, pixelRatio - 0.15);
-  else if (lastFps > 55) next = Math.min(PR_MAX, pixelRatio + 0.1);
+  // Below ~15 fps the browser is usually throttling a hidden/background window
+  const lowFps = IS_TOUCH ? 24 : 40;
+  const goodFps = IS_TOUCH ? 28.5 : 55;
+  if (lastFps >= 15 && lastFps < lowFps) next = Math.max(PR_MIN, pixelRatio - 0.15);
+  else if (lastFps > goodFps) next = Math.min(PR_MAX, pixelRatio + 0.1);
   if (Math.abs(next - pixelRatio) > 0.001) {
     pixelRatio = next;
     sceneCtrl.setPixelRatio(pixelRatio);
@@ -979,8 +988,11 @@ function adaptQuality(dtReal) {
 
 let lastPumpState = null;
 let sceneAccum = 0;
+// Phones: render at ~30 fps (steadier frame pacing, half the GPU work and heat)
+const FRAME_MIN_MS = IS_TOUCH ? 1000 / 31 : 0;
 function animate(now) {
   requestAnimationFrame(animate);
+  if (FRAME_MIN_MS && now - lastTime < FRAME_MIN_MS) return;
   const dtReal = Math.max(0, Math.min((now - lastTime) / 1000, 0.25));
   lastTime = now;
   if (!isCoopClient) worldHours = (worldHours + WORLD_HOURS_PER_SEC * dtReal) % 24;

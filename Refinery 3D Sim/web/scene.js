@@ -89,7 +89,7 @@ export function createRefineryScene(
   const renderer = new THREE.WebGLRenderer({ antialias: !mobile, powerPreference: 'high-performance' });
   renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, mobile ? 1.0 : 1.25));
   renderer.setSize(container.clientWidth || window.innerWidth, container.clientHeight || window.innerHeight);
-  renderer.shadowMap.enabled = true;
+  renderer.shadowMap.enabled = !mobile;   // shadows are the most expensive pass on phones
   renderer.shadowMap.type = THREE.PCFShadowMap;
   renderer.shadowMap.autoUpdate = false;
   renderer.shadowMap.needsUpdate = true;
@@ -176,7 +176,7 @@ export function createRefineryScene(
 
   const sun = new THREE.DirectionalLight('#fff8ea', 2.45);
   sun.position.set(48, 68, 36);
-  sun.castShadow = true;
+  sun.castShadow = !mobile;
   sun.shadow.mapSize.set(mobile ? 512 : 1024, mobile ? 512 : 1024);
   sun.shadow.camera.near = 5;
   sun.shadow.camera.far = 240;
@@ -272,7 +272,8 @@ export function createRefineryScene(
           entry.vel.set(0, 0, 0);
         }
         if (nx !== entry.targetPos.x || nz !== entry.targetPos.z || entry.lastRx == null) entry.lastRx = nowT;
-        entry.targetPos.set(nx, 0, nz);
+        entry.targetPos.set(nx, Number(p.pose.y || 0), nz);
+        entry.climbing = Boolean(p.pose.climbing);
         entry.targetYaw = Number(p.pose.rotY || 0);
         entry.moving = Boolean(p.pose.moving);
         entry.talking = Boolean(p.pose.talking);
@@ -306,7 +307,8 @@ export function createRefineryScene(
   const navH = Math.ceil((NB.maxZ - NB.minZ) / NAV_CELL);
   const navBlocked = new Uint8Array(navW * navH);
   for (const b of colliders) {
-    const inf = 0.5;
+    if ((b.minY ?? 0) > 1.6) continue;   // overhead pipes / platforms do not block walking on the ground
+    const inf = 0.38;
     const i0 = Math.max(0, Math.floor((b.minX - inf - NB.minX) / NAV_CELL));
     const i1 = Math.min(navW - 1, Math.floor((b.maxX + inf - NB.minX) / NAV_CELL));
     const j0 = Math.max(0, Math.floor((b.minZ - inf - NB.minZ) / NAV_CELL));
@@ -316,9 +318,19 @@ export function createRefineryScene(
       if (cz < b.minZ - inf || cz > b.maxZ + inf) continue;
       for (let i = i0; i <= i1; i++) {
         const cx = NB.minX + (i + 0.5) * NAV_CELL;
-        if (cx >= b.minX - inf && cx <= b.maxX + inf) navBlocked[j * navW + i] = 1;
+        if (b.r != null ? Math.hypot(cx - b.cx, cz - b.cz) <= b.r + inf : cx >= b.minX - inf && cx <= b.maxX + inf) navBlocked[j * navW + i] = 1;
       }
     }
+  }
+  // Low stairs / pipe crossovers are walkable even where a pipe or wall blocks the ground
+  for (const sf of plant.walk.surfaces) {
+    if ((sf.type !== 'ramp' && sf.type !== 'box') || Math.max(sf.y ?? 0, sf.y0 ?? 0, sf.y1 ?? 0) > 2) continue;
+    // only cells whose centre lies on the stair (so neighbouring pipes stay blocked)
+    const i0 = Math.max(0, Math.ceil((sf.minX - NB.minX) / NAV_CELL - 0.5));
+    const i1 = Math.min(navW - 1, Math.floor((sf.maxX - NB.minX) / NAV_CELL - 0.5));
+    const j0 = Math.max(0, Math.ceil((sf.minZ - NB.minZ) / NAV_CELL - 0.5));
+    const j1 = Math.min(navH - 1, Math.floor((sf.maxZ - NB.minZ) / NAV_CELL - 0.5));
+    for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) navBlocked[j * navW + i] = 0;
   }
   const navCell = (x, z) => [
     THREE.MathUtils.clamp(Math.floor((x - NB.minX) / NAV_CELL), 0, navW - 1),
@@ -440,11 +452,28 @@ export function createRefineryScene(
   }
 
 
-  function resolveCollisions(pos) {
-    const r = 0.48;
+  const BODY_H = 1.75;
+  const STEP = 0.55;
+  /** Push `pos` out of every solid that overlaps the body height band [y, y + BODY_H]. */
+  function resolveCollisions(pos, y = 0) {
+    const r = 0.35;
     pos.x = THREE.MathUtils.clamp(pos.x, NB.minX + 0.5, NB.maxX - 0.5);
     pos.z = THREE.MathUtils.clamp(pos.z, NB.minZ + 0.5, NB.maxZ - 0.5);
+    const feet = y + 0.2;   // small objects under the feet can be stepped over
     for (const box of colliders) {
+      if ((box.maxY ?? Infinity) <= feet || (box.minY ?? 0) >= y + BODY_H) continue;
+      if (pos.x < box.minX - r || pos.x > box.maxX + r || pos.z < box.minZ - r || pos.z > box.maxZ + r) continue;
+      if (box.r != null) {
+        const dx = pos.x - box.cx;
+        const dz = pos.z - box.cz;
+        const d = Math.hypot(dx, dz);
+        const min = box.r + r;
+        if (d < min) {
+          if (d > 1e-6) { pos.x = box.cx + (dx / d) * min; pos.z = box.cz + (dz / d) * min; }
+          else pos.x = box.cx + min;
+        }
+        continue;
+      }
       const cx = THREE.MathUtils.clamp(pos.x, box.minX, box.maxX);
       const cz = THREE.MathUtils.clamp(pos.z, box.minZ, box.maxZ);
       const dx = pos.x - cx;
@@ -460,6 +489,104 @@ export function createRefineryScene(
         }
       }
     }
+  }
+
+  // ---- Walkable surfaces: stairs, platforms, roofs ----
+  const surfaces = plant.walk.surfaces;
+  const ladders = plant.walk.ladders;
+  const TAU = Math.PI * 2;
+  function surfaceHeight(sf, x, z) {
+    switch (sf.type) {
+      case 'box':
+        return x >= sf.minX && x <= sf.maxX && z >= sf.minZ && z <= sf.maxZ ? sf.y : null;
+      case 'ramp': {
+        if (x < sf.minX || x > sf.maxX || z < sf.minZ || z > sf.maxZ) return null;
+        const a = sf.axis === 'x' ? x : z;
+        const t = THREE.MathUtils.clamp((a - sf.a0) / (sf.a1 - sf.a0), 0, 1);
+        return sf.y0 + (sf.y1 - sf.y0) * t;
+      }
+      case 'ring': {
+        const dx = x - sf.cx;
+        const dz = z - sf.cz;
+        const d = Math.hypot(dx, dz);
+        if (d < sf.rIn || d > sf.rOut) return null;
+        if (sf.len >= TAU - 1e-3) return sf.y;
+        let th = Math.atan2(-dz, dx) - sf.a0;
+        th = ((th % TAU) + TAU) % TAU;
+        return th <= sf.len ? sf.y : null;
+      }
+      case 'spiral': {
+        const dx = x - sf.cx;
+        const dz = z - sf.cz;
+        const d = Math.hypot(dx, dz);
+        if (d < sf.rIn || d > sf.rOut) return null;
+        const lo = Math.min(sf.a0, sf.a1);
+        const hi = Math.max(sf.a0, sf.a1);
+        let th = Math.atan2(dz, dx);
+        while (th < lo - 0.05) th += TAU;
+        while (th > hi + 0.05) th -= TAU;
+        if (th < lo - 0.05 || th > hi + 0.05) return null;
+        const t = THREE.MathUtils.clamp((th - sf.a0) / (sf.a1 - sf.a0), 0, 1);
+        return sf.y0 + (sf.y1 - sf.y0) * t;
+      }
+      case 'cone': {
+        const d = Math.hypot(x - sf.cx, z - sf.cz);
+        if (d > sf.r) return null;
+        return sf.yEdge + (sf.yTop - sf.yEdge) * (1 - d / sf.r);
+      }
+      default:
+        return null;
+    }
+  }
+  /**
+   * Height you can stand at (x, z) starting from height y: the highest surface within a step,
+   * or null if there is nothing to stand on (edge of a platform → blocked by its handrail).
+   */
+  function standHeight(x, z, y) {
+    let best = y <= STEP ? 0 : null;
+    for (const sf of surfaces) {
+      const h = surfaceHeight(sf, x, z);
+      if (h == null || Math.abs(h - y) > STEP) continue;
+      if (best == null || h > best) best = h;
+    }
+    return best;
+  }
+  /** Move horizontally with collisions and stairs; returns false if the move was blocked. */
+  function stepMove(obj, dx, dz) {
+    const p = obj.position;
+    const next = new THREE.Vector3(p.x + dx, 0, p.z + dz);
+    resolveCollisions(next, p.y);
+    const h = standHeight(next.x, next.z, p.y);
+    if (h == null) return false;
+    p.x = next.x;
+    p.z = next.z;
+    p.y += (h - p.y) * 0.6;
+    if (Math.abs(h - p.y) < 0.01) p.y = h;
+    return true;
+  }
+
+  // ---- Ladders: [E] climb up / down ----
+  let climb = null;   // { ld, dir: 1 | -1 }
+  function startClimb(id, dir) {
+    const ld = ladders.find((l) => l.id === id);
+    if (!ld || climb) return false;
+    climb = { ld, dir };
+    moveTarget = null;
+    moveQueue = [];
+    waypointRing.visible = false;
+    engineerGroup.position.set(ld.x, dir > 0 ? ld.y0 : ld.y1, ld.z);
+    engineerGroup.rotation.y = ld.yaw;
+    return true;
+  }
+  function updateClimb(dt) {
+    const { ld, dir } = climb;
+    const p = engineerGroup.position;
+    p.x = ld.x;
+    p.z = ld.z;
+    engineerGroup.rotation.y = ld.yaw;
+    p.y += dir * 1.5 * dt;
+    if (dir > 0 && p.y >= ld.y1) { p.set(ld.top.x, ld.y1, ld.top.z); climb = null; }
+    else if (dir < 0 && p.y <= ld.y0) { p.set(ld.bottom.x, ld.y0, ld.bottom.z); climb = null; }
   }
 
   // Continuous 24-hour Earth sky/lighting cycle
@@ -605,7 +732,12 @@ export function createRefineryScene(
   }
 
   function walkTo(target) {
+    if (climb) return;
     const pt = new THREE.Vector3(target.x, 0, target.z);
+    if (engineerGroup.position.y > 0.4) {   // on a platform: walk straight (stairs / edges handled by stepMove)
+      setPath([pt]);
+      return;
+    }
     resolveCollisions(pt);
     const path = findPath(engineerGroup.position, pt);
     setPath(path && path.length ? path : [pt]);
@@ -621,6 +753,7 @@ export function createRefineryScene(
   }
 
   function resetEngineerPosition() {
+    climb = null;
     engineerGroup.position.set(4, 0, 12);
     engineerGroup.rotation.y = Math.PI;
     moveTarget = null;
@@ -668,18 +801,33 @@ export function createRefineryScene(
     const consider = (item, dist, score) => {
       if (!best || score < best.score) best = { ...item, dist, score };
     };
+    if (climb) return { id: 'ladder', kind: 'climbing', name: climb.ld.name, dist: 0, inside: false };
+    // Ladders: prompt at the bottom and at the top
+    for (const ld of ladders) {
+      for (const [pt, y, dir] of [[ld.bottom, ld.y0, 1], [ld.top, ld.y1, -1]]) {
+        if (Math.abs(ep.y - y) > 0.6) continue;
+        const dist = Math.hypot(ep.x - pt.x, ep.z - pt.z);
+        if (dist <= 0.85) consider({ id: ld.id, kind: 'ladder', dir, name: ld.name, toY: dir > 0 ? ld.y1 : ld.y0 }, dist, dist - 30);
+      }
+    }
+    const onGround = ep.y < 0.6;
     for (const item of plant.proximity) {
+      if (!onGround) continue;
       const dist = Math.hypot(ep.x - item.pos.x, ep.z - item.pos.z);
       if (dist > item.radius) continue;
-      const bonus = item.kind === 'pump_lcs' ? 20 : item.kind === 'instrument' ? 10 : 0;
+      const bonus = item.kind === 'pump_lcs' ? 20 : item.kind === 'valve' ? 15 : item.kind === 'instrument' ? 10 : 0;
       consider(item, dist, dist - bonus);
     }
     for (const room of enterableRooms) {
+      if (!onGround) continue;
       const dist = Math.hypot(ep.x - room.approachPoint.x, ep.z - room.approachPoint.z - 0.8);
       if (dist <= 3.2) consider({ id: room.id }, dist, dist - 5);
     }
     if (!best) return null;
-    return { id: best.id, dist: best.dist, inside: false, kind: best.kind || 'equipment', pump: best.pump || null };
+    return {
+      id: best.id, dist: best.dist, inside: false, kind: best.kind || 'equipment', pump: best.pump || null,
+      dir: best.dir, name: best.name, toY: best.toY,
+    };
   }
 
   // Raycast click (skip invisible roof cutaways!)
@@ -877,11 +1025,13 @@ export function createRefineryScene(
     const running = keysDown.has('ShiftLeft') || keysDown.has('ShiftRight') || stick.run;
     const stickMag = Math.min(1, Math.hypot(stick.x, stick.y));
     const speed = (running ? 8.0 : 4.5) * (stickMag > 0.05 && keysDown.size === 0 ? Math.max(0.35, stickMag) : 1);
-    if (moveVec.lengthSq() > 0.001) {
+    if (climb) {
+      isMoving = true;
+      updateClimb(dtReal);
+    } else if (moveVec.lengthSq() > 0.001) {
       isMoving = true;
       moveVec.normalize();
-      engineerGroup.position.addScaledVector(moveVec, speed * dtReal);
-      resolveCollisions(engineerGroup.position);
+      stepMove(engineerGroup, moveVec.x * speed * dtReal, moveVec.z * speed * dtReal);
       const targetYaw = Math.atan2(moveVec.x, moveVec.z);
       let diff = targetYaw - engineerGroup.rotation.y;
       while (diff > Math.PI) diff -= Math.PI * 2;
@@ -897,8 +1047,8 @@ export function createRefineryScene(
       if (dist > 0.3) {
         isMoving = true;
         toTarget.normalize();
-        engineerGroup.position.addScaledVector(toTarget, Math.min(dist, 4.5 * dtReal));
-        resolveCollisions(engineerGroup.position);
+        const stepLen = Math.min(dist, 4.5 * dtReal);
+        if (!stepMove(engineerGroup, toTarget.x * stepLen, toTarget.z * stepLen)) { moveTarget = null; moveQueue = []; waypointRing.visible = false; }
         const targetYaw = Math.atan2(toTarget.x, toTarget.z);
         let diff = targetYaw - engineerGroup.rotation.y;
         while (diff > Math.PI) diff -= Math.PI * 2;
@@ -910,7 +1060,7 @@ export function createRefineryScene(
       }
     }
 
-    animateAvatar(localAvatar, { moving: isMoving, running: isMoving && speed > 6, talking: localTalking, dt: dtReal });
+    animateAvatar(localAvatar, { moving: isMoving, running: isMoving && !climb && speed > 6, talking: localTalking, climbing: !!climb, dt: dtReal });
 
     lastMoving = isMoving;
 
@@ -926,7 +1076,7 @@ export function createRefineryScene(
       while (diff < -Math.PI) diff += Math.PI * 2;
       r.group.rotation.y += diff * Math.min(1, dtReal * 10);
       const remoteRunning = r.group.position.distanceTo(r.targetPos) > 1.2;
-      animateAvatar(r, { moving: r.moving, running: remoteRunning, talking: Boolean(r.talking), dt: dtReal });
+      animateAvatar(r, { moving: r.moving, running: remoteRunning && !r.climbing, talking: Boolean(r.talking), climbing: Boolean(r.climbing), dt: dtReal });
     }
 
     // Detect if OP-01 is inside an enterable room & toggle roof cutaway
@@ -943,7 +1093,7 @@ export function createRefineryScene(
     }
 
     engRingMat.opacity = engineerMode ? 0.65 + 0.25 * Math.sin(elapsed * 4) : 0.3;
-    labelAnchors['OP-01'].set(ep.x, 2.35, ep.z);
+    labelAnchors['OP-01'].set(ep.x, ep.y + 2.35, ep.z);
     if (waypointRing.visible) {
       const pulse = 0.85 + 0.2 * Math.sin(elapsed * 7);
       waypointRing.scale.set(pulse, pulse, 1);
@@ -953,7 +1103,7 @@ export function createRefineryScene(
     if (engineerMode) {
       const activeDist = activeRoom ? Math.min(engDist, 7.2) : engDist;
       const activePitch = activeRoom ? Math.max(engPitch, 0.52) : engPitch;
-      const lookAt = new THREE.Vector3(ep.x, 1.45, ep.z);
+      const lookAt = new THREE.Vector3(ep.x, ep.y + 1.45, ep.z);
       const offset = new THREE.Vector3(
         Math.sin(engYaw) * Math.cos(activePitch) * activeDist,
         Math.sin(activePitch) * activeDist,
@@ -993,7 +1143,8 @@ export function createRefineryScene(
       renderer.shadowMap.needsUpdate = true;
     }
     shadowAccum += dtReal;
-    if (shadowAccum >= 0.08) {
+    // whole-site shadows (overview cameras) are expensive and barely change: refresh them 2× per second
+    if (shadowAccum >= (engineerMode ? 0.08 : 0.5)) {
       shadowAccum = 0;
       renderer.shadowMap.needsUpdate = true;
     }
@@ -1001,12 +1152,14 @@ export function createRefineryScene(
     renderer.render(scene, camera);
   }
 
+  const _proj = new THREE.Vector3();
+  const labelEntries = Object.entries(labelAnchors);
   function getProjectedLabels() {
     const w = renderer.domElement.clientWidth;
     const h = renderer.domElement.clientHeight;
     const out = [];
-    for (const [id, anchor] of Object.entries(labelAnchors)) {
-      const proj = anchor.clone().project(camera);
+    for (const [id, anchor] of labelEntries) {
+      const proj = _proj.copy(anchor).project(camera);
       const visible = proj.z >= -1 && proj.z <= 1;
       out.push({
         id,
@@ -1016,8 +1169,7 @@ export function createRefineryScene(
       });
     }
     for (const r of remoteAvatars.values()) {
-      const anchor = new THREE.Vector3(r.group.position.x, 2.35, r.group.position.z);
-      const proj = anchor.project(camera);
+      const proj = _proj.set(r.group.position.x, r.group.position.y + 2.35, r.group.position.z).project(camera);
       out.push({
         id: `remote:${r.playerId}`,
         playerId: r.playerId,
@@ -1072,6 +1224,8 @@ export function createRefineryScene(
       z: Number(engineerGroup.position.z.toFixed(2)),
       rotY: Number(engineerGroup.rotation.y.toFixed(2)),
       moving: lastMoving,
+      y: Number(engineerGroup.position.y.toFixed(2)),
+      climbing: !!climb,
       talking: localTalking,
       activeRoom: activeRoom?.id || null,
     }),
@@ -1080,6 +1234,9 @@ export function createRefineryScene(
     setLocalLook,
     releaseMouseLook,
     isMouseLook: () => mouseLook,
+    startClimb,
+    _nav: { findPath, navFree, navCell, standHeight, colliders },
+    getEngineerHeight: () => engineerGroup.position.y,
     setMoveInput: (x, y, run = false) => {
       stick.x = x; stick.y = y; stick.run = run;
       if (Math.abs(x) + Math.abs(y) > 0.05) {

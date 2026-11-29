@@ -275,7 +275,7 @@ function tagEquipment(group, equipId) {
 }
 
 /** Merge all static meshes inside `root` per material to cut draw calls. */
-function optimize(root) {
+export function optimize(root) {
   root.updateMatrixWorld(true);
   const inv = new THREE.Matrix4().copy(root.matrixWorld).invert();
   const buckets = new Map();
@@ -358,7 +358,43 @@ export function buildPlant(scene) {
   const floodLights = [];
   const dyn = {}; // animated parts
 
-  const addCollider = (minX, maxX, minZ, maxZ) => colliders.push({ minX, maxX, minZ, maxZ });
+  /** Axis-aligned solid box; minY/maxY let you walk under (pipes overhead) or over it (low walls from a stair). */
+  const addCollider = (minX, maxX, minZ, maxZ, minY = 0, maxY = Infinity) => colliders.push({ minX, maxX, minZ, maxZ, minY, maxY });
+  /** Round solid (tanks, column, stacks, poles). */
+  const addCircle = (cx, cz, r, minY = 0, maxY = Infinity) => colliders.push({ cx, cz, r, minX: cx - r, maxX: cx + r, minZ: cz - r, maxZ: cz + r, minY, maxY });
+  const _bb = new THREE.Box3();
+  /** Solid box around a placed object (valves, instruments). */
+  const colliderFrom = (obj, pad = 0.03) => {
+    obj.updateMatrixWorld(true);
+    _bb.setFromObject(obj);
+    if (_bb.isEmpty()) return;
+    addCollider(_bb.min.x - pad, _bb.max.x + pad, _bb.min.z - pad, _bb.max.z + pad, _bb.min.y, _bb.max.y);
+  };
+  // Walkable surfaces above the ground (stairs, platforms, roofs) and ladders
+  const walk = { surfaces: [], ladders: [] };
+  const addFloor = (minX, maxX, minZ, maxZ, y) => walk.surfaces.push({ type: 'box', minX, maxX, minZ, maxZ, y });
+  /** Straight stair: height goes y0 → y1 as `axis` coordinate goes a0 → a1. */
+  const addStair = (minX, maxX, minZ, maxZ, axis, a0, a1, y0, y1) => walk.surfaces.push({ type: 'ramp', minX, maxX, minZ, maxZ, axis, a0, a1, y0, y1 });
+  /** Circular platform segment; angle θ measured as (x = cos θ, z = −sin θ) like RingGeometry rotated flat. */
+  const addRingFloor = (cx, cz, rIn, rOut, a0, len, y) => walk.surfaces.push({ type: 'ring', cx, cz, rIn, rOut, a0, len, y });
+  /** Spiral stair around a tank; angle θ measured as (x = cos θ, z = sin θ). */
+  const addSpiral = (cx, cz, rIn, rOut, a0, a1, y0, y1) => walk.surfaces.push({ type: 'spiral', cx, cz, rIn, rOut, a0, a1, y0, y1 });
+  /** Conical tank roof. */
+  const addCone = (cx, cz, r, yEdge, yTop) => walk.surfaces.push({ type: 'cone', cx, cz, r, yEdge, yTop });
+  /**
+   * Caged ladder from y0 to y1. Climber stands on the cage side (local +Z of the ladder group).
+   * bottom / top are where you step off at each level (must be on walkable ground / platform).
+   */
+  const addLadder = (x, z, rotY, y0, y1, bottom, top, name) => {
+    const ox = Math.sin(rotY) * 0.35;
+    const oz = Math.cos(rotY) * 0.35;
+    walk.ladders.push({
+      id: `L${walk.ladders.length}`, name, y0, y1,
+      x: x + ox, z: z + oz, yaw: rotY + Math.PI,
+      bottom: { x: bottom ? bottom[0] : x + ox * 1.6, z: bottom ? bottom[1] : z + oz * 1.6 },
+      top: { x: top[0], z: top[1] },
+    });
+  };
 
   function finishEquip(group, id, anchor) {
     optimize(group);
@@ -522,6 +558,7 @@ export function buildPlant(scene) {
   const poles = [[-45, 14], [-20, 14], [5, 14], [30, 14], [52, 14], [-30, -11.5], [0, -11.5], [25, -11.5], [45, -20], [25, 24.5], [-33, 24.5], [-46, -27]];
   poles.forEach(([px, pz], poleIdx) => {
     cyl(lights, 0.12, 11, M.struct, px, 5.5, pz, 'y', 8, 0.08);
+    addCircle(px, pz, 0.16);
     box(lights, 1.2, 0.08, 0.08, M.struct, px, 10.9, pz);
     const lMat = new THREE.MeshStandardMaterial({ color: '#ffefc4', emissive: '#ffd580', emissiveIntensity: 0.15 });
     lampMaterials.push(lMat);
@@ -550,6 +587,8 @@ export function buildPlant(scene) {
     g.position.set(x, 0, z);
     g.rotation.y = rotY;
     signs.add(g);
+    for (const dx of [-w / 2 + 0.25, w / 2 - 0.25]) addCircle(x + Math.cos(rotY) * dx, z - Math.sin(rotY) * dx, 0.1);
+    addCollider(x - w / 2, x + w / 2, z - 0.05, z + 0.05, 1.65, 2.75);
   }
   signBoard(-8, 9.6, 0, ['CDU-101 PROCESS AREA', 'Hard hat · FR clothing · H2S monitor required']);
   signBoard(41.5, 4.0, 0, ['UTILITY AREA', 'Cooling water · Steam · Boiler'], { bg: '#14532d' });
@@ -562,6 +601,8 @@ export function buildPlant(scene) {
   // =========================================================================
   const pipeGroup = new THREE.Group();
   const labelGroup = new THREE.Group();
+  const labelQueue = [];
+  const labelMat = new THREE.MeshStandardMaterial({ roughness: 0.55, metalness: 0.05 });
   const LABEL_STYLES = {
     hc: { bg: '#facc15', fg: '#111111' },
     water: { bg: '#15803d', fg: '#ffffff' },
@@ -603,17 +644,52 @@ export function buildPlant(scene) {
     }
     const pxPerM = W / (2 * Math.PI * rs);
     const L = H / pxPerM;
-    const tex = canvasTex(c);
-    const mat = new THREE.MeshStandardMaterial({ map: tex, roughness: 0.55, metalness: 0.05 });
     const va = toV(a);
     const vb = toV(b);
     const dir = new THREE.Vector3().subVectors(vb, va);
     const len = dir.length();
     const Luse = Math.min(L, len * 0.8);
-    const m = new THREE.Mesh(new THREE.CylinderGeometry(rs, rs, Luse, 24, 1, true), mat);
+    const m = new THREE.Mesh(new THREE.CylinderGeometry(rs, rs, Luse, 24, 1, true), labelMat);
     m.position.copy(va).addScaledVector(dir, 0.5);
     m.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), dir.clone().normalize());
     labelGroup.add(m);
+    labelQueue.push({ canvas: c, mesh: m });
+  }
+
+  /** Pack every pipe label into one texture atlas so all labels draw in a single call. */
+  function buildLabelAtlas() {
+    if (!labelQueue.length) return;
+    const scale = 0.5;
+    const AW = 4096;
+    const pad = 4;
+    let x = 0;
+    let y = 0;
+    let rowH = 0;
+    const placed = [];
+    for (const item of labelQueue) {
+      const w = Math.ceil(item.canvas.width * scale);
+      const h = Math.ceil(item.canvas.height * scale);
+      if (x + w + pad > AW) { x = 0; y += rowH + pad; rowH = 0; }
+      placed.push({ ...item, x, y, w, h });
+      x += w + pad;
+      rowH = Math.max(rowH, h);
+    }
+    const AH = Math.min(8192, 2 ** Math.ceil(Math.log2(y + rowH + pad)));
+    const atlas = makeCanvas(AW, AH);
+    const ctx = atlas.getContext('2d');
+    for (const pl of placed) {
+      ctx.drawImage(pl.canvas, pl.x, pl.y, pl.w, pl.h);
+      const uv = pl.mesh.geometry.attributes.uv;
+      for (let i = 0; i < uv.count; i++) {
+        const u = uv.getX(i);
+        const v = uv.getY(i);
+        uv.setXY(i, (pl.x + u * pl.w) / AW, 1 - (pl.y + (1 - v) * pl.h) / AH);
+      }
+      uv.needsUpdate = true;
+    }
+    labelMat.map = canvasTex(atlas);
+    labelMat.needsUpdate = true;
+    optimize(labelGroup);
   }
 
   function pipeSupport(x, y, z, r) {
@@ -622,6 +698,7 @@ export function buildPlant(scene) {
     box(pipeGroup, 0.14, top, 0.14, M.struct, x, top / 2, z);
     box(pipeGroup, 0.5, 0.06, 0.14, M.struct, x, top - 0.03, z);
     box(pipeGroup, 0.32, 0.04, 0.32, M.concreteDark, x, 0.02, z);
+    addCollider(x - 0.12, x + 0.12, z - 0.12, z + 0.12, 0, top);
   }
 
   /**
@@ -677,9 +754,14 @@ export function buildPlant(scene) {
           pipeSupport(p.x, y, p.z, r);
         }
       }
-      if (y - r < 1.9 && !opts.noCollide) {
-        const pad = r + 0.12;
-        addCollider(Math.min(a.x, b.x) - pad, Math.max(a.x, b.x) + pad, Math.min(a.z, b.z) - pad, Math.max(a.z, b.z) + pad);
+    }
+    if (!opts.noCollide) {
+      for (let i = 0; i < pts.length - 1; i++) {
+        const a = pts[i];
+        const b = pts[i + 1];
+        const pad = r + 0.06;
+        addCollider(Math.min(a.x, b.x) - pad, Math.max(a.x, b.x) + pad, Math.min(a.z, b.z) - pad, Math.max(a.z, b.z) + pad,
+          Math.min(a.y, b.y) - r - 0.05, Math.max(a.y, b.y) + r + 0.05);
       }
     }
     return pts;
@@ -709,6 +791,7 @@ export function buildPlant(scene) {
     g.position.copy(toV(pos));
     orient(g, dir, up);
     p.add(g);
+    colliderFrom(g);
     if (opts.id) {
       wheel.userData.dynamic = true;
       const lampMat = new THREE.MeshStandardMaterial({ color: '#22c55e', emissive: '#22c55e', emissiveIntensity: 1.0 });
@@ -739,6 +822,7 @@ export function buildPlant(scene) {
     g.position.copy(toV(pos));
     orient(g, dir, up);
     p.add(g);
+    colliderFrom(g);
     return g;
   }
 
@@ -751,6 +835,7 @@ export function buildPlant(scene) {
     g.position.copy(toV(pos));
     orient(g, dir, V(0, 1, 0));
     p.add(g);
+    colliderFrom(g);
   }
 
   function tagPlate(p, text, x, y, z, rotY = 0, w = 0.5, h = 0.18) {
@@ -789,6 +874,7 @@ export function buildPlant(scene) {
     g.position.copy(toV(pos));
     orient(g, dir, up);
     p.add(g);
+    colliderFrom(g);
     return g;
   }
 
@@ -843,9 +929,12 @@ export function buildPlant(scene) {
     st.add(face);
     tagPlate(st, tag.replace('FT', 'FI'), 0, 2.05, 0.0, 0, 0.4, 0.14);
     st.position.set(0, -toV(pos).y, 0.9);
-    g.add(st);
     g.position.copy(toV(pos));
     p.add(g);
+    colliderFrom(g);
+    g.add(st);
+    const pp = toV(pos);
+    addCollider(pp.x - 0.33, pp.x + 0.33, pp.z + 0.82, pp.z + 0.98, 0, 2.3);
     return lcd;
   }
 
@@ -1102,6 +1191,33 @@ export function buildPlant(scene) {
     for (let xx = x0 + chLen + 0.8; xx < x1 - 0.3; xx += 1.0) cyl(p, r + 0.012, 0.04, M.steel, xx, y, z, 'x', 24);
   }
 
+  /** Pipe crossover stile: steps over a low pipe running along X (crossing in Z). */
+  function crossover(x, z, topY, width = 1.0) {
+    const g = new THREE.Group();
+    const half = width / 2;
+    const n = Math.ceil(topY / 0.3);
+    const rise = topY / n;
+    for (let i = 0; i < n; i++) {
+      const y = rise * (i + 1);
+      box(g, width, 0.05, 0.28, M.grating, x, y, z + 1.6 - i * 0.32);
+      box(g, width, 0.05, 0.28, M.grating, x, y, z - 1.6 + i * 0.32);
+    }
+    box(g, width, 0.06, 0.9, M.grating, x, topY, z);
+    for (const sx of [-half, half]) {
+      seg(g, [x + sx, 1.0, z + 1.75], [x + sx, topY + 1.0, z + 0.45], 0.025, M.rail, 6);
+      seg(g, [x + sx, topY + 1.0, z + 0.45], [x + sx, topY + 1.0, z - 0.45], 0.025, M.rail, 6);
+      seg(g, [x + sx, topY + 1.0, z - 0.45], [x + sx, 1.0, z - 1.75], 0.025, M.rail, 6);
+      for (const pz of [z + 1.75, z - 1.75]) box(g, 0.04, 1.0, 0.04, M.rail, x + sx, 0.5, pz);
+    }
+    optimize(g);
+    scene.add(g);
+    // solid side handrails: the stile can only be entered from its ends
+    for (const sx of [x - half - 0.06, x + half + 0.06]) addCollider(sx - 0.04, sx + 0.04, z - 1.75, z + 1.75);
+    addStair(x - half, x + half, z + 0.45, z + 1.8, 'z', z + 1.8, z + 0.45, 0, topY);
+    addFloor(x - half, x + half, z - 0.45, z + 0.45, topY);
+    addStair(x - half, x + half, z - 1.8, z - 0.45, 'z', z - 0.45, z - 1.8, topY, 0);
+  }
+
   // =========================================================================
   // PIPE RACK (z = -14) from flare corridor to utility area
   // =========================================================================
@@ -1137,13 +1253,32 @@ export function buildPlant(scene) {
   ]) {
     box(tankGroup, sz[0], sz[1], sz[2], M.concrete, pos[0], pos[1], pos[2]);
   }
-  addCollider(-54.3, -53.7, -13.3, 11.8);
-  addCollider(-54.3, -39.7, -13.3, -12.7);
-  addCollider(-54.3, -39.7, 11.2, 11.8);
-  addCollider(-40.3, -39.7, -13.3, 11.8);
-  // Bund stair over wall
-  for (let i = 0; i < 4; i++) box(tankGroup, 1.2, 0.3, 0.35, M.concreteDark, -41.5 + 0, 0.15 + i * 0.3, 11.95 - i * 0.0 + 0.4 + i * 0.0);
-  for (const [tid, tz] of [['TK-6001A', -5.5], ['TK-6001B', 4.5]]) {
+  addCollider(-54.3, -53.7, -13.3, 11.8, 0, 1.2);
+  addCollider(-54.3, -39.7, -13.3, -12.7, 0, 1.2);
+  addCollider(-54.3, -39.7, 11.2, 11.8, 0, 1.2);
+  // East wall with a gap where the access stair crosses it (z -0.1 … 1.1)
+  addCollider(-40.3, -39.7, -13.3, -0.3, 0, 1.2);
+  addCollider(-40.3, -39.7, 1.3, 11.8, 0, 1.2);
+  // Bund access stair: steps up along the corridor (z 3.2 → 1.4), landing over the wall top,
+  // then steps down inside the bund (x -40.3 → -42.1)
+  for (let i = 0; i < 4; i++) {
+    const h = 0.3 * (i + 1);
+    box(tankGroup, 1.2, h, 0.45, M.concreteDark, -39.0, h / 2, 2.98 - i * 0.45);
+    box(tankGroup, 0.45, h, 1.6, M.concreteDark, -42.0 + i * 0.45, h / 2, 0.5);
+  }
+  box(tankGroup, 1.9, 1.2, 1.7, M.concreteDark, -39.35, 0.6, 0.55);
+  seg(tankGroup, [-38.4, 1.0, 3.2], [-38.4, 2.2, 1.4], 0.025, M.rail, 6);
+  seg(tankGroup, [-38.4, 2.2, 1.4], [-38.4, 2.2, -0.3], 0.025, M.rail, 6);
+  seg(tankGroup, [-38.4, 2.2, -0.3], [-40.3, 2.2, -0.3], 0.025, M.rail, 6);
+  for (const sz of [-0.36, 1.36]) seg(tankGroup, [-40.3, 2.2, sz], [-42.1, 1.0, sz], 0.025, M.rail, 6);
+  addCollider(-38.45, -38.3, -0.3, 3.2);                      // outer handrail of the corridor steps
+  addCollider(-40.3, -38.35, -0.4, -0.3);                     // landing south handrail
+  addCollider(-39.7, -38.4, -0.3, 1.4, 0, 1.15);              // solid landing block (ground level)
+  for (const sz of [-0.36, 1.36]) addCollider(-42.1, -40.3, sz - 0.04, sz + 0.04);   // inner stair rails
+  addStair(-39.65, -38.4, 1.4, 3.25, 'z', 3.25, 1.4, 0, 1.2);
+  addFloor(-40.3, -38.4, -0.3, 1.4, 1.2);
+  addStair(-42.1, -40.25, -0.3, 1.3, 'x', -40.25, -42.1, 1.2, 0);
+  for (const [tid, tz, a0] of [['TK-6001A', -5.5, 0.6], ['TK-6001B', 4.5, -0.6]]) {
     const tx = -47;
     const R = 4.2;
     const H = 9;
@@ -1157,9 +1292,13 @@ export function buildPlant(scene) {
     cyl(tankGroup, 0.18, 0.4, M.steel, tx + 2, H + 0.9, tz + 1, 'y', 12);
     // Roof edge handrail
     torus(tankGroup, R - 0.1, 0.025, M.rail, tx, H + 1.25, tz);
-    // Spiral stair
+    // Spiral stair (starts between the two outlet lines so it is reachable from the bund stair)
+    const sweep = a0 > 0 ? 1.6 : -1.6;
+    addCircle(tx, tz, R + 0.02, 0, H + 0.2);
+    addSpiral(tx, tz, R + 0.05, R + 0.9, a0, a0 + sweep, 0.25, H + 0.2);
+    addCone(tx, tz, R + 0.1, H + 0.25, H + 1.15);
     for (let i = 0; i < 30; i++) {
-      const a = -0.3 + (i / 30) * 1.6;
+      const a = a0 + (i / 30) * sweep;
       const y = 0.4 + (i / 30) * (H - 0.2);
       const sx = tx + Math.cos(a) * (R + 0.45);
       const sz = tz + Math.sin(a) * (R + 0.45);
@@ -1184,10 +1323,11 @@ export function buildPlant(scene) {
   proximity.push({ id: 'TK-6001', pos: V(-39, 0, -0.5), radius: 6 });
 
   // Tank outlet valves and suction header
-  gateValve(pipeGroup, [-38.8, 1.12, -4.6], V(1, 0, 0), V(0, 1, 0), 0.2, { id: 'TKA', tag: 'XV-TKA', label: 'TK-6001A outlet valve', stand: [-38.8, -5.9] });
-  gateValve(pipeGroup, [-38.8, 1.12, 6.0], V(1, 0, 0), V(0, 1, 0), 0.2, { id: 'TKB', tag: 'XV-TKB', label: 'TK-6001B outlet valve', stand: [-38.8, 7.3] });
+  gateValve(pipeGroup, [-42.0, 1.12, -4.6], V(1, 0, 0), V(0, 1, 0), 0.2, { id: 'TKA', tag: 'XV-TKA', label: 'TK-6001A outlet valve', stand: [-41.8, -3.3] });
+  gateValve(pipeGroup, [-42.0, 1.12, 6.0], V(1, 0, 0), V(0, 1, 0), 0.2, { id: 'TKB', tag: 'XV-TKB', label: 'TK-6001B outlet valve', stand: [-41.5, 4.75] });
   pipe([[-43.2, 1.12, -4.6], [-37.5, 1.12, -4.6], [-37.5, 1.12, 3.5]], 0.2, { label: 'CRUDE FROM TK-6001A', style: 'hc' });
   pipe([[-43.2, 1.12, 6.0], [-37.5, 1.12, 6.0], [-37.5, 1.12, 3.5]], 0.2, { label: 'CRUDE FROM TK-6001B', style: 'hc', flanges: false });
+  crossover(-38.73, 6.0, 1.7, 1.6);   // access to the bund stair between the two tank lines
 
   // =========================================================================
   // P-101A/B CRUDE CHARGE PUMPS (+ block valves, LCS, FV-101, FT-101)
@@ -1306,15 +1446,21 @@ export function buildPlant(scene) {
   box(furnace, 6.6, 0.08, 1.0, M.grating, fcx, 4.3, fz1 + 0.6);
   handrailBox(furnace, fx0 - 0.3, fx1 + 0.3, fz1 + 0.1, fz1 + 1.1, 4.3, ['n']);
   ladder(furnace, fx0 - 0.6, fz1 + 0.6, 0, 4.3, -Math.PI / 2, true);
-  box(furnace, 3.8, 0.08, 1.0, M.grating, fcx, 8.0, fz1 + 0.4);
-  handrailBox(furnace, fcx - 1.9, fcx + 1.9, fz1 - 0.1, fz1 + 0.9, 8.0, ['n']);
-  ladder(furnace, fx1 + 0.5, fz1 + 0.4, 4.3, 8.0, Math.PI / 2, true);
+  box(furnace, 5.8, 0.08, 1.0, M.grating, 0.5, 8.0, fz1 + 0.4);
+  handrailBox(furnace, -2.4, 3.4, fz1 - 0.1, fz1 + 0.9, 8.0, ['n']);
+  ladder(furnace, fx1 + 0.5, fz1 + 0.4, 4.3, 8.0, -Math.PI / 2, true);
+  addFloor(fx0 - 0.3, fx1 + 0.3, fz1 + 0.1, fz1 + 1.1, 4.3);
+  addFloor(-2.4, 3.4, fz1 - 0.1, fz1 + 0.9, 8.0);
+  addLadder(fx0 - 0.6, fz1 + 0.6, -Math.PI / 2, 0, 4.3, [fx0 - 1.15, fz1 + 0.6], [fx0 + 0.3, fz1 + 0.6], 'H-1101 platform 4.3 m');
+  addLadder(fx1 + 0.5, fz1 + 0.4, -Math.PI / 2, 4.3, 8.0, null, [fx1 - 0.3, fz1 + 0.4], 'H-1101 convection platform 8 m');
   const furnaceLight = new THREE.PointLight('#ff6b1a', 5, 16);
   furnaceLight.position.set(fcx, 1.0, fcz);
   furnace.add(furnaceLight);
   tagPlate(furnace, 'H-1101', fcx, 7.6, fz1 + 0.04, 0, 1.6, 0.5);
   finishEquip(furnace, 'H-1101', V(fcx, 27.5, fcz));
-  addCollider(fx0 - 0.4, fx1 + 0.4, fz0 - 0.3, fz1 + 0.1);
+  addCollider(fx0 - 0.4, fx1 + 0.4, fz0 - 0.3, fz1 + 0.1, 0, 7.95);     // radiant box (platforms are outside it)
+  addCollider(fcx - 1.8, fcx + 1.8, fcz - 1.8, fcz + 1.8, 7.95, 12);    // convection section + hood
+  addCircle(fcx, fcz, 0.72, 12, 27);                                     // stack
   dyn.furnace = { glowMat, light: furnaceLight };
   proximity.push({ id: 'H-1101', pos: V(fcx, 0, fz1 + 1.6), radius: 4.5 });
 
@@ -1381,7 +1527,21 @@ export function buildPlant(scene) {
   colAlarmRing.userData.dynamic = true;
   colGroup.add(colAlarmRing);
   finishEquip(colGroup, 'T-1101', V(CX, 29.5, CZ));
-  addCollider(CX - 2.4, CX + 2.4, CZ - 2.4, CZ + 2.4);
+  addCircle(CX, CZ, 1.97, 0, 15.6);
+  addCircle(CX, CZ, 1.47, 15.6, 25.9);
+  const arcA0 = -Math.PI * 0.15;
+  const arcLen = Math.PI * 1.2;
+  addRingFloor(CX, CZ, 1.95, 3.0, arcA0, arcLen, 7.0);
+  addRingFloor(CX, CZ, 1.95, 3.0, arcA0, arcLen, 12.6);
+  addRingFloor(CX, CZ, 1.45, 2.5, arcA0, arcLen, 17.4);
+  addRingFloor(CX, CZ, 1.45, 2.5, arcA0, arcLen, 22.0);
+  addRingFloor(CX, CZ, 0, 2.0, 0, Math.PI * 2, 26.0);
+  // Step-off points on each platform are ~1.2 m apart so "up" and "down" prompts don't overlap
+  addLadder(CX - 2.45, CZ, -Math.PI / 2, 0, 7.0, [CX - 3.3, CZ], [CX - 2.55, CZ - 0.75], 'T-1101 platform 7 m');
+  addLadder(CX - 2.45, CZ, -Math.PI / 2, 7.0, 12.6, [CX - 2.65, CZ + 0.25], [CX - 2.65, CZ + 0.25], 'T-1101 platform 12.6 m');
+  addLadder(CX - 1.95, CZ - 0.9, -Math.PI / 2, 12.6, 17.4, [CX - 2.45, CZ - 1.1], [CX - 2.1, CZ - 0.9], 'T-1101 platform 17.4 m');
+  addLadder(CX - 1.95, CZ - 0.9, -Math.PI / 2, 17.4, 22.0, [CX - 2.35, CZ + 0.3], [CX - 2.35, CZ + 0.3], 'T-1101 platform 22 m');
+  addLadder(CX - 1.95, CZ - 0.9, -Math.PI / 2, 22.0, 26.0, [CX - 2.1, CZ - 0.9], [CX - 1.3, CZ - 0.6], 'T-1101 top platform 26 m');
   dyn.colAlarmMat = colAlarmMat;
   proximity.push({ id: 'T-1101', pos: V(CX - 3.4, 0, CZ + 1.5), radius: 3.6 });
 
@@ -1450,6 +1610,8 @@ export function buildPlant(scene) {
   box(condGroup, ex1 - ex0 + 1.2, 0.08, 1.0, M.grating, (ex0 + ex1) / 2, 7.6, ez1 + 0.5);
   handrailBox(condGroup, ex0 - 0.6, ex1 + 0.6, ez1, ez1 + 1.0, 7.6, ['n']);
   ladder(condGroup, ex1 + 0.9, ez1 + 0.5, 0, 7.6, Math.PI / 2, true);
+  addFloor(ex0 - 0.6, ex1 + 0.6, ez1, ez1 + 1.0, 7.6);
+  addLadder(ex1 + 0.9, ez1 + 0.5, Math.PI / 2, 0, 7.6, [ex1 + 1.75, ez1 + 0.5], [ex1 - 0.6, ez1 + 0.7], 'E-1111 maintenance deck 7.6 m');
   // Plenum + fin-tube bundle + headers
   box(condGroup, ex1 - ex0, 0.8, ez1 - ez0, M.steel, (ex0 + ex1) / 2, 8.9, (ez0 + ez1) / 2);
   const finMat = new THREE.MeshStandardMaterial({ map: canvasTex(finTubeCanvas(), [6, 1]), metalness: 0.6, roughness: 0.45 });
@@ -1582,7 +1744,10 @@ export function buildPlant(scene) {
     for (const z of [cz0 + 0.25, cz1 - 0.25]) box(ctGroup, 0.2, 7.7, 0.2, M.struct, x, 4.75, z);
   }
   box(ctGroup, cx1 - cx0, 0.3, cz1 - cz0, M.ctPanel, (cx0 + cx1) / 2, 8.75, (cz0 + cz1) / 2);
-  handrailBox(ctGroup, cx0, cx1, cz0, cz1, 8.9, []);
+  handrailBox(ctGroup, cx0, cx1, cz0, cz1, 8.9, ['e']);
+  for (const [z0, z1] of [[cz0 + 0.9, cz1]]) {
+    for (const hy of [0.55, 1.05]) seg(ctGroup, [cx1, 8.9 + hy, z0], [cx1, 8.9 + hy, z1], 0.025, M.rail, 6);
+  }
   const ctFans = [];
   const plumes = [];
   const stackMat = std('#8ea5b8', 0.2, 0.55, { side: THREE.DoubleSide });
@@ -1614,11 +1779,22 @@ export function buildPlant(scene) {
     }
   }
   // Basin water visible at the end + stair
-  for (let i = 0; i < 16; i++) box(ctGroup, 1.1, 0.06, 0.3, M.grating, cx1 + 1.0, 0.5 + i * 0.53, cz1 - 0.3 - i * 0.45);
-  seg(ctGroup, [cx1 + 1.55, 1.5, cz1 - 0.3], [cx1 + 1.55, 9.4, cz1 - 7.3], 0.03, M.rail, 6);
+  // Stair up the east end to the fan deck (8.9 m)
+  for (let i = 0; i < 17; i++) box(ctGroup, 1.3, 0.06, 0.32, M.grating, cx1 + 1.0, 0.5 + i * 0.5, cz1 - 0.3 - i * 0.44);
+  box(ctGroup, 1.8, 0.08, 0.9, M.grating, cx1 + 0.8, 8.9, cz0 + 0.25);
+  for (const hy of [1.0, 0.5]) seg(ctGroup, [cx1 + 1.7, hy, cz1 - 0.3], [cx1 + 1.7, 8.9 + hy, cz1 - 7.6], 0.03, M.rail, 6);
+  for (let i = 0; i <= 8; i++) {
+    const t = i / 8;
+    box(ctGroup, 0.04, 1.0, 0.04, M.rail, cx1 + 1.7, 0.5 + t * 8.4 + 0.5, cz1 - 0.3 - t * 7.3);
+  }
+  addStair(cx1 + 0.25, cx1 + 1.65, cz1 - 7.6, cz1 - 0.1, 'z', cz1 - 0.1, cz1 - 7.6, 0.2, 8.9);
+  addFloor(cx1 - 0.1, cx1 + 1.65, cz0 - 0.2, cz1 - 7.4, 8.9);
+  addFloor(cx0, cx1 + 0.1, cz0, cz1, 8.9);
+  addCollider(cx1 + 1.65, cx1 + 1.85, cz0 - 0.2, cz1 + 0.2);   // stair outer handrail
+  for (const fxp of [46, 54]) addCircle(fxp, (cz0 + cz1) / 2, 2.65, 8.9, 13);
   tagPlate(ctGroup, 'CT-101 COOLING TOWER', (cx0 + cx1) / 2, 7.5, cz1 + 0.02, 0, 4.0, 0.6);
   finishEquip(ctGroup, 'CT-101', V(50, 14.5, -27));
-  addCollider(cx0 - 0.2, cx1 + 1.7, cz0 - 0.2, cz1 + 0.2);
+  addCollider(cx0 - 0.2, cx1 + 0.2, cz0 - 0.2, cz1 + 0.2, 0, 8.85);
   dyn.ctFans = ctFans;
   dyn.plumes = plumes;
   proximity.push({ id: 'CT-101', pos: V(50, 0, -21.5), radius: 4.5 });
@@ -1652,16 +1828,19 @@ export function buildPlant(scene) {
   cyl(boilerGroup, 0.5, 11, M.steel, 52.9, 9.1, -6, 'y', 16);
   for (const sx of [47.5, 50.5]) cyl(boilerGroup, 0.12, 0.5, M.redPaint, sx, 4.0, -6, 'y', 10);
   cyl(boilerGroup, 0.28, 0.4, M.cladding, 49.5, 3.85, -6, 'y', 14);
-  box(boilerGroup, 7.4, 0.08, 1.2, M.grating, 49, 4.0, -4.3);
-  handrailBox(boilerGroup, 45.3, 52.7, -4.9, -3.7, 4.0, ['n']);
-  ladder(boilerGroup, 52.8, -4.3, 0, 4.0, Math.PI / 2, true);
+  box(boilerGroup, 8.3, 0.08, 1.2, M.grating, 49.45, 4.0, -4.3);
+  handrailBox(boilerGroup, 45.3, 53.6, -4.9, -3.7, 4.0, ['n']);
+  ladder(boilerGroup, 53.75, -4.3, 0, 4.0, Math.PI / 2, true);
+  addFloor(45.3, 53.6, -4.9, -3.7, 4.0);
+  addLadder(53.75, -4.3, Math.PI / 2, 0, 4.0, [54.55, -4.3], [52.7, -4.3], 'B-101 top platform 4 m');
   const panelLcd = makeLcd('B-101 STEAM', 'barg');
   panelLcd.set('10.5');
   box(boilerGroup, 1.0, 1.8, 0.5, std('#d1d5db', 0.3, 0.5), 44.2, 0.9, -3.6);
   plane(boilerGroup, 0.5, 0.3, panelLcd.mat, 44.2, 1.4, -3.34);
   tagPlate(boilerGroup, 'B-101 STEAM BOILER', 49, 2.3, -4.48, 0, 2.8, 0.45);
   finishEquip(boilerGroup, 'B-101', V(49, 6.0, -6));
-  addCollider(43.3, 53.5, -9.6, -3.4);
+  addCollider(43.3, 53.5, -9.6, -3.4, 0, 3.95);
+  addCircle(52.9, -6, 0.55, 3.95, 15);
   dyn.burnerGlow = burnerGlow;
   proximity.push({ id: 'B-101', pos: V(48, 0, -2.2), radius: 3.5 });
 
@@ -1676,18 +1855,21 @@ export function buildPlant(scene) {
   cyl(utilMisc, 2.4, 6, M.tank, 57, 3.0, -17, 'y', 32);
   cyl(utilMisc, 2.45, 0.5, M.tank, 57, 6.2, -17, 'y', 32, 0.4);
   ladder(utilMisc, 54.45, -17, 0, 6, -Math.PI / 2, true);
+  addCone(57, -17, 2.45, 5.95, 6.45);
+  addLadder(54.45, -17, -Math.PI / 2, 0, 6.0, [53.85, -17], [55.4, -17], 'TK-401 roof 6 m');
   const tkDecal = new THREE.Mesh(
     new THREE.CylinderGeometry(2.42, 2.42, 1.0, 24, 1, true, -Math.PI / 2 - 0.5, 1.0),
     new THREE.MeshStandardMaterial({ map: canvasTex(signCanvas(['TK-401 DEMIN'], { bg: '#eceff2', fg: '#1e3a8a', border: '#eceff2', w: 512, h: 128 })), transparent: true })
   );
   tkDecal.position.set(57, 4.2, -17);
   utilMisc.add(tkDecal);
-  addCollider(54.4, 59.6, -19.6, -14.4);
+  addCircle(57, -17, 2.45, 0, 5.9);
   optimize(utilMisc);
   scene.add(utilMisc);
 
   scene.add(pipeGroup);
   optimize(pipeGroup);
+  buildLabelAtlas();
   scene.add(labelGroup);
 
   // =========================================================================
@@ -1930,6 +2112,7 @@ export function buildPlant(scene) {
   // Safety shower & eyewash outside the lab
   const shower = new THREE.Group();
   cyl(shower, 0.05, 2.6, M.green, 36.8, 1.3, 23.6, 'y', 8);
+  addCircle(36.8, 23.6, 0.12);
   seg(shower, [36.8, 2.6, 23.6], [36.8, 2.6, 24.1], 0.04, M.green, 6);
   cyl(shower, 0.18, 0.1, M.green, 36.8, 2.5, 24.1, 'y', 12);
   cyl(shower, 0.12, 0.05, M.green, 36.8, 1.1, 23.9, 'y', 10);
@@ -2070,6 +2253,7 @@ export function buildPlant(scene) {
     labelAnchors,
     enterableRooms,
     colliders,
+    walk,
     proximity,
     roomFloors,
     lampMaterials,

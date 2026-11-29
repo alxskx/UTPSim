@@ -9,6 +9,7 @@
  */
 import * as THREE from 'three';
 import { ROLES, SKIN_TONES, HAIR_COLORS, sanitizeLook } from './roles.js';
+import { optimize } from './plant.js';
 
 let M = null;
 function materials() {
@@ -286,6 +287,15 @@ export function buildEngineerAvatar({ helmetHex = null, ringHex = '#0284c7', wit
     spine, head,
   };
   if (slim) body.scale.setScalar(0.96);
+
+  // Merge the static meshes of each body part (fewer draw calls per character)
+  handRadio.userData.dynamic = true;
+  chestRadio.userData.dynamic = true;
+  const parts = [body, spine, head, legL.hip, legL.knee, legL.ankle, legR.hip, legR.knee, legR.ankle,
+    armL.shoulder, armL.elbow, armR.shoulder, armR.elbow];
+  for (const part of parts) part.userData.dynamic = true;
+  for (const part of parts) optimize(part);
+
   return {
     group,
     body,
@@ -307,7 +317,7 @@ const damp = (cur, target, k) => cur + (target - cur) * k;
  * @param {*} av avatar from buildEngineerAvatar
  * @param {{ moving: boolean, running?: boolean, talking?: boolean, dt: number }} st
  */
-export function animateAvatar(av, { moving, running = false, talking = false, dt }) {
+export function animateAvatar(av, { moving, running = false, talking = false, climbing = false, dt }) {
   const j = av.joints;
   const k = Math.min(1, dt * 12);
   av.idleT += dt;
@@ -329,7 +339,16 @@ export function animateAvatar(av, { moving, running = false, talking = false, dt
     bob: moving ? Math.abs(c) * (running ? 0.06 : 0.035) - 0.015 : 0.006 * Math.sin(av.idleT * 1.7),
     shoulderLZ: -0.08,
   };
-  if (talking) {
+  if (climbing) {
+    // Hands and feet alternate on the ladder rungs
+    av.phase += dt * 4.5;
+    const cl = Math.sin(av.phase);
+    t.shoulderL = -2.5 + cl * 0.35; t.shoulderR = -2.5 - cl * 0.35;
+    t.elbowL = -0.5; t.elbowR = -0.5; t.shoulderLZ = -0.08;
+    t.hipL = -0.55 - Math.max(0, cl) * 0.6; t.hipR = -0.55 - Math.max(0, -cl) * 0.6;
+    t.kneeL = 0.9 + Math.max(0, cl) * 0.6; t.kneeR = 0.9 + Math.max(0, -cl) * 0.6;
+    t.spineX = 0.08; t.spineY = 0; t.headY = 0; t.bob = 0;
+  } else if (talking) {
     // Bring the radio up to the mouth with the left hand
     t.shoulderL = -0.55;
     t.shoulderLZ = 0.35;

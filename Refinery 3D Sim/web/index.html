@@ -11,11 +11,28 @@
   <script type="importmap">
     {
       "imports": {
-        "three": "https://unpkg.com/three@0.170.0/build/three.module.js",
+        "three": "https://unpkg.com/three@0.170.0/build/three.module.min.js",
         "three/addons/": "https://unpkg.com/three@0.170.0/examples/jsm/"
       }
     }
   </script>
+  <!-- Fetch every module in parallel instead of one import at a time -->
+  <link rel="preconnect" href="https://unpkg.com" crossorigin />
+  <link rel="modulepreload" href="https://unpkg.com/three@0.170.0/build/three.module.min.js" crossorigin />
+  <link rel="modulepreload" href="https://unpkg.com/three@0.170.0/examples/jsm/controls/OrbitControls.js" crossorigin />
+  <link rel="modulepreload" href="https://unpkg.com/three@0.170.0/examples/jsm/utils/BufferGeometryUtils.js" crossorigin />
+  <link rel="modulepreload" href="https://unpkg.com/three@0.170.0/examples/jsm/environments/RoomEnvironment.js" crossorigin />
+  <link rel="modulepreload" href="./main.js" />
+  <link rel="modulepreload" href="./scene.js" />
+  <link rel="modulepreload" href="./plant.js" />
+  <link rel="modulepreload" href="./avatar.js" />
+  <link rel="modulepreload" href="./roles.js" />
+  <link rel="modulepreload" href="./equipment.js" />
+  <link rel="modulepreload" href="./coop.js" />
+  <link rel="modulepreload" href="./crewchat.js" />
+  <link rel="modulepreload" href="./cdubridge.js" />
+  <link rel="preload" as="script" href="./dcs/assets/model.js" />
+  <link rel="preload" as="script" href="./dcs/assets/core.js" />
 </head>
 <body>
   <div id="viewport"></div>

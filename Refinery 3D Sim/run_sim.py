@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import argparse
+import gzip
 from functools import partial
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 import json
@@ -29,6 +30,11 @@ ROLE_LABELS = {"board": "Board Operator", "field": "Field Operator", "engineer":
 MAX_PLAYERS = sum(ROLE_LIMITS.values())  # 7
 
 COOP_LOCK = threading.Lock()
+
+# Static files: gzip text assets (cached in memory by mtime) and let browsers revalidate with ETags
+GZIP_TYPES = {".js", ".mjs", ".css", ".html", ".json", ".svg", ".webmanifest", ".txt", ".md"}
+GZIP_CACHE: dict[tuple[str, int], bytes] = {}
+GZIP_LOCK = threading.Lock()
 COOP_ROOMS: dict[str, dict] = {}
 
 
@@ -221,6 +227,8 @@ def coop_sync(payload: dict) -> tuple[int, dict]:
                 "rotY": float(pose.get("rotY", 0.0)),
                 "moving": bool(pose.get("moving", False)),
                 "talking": bool(pose.get("talking", False)),
+                "y": max(0.0, min(40.0, float(pose.get("y", 0.0) or 0.0))),
+                "climbing": bool(pose.get("climbing", False)),
                 "activeRoom": pose.get("activeRoom"),
             }
 
@@ -384,8 +392,54 @@ class SimHandler(SimpleHTTPRequestHandler):
     }
 
     def end_headers(self) -> None:
-        self.send_header("Cache-Control", "no-store")
+        path = self.path.split("?", 1)[0]
+        if path.startswith("/api/") or path == "/healthz":
+            self.send_header("Cache-Control", "no-store")
+        else:
+            # Revalidate every load (fast 304s) so updates show up immediately after a deploy
+            self.send_header("Cache-Control", "no-cache")
         super().end_headers()
+
+    def _serve_gzip(self) -> bool:
+        """Serve a text asset gzip-compressed with an ETag. Returns False to fall back to the default."""
+        if "gzip" not in (self.headers.get("Accept-Encoding") or ""):
+            return False
+        fs_path = self.translate_path(self.path)
+        if os.path.isdir(fs_path):
+            if not self.path.split("?", 1)[0].endswith("/"):
+                return False  # let the default handler redirect to the trailing slash
+            fs_path = os.path.join(fs_path, "index.html")
+        ext = os.path.splitext(fs_path)[1].lower()
+        if ext not in GZIP_TYPES or not os.path.isfile(fs_path):
+            return False
+        st = os.stat(fs_path)
+        etag = f'"{st.st_mtime_ns:x}-{st.st_size:x}-gz"'
+        if self.headers.get("If-None-Match") == etag:
+            self.send_response(304)
+            self.send_header("ETag", etag)
+            self.send_header("Vary", "Accept-Encoding")
+            self.end_headers()
+            return True
+        key = (fs_path, st.st_mtime_ns)
+        with GZIP_LOCK:
+            body = GZIP_CACHE.get(key)
+        if body is None:
+            with open(fs_path, "rb") as f:
+                body = gzip.compress(f.read(), compresslevel=6)
+            with GZIP_LOCK:
+                if len(GZIP_CACHE) > 400:
+                    GZIP_CACHE.clear()
+                GZIP_CACHE[key] = body
+        self.send_response(200)
+        self.send_header("Content-Type", self.guess_type(fs_path))
+        self.send_header("Content-Encoding", "gzip")
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("ETag", etag)
+        self.send_header("Vary", "Accept-Encoding")
+        self.end_headers()
+        if self.command != "HEAD":
+            self.wfile.write(body)
+        return True
 
     def log_message(self, format: str, *args) -> None:
         # Quiet periodic /api/coop/sync and /healthz polling logs
@@ -399,6 +453,8 @@ class SimHandler(SimpleHTTPRequestHandler):
             with COOP_LOCK:
                 room_count = len(COOP_ROOMS)
             self._send_json(200, {"ok": True, "rooms": room_count})
+            return
+        if self._serve_gzip():
             return
         super().do_GET()
 
