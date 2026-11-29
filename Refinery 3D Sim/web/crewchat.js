@@ -2,10 +2,11 @@
  * Crew communications for co-op: side chat panel (like online games),
  * speech bubbles above players' heads, and push-to-talk walkie-talkie voice.
  *
- * Voice works "walkie-talkie style": hold Tab (or the mic button) to record,
- * release to transmit. Clips go through the existing co-op server, so it
- * works anywhere the game is hosted (Render, LAN, localhost) without WebRTC.
+ * Hold Tab or the mic button to transmit. If any teammate lacks a live
+ * connection when a transmission starts, send one clip to the whole crew.
  */
+
+import { createLiveRadio } from './radio.js';
 
 const BUBBLE_SEC = 6;
 const MAX_TALK_MS = 15000;
@@ -22,6 +23,10 @@ export function createCrewComms({ coop, getScene, ensureAudio, labelsLayer, onTy
   const pttBtn = document.getElementById('gc-ptt');
   const roomEl = document.getElementById('gc-room');
   const pttIndicator = document.getElementById('ptt-indicator');
+  const radio = createLiveRadio({ sendSignal: (id, description) => coop.sendRtc(id, description) });
+  for (const event of ['pointerdown', 'keydown']) {
+    document.addEventListener(event, radio.resumePlayback, { passive: true });
+  }
 
   let players = [];
   let selfId = null;
@@ -71,6 +76,7 @@ export function createCrewComms({ coop, getScene, ensureAudio, labelsLayer, onTy
   function onPlayers(list, self) {
     players = list || [];
     selfId = self;
+    radio.onPlayers(players, self);
     remoteTalking.clear();
     for (const p of players) {
       if (p.playerId !== self && p.pose?.talking) remoteTalking.add(p.playerId);
@@ -85,6 +91,9 @@ export function createCrewComms({ coop, getScene, ensureAudio, labelsLayer, onTy
     } else {
       lastMsgId = 0;
       stopTalking(false);
+      radio.reset();
+      micTrack?.stop();
+      micTrack = null;
     }
   }
 
@@ -185,10 +194,10 @@ export function createCrewComms({ coop, getScene, ensureAudio, labelsLayer, onTy
   }
 
   // ------------------------------------------------------- push-to-talk voice
-  let micStream = null;
+  let micTrack = null;
+  let micRequest = null;
   let recorder = null;
-  let chunks = [];
-  let recStart = 0;
+  let attempt = null;
   let talking = false;
   let maxTimer = null;
   let holdTimer = null;
@@ -231,61 +240,110 @@ export function createCrewComms({ coop, getScene, ensureAudio, labelsLayer, onTy
     pttIndicator.classList.remove('hidden');
   }
 
+  async function getMicrophone() {
+    if (micTrack?.readyState === 'live') return micTrack;
+    if (!micRequest) {
+      micRequest = navigator.mediaDevices.getUserMedia({
+        audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
+      }).then((stream) => {
+        const track = stream.getAudioTracks()[0];
+        track.enabled = false;
+        return track;
+      }).finally(() => { micRequest = null; });
+    }
+    return micRequest;
+  }
+
   async function startTalking() {
     if (talking || !coop.isConnected()) return;
-    if (!window.isSecureContext || !navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === 'undefined') {
+    if (!window.isSecureContext || !navigator.mediaDevices?.getUserMedia) {
       setIndicator('Voice needs HTTPS (works on Render or localhost)', true);
-      setTimeout(() => pttIndicator.classList.add('hidden'), 3000);
+      setTimeout(() => { if (!talking) pttIndicator.classList.add('hidden'); }, 3000);
       return;
     }
+
+    const transmission = { session: coop.getSession() };
+    attempt = transmission;
     talking = true;
-    getScene()?.setLocalTalking(true);
-    setIndicator('🔴 TRANSMITTING… release to send');
-    squelch(true);
+    setIndicator('Opening radio…');
+    radio.resumePlayback();
+    ensureAudio();
     try {
-      if (!micStream) {
-        micStream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } });
+      const track = await getMicrophone();
+      if (attempt !== transmission || coop.getSession() !== transmission.session) {
+        if (!attempt && track !== micTrack) track.stop();
+        return;
       }
-    } catch {
-      talking = false;
-      getScene()?.setLocalTalking(false);
-      setIndicator('Microphone blocked — allow mic access to use the radio', true);
-      setTimeout(() => pttIndicator.classList.add('hidden'), 3500);
-      return;
+
+      micTrack = track;
+      await radio.attachMic(track);
+      if (attempt !== transmission) return;
+      getScene()?.setLocalTalking(true);
+      squelch(true);
+
+      if (radio.isReady(track)) {
+        track.enabled = true;
+        setIndicator('LIVE RADIO · Release to stop');
+      } else {
+        startClip(track, transmission);
+        setIndicator('RECORDING CLIP · Release to send');
+      }
+      maxTimer = setTimeout(() => stopTalking(true), MAX_TALK_MS);
+    } catch (error) {
+      if (attempt !== transmission) return;
+      stopTalking(false);
+      setIndicator(error.name === 'NotAllowedError'
+        ? 'Microphone blocked. Allow mic access to use the radio.'
+        : 'Voice unavailable in this browser.', true);
+      setTimeout(() => { if (!talking) pttIndicator.classList.add('hidden'); }, 3000);
     }
-    if (!talking) return; // released while the permission prompt was open
-    const types = ['audio/webm;codecs=opus', 'audio/ogg;codecs=opus', 'audio/mp4', 'audio/webm'];
-    const mimeType = types.find((t) => MediaRecorder.isTypeSupported?.(t)) || '';
-    recorder = new MediaRecorder(micStream, mimeType ? { mimeType, audioBitsPerSecond: 24000 } : undefined);
-    chunks = [];
-    recorder.ondataavailable = (e) => { if (e.data && e.data.size) chunks.push(e.data); };
-    const rec = recorder;
-    rec.onstop = async () => {
-      const dur = performance.now() - recStart;
-      if (rec.discard || dur < 350 || chunks.length === 0) return;
-      const blob = new Blob(chunks, { type: rec.mimeType || 'audio/webm' });
-      const ok = await coop.sendVoice(blob, dur);
-      if (!ok) {
-        setIndicator('Radio message failed to send', true);
-        setTimeout(() => pttIndicator.classList.add('hidden'), 2500);
-      }
-    };
-    recStart = performance.now();
-    recorder.start();
-    maxTimer = setTimeout(() => stopTalking(true), MAX_TALK_MS);
+  }
+
+  function startClip(track, transmission) {
+    if (typeof MediaRecorder === 'undefined') throw new Error('Voice clips unavailable');
+    // The recorder gets its own enabled track while the WebRTC track stays muted.
+    const recordingTrack = track.clone();
+    recordingTrack.enabled = true;
+    try {
+      const types = ['audio/webm;codecs=opus', 'audio/ogg;codecs=opus', 'audio/mp4', 'audio/webm'];
+      const mimeType = types.find((type) => MediaRecorder.isTypeSupported?.(type));
+      const rec = new MediaRecorder(new MediaStream([recordingTrack]),
+        mimeType ? { mimeType, audioBitsPerSecond: 24000 } : undefined);
+      const chunks = [];
+      const startedAt = performance.now();
+      rec.ondataavailable = ({ data }) => { if (data?.size) chunks.push(data); };
+      rec.onstop = async () => {
+        recordingTrack.stop();
+        const duration = performance.now() - startedAt;
+        if (rec.discard || duration < 350 || !chunks.length || coop.getSession() !== transmission.session) return;
+        const blob = new Blob(chunks, { type: rec.mimeType || 'audio/webm' });
+        if (!await coop.sendVoice(blob, duration) && !talking && coop.getSession() === transmission.session) {
+          setIndicator('Radio message failed to send', true);
+          setTimeout(() => { if (!talking) pttIndicator.classList.add('hidden'); }, 2500);
+        }
+      };
+      rec.start();
+      recorder = rec;
+    } catch (error) {
+      recordingTrack.stop();
+      throw error;
+    }
   }
 
   function stopTalking(send = true) {
     if (!talking) return;
     talking = false;
+    attempt = null;
     clearTimeout(maxTimer);
+    if (micTrack) micTrack.enabled = false;
     getScene()?.setLocalTalking(false);
     pttIndicator.classList.add('hidden');
-    squelch(false);
-    if (recorder && recorder.state === 'recording') {
+    if (send) squelch(false);
+    if (recorder?.state === 'recording') {
       recorder.discard = !send;
       recorder.stop();
     }
+    recorder = null;
   }
 
   // Incoming clips play one after another through a radio-style filter
@@ -347,7 +405,7 @@ export function createCrewComms({ coop, getScene, ensureAudio, labelsLayer, onTy
     }, 140);
   }
 
-  // Tab = walkie-talkie only: hold to talk, release to send (co-op)
+  // Tab = walkie-talkie only: hold to talk, release to stop (co-op)
   function tabDown(repeat) {
     if (repeat || tabHeld) return;
     tabHeld = true;
@@ -370,8 +428,16 @@ export function createCrewComms({ coop, getScene, ensureAudio, labelsLayer, onTy
   for (const ev of ['pointerup', 'pointerleave', 'pointercancel']) {
     pttBtn.addEventListener(ev, () => stopTalking(true));
   }
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden) {
+      tabHeld = false;
+      clearTimeout(holdTimer);
+      stopTalking(true);
+    }
+  });
   window.addEventListener('blur', () => {
     tabHeld = false;
+    clearTimeout(holdTimer);
     stopTalking(true);
   });
 
@@ -380,6 +446,7 @@ export function createCrewComms({ coop, getScene, ensureAudio, labelsLayer, onTy
     onPlayers,
     onStatus,
     onVoice,
+    onRadioSignal: radio.onSignal,
     startTyping,
     isTyping: () => typing,
     isActive: () => coop.isConnected(),

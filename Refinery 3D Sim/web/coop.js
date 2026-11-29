@@ -12,6 +12,7 @@ export function createCoopClient({
   onChatUpdate,
   onStatusChange,
   onVoiceClips,
+  onRtcSignals,
   onProfileError,
   onConnectionNotice,
   onPulse,
@@ -20,6 +21,7 @@ export function createCoopClient({
   let syncTick = 0;
   let lastRevApplied = -1;
   let lastVoiceId = 0;
+  let lastRtcId = 0;
   let lastChatId = -1;
   const actionQueue = [];
   const chatQueue = [];
@@ -81,6 +83,8 @@ export function createCoopClient({
         playerId: session.playerId,
         pose: getPose ? getPose() : { x: 4, z: 12, rotY: 3.14, moving: false },
         voiceSince: lastVoiceId,
+        rtcSince: lastRtcId,
+        rtcKey: current.rtcKey,
         knownRev: lastRevApplied,
         chatLatest: lastChatId,
         waitMs,
@@ -129,6 +133,11 @@ export function createCoopClient({
       if (typeof data.voiceLatestId === 'number') lastVoiceId = Math.max(lastVoiceId, data.voiceLatestId);
 
       onRemotePlayers?.(session.players, session.playerId);
+      for (const signal of data.rtcSignals || []) {
+        if (signal.id <= lastRtcId) continue;
+        lastRtcId = signal.id;
+        onRtcSignals?.(signal);
+      }
       if (chatChanged) onChatUpdate?.(session.chat);
       emitStatus();
     } catch (err) {
@@ -189,10 +198,12 @@ export function createCoopClient({
     onConnectionNotice?.('');
     lastRevApplied = -1;
     lastVoiceId = Number(data.voiceLatestId || 0);
+    lastRtcId = 0;
     lastChatId = -1;
     session = {
       room: data.room,
       playerId: data.playerId,
+      rtcKey: data.rtcKey,
       callsign: data.callsign,
       color: data.color,
       isHost: Boolean(data.isHost),
@@ -246,18 +257,30 @@ export function createCoopClient({
     return true;
   }
 
+  async function sendRtc(to, description) {
+    const current = session;
+    if (!current?.rtcKey) return false;
+    await postJson('/api/coop/rtc', {
+      room: current.room, playerId: current.playerId, rtcKey: current.rtcKey,
+      to, type: description.type, sdp: description.sdp,
+    });
+    return session === current;
+  }
+
   /** Upload a push-to-talk clip (Blob from MediaRecorder). */
   async function sendVoice(blob, durationMs) {
-    if (!session || !blob || blob.size === 0) return false;
+    const current = session;
+    if (!current || !blob || blob.size === 0) return false;
     const buf = new Uint8Array(await blob.arrayBuffer());
     let bin = '';
     for (let i = 0; i < buf.length; i += 0x8000) {
       bin += String.fromCharCode.apply(null, buf.subarray(i, i + 0x8000));
     }
     try {
+      if (session !== current) return false;
       await postJson('/api/coop/voice', {
-        room: session.room,
-        playerId: session.playerId,
+        room: current.room,
+        playerId: current.playerId,
         mime: blob.type || 'audio/webm',
         audio: btoa(bin),
         durationMs: Math.round(durationMs),
@@ -285,6 +308,7 @@ export function createCoopClient({
     sendAction,
     sendChat,
     sendVoice,
+    sendRtc,
     /** Host: a fresh plant state is ready — send it now instead of waiting for the poll. */
     pushState: () => { if (session?.isHost) void pushNow(); },
     updateProfile: (p) => { if (session) { pendingProfile = p; void pushNow(); } },

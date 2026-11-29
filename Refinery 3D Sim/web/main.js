@@ -433,6 +433,7 @@ const coop = createCoopClient({
     comms?.onChat(chat);
   },
   onVoiceClips: (clips) => comms?.onVoice(clips),
+  onRtcSignals: (signal) => comms?.onRadioSignal(signal),
   onConnectionNotice: (message, room) => {
     const notice = $('coop-connection');
     notice.textContent = message;

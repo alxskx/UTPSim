@@ -23,6 +23,8 @@ ROOM_TTL_SEC = 1800.0
 MAX_POST_BYTES = 262144
 MAX_VOICE_B64 = 240000  # ~15 s of Opus audio
 VOICE_KEEP_SEC = 60.0
+RTC_SIGNAL_KEEP_SEC = 30.0
+MAX_RTC_SDP = 16000
 VOICE_MIME_PREFIXES = ("audio/webm", "audio/ogg", "audio/mp4", "audio/mpeg", "audio/aac")
 
 ROLE_LIMITS = {"board": 2, "field": 2, "engineer": 2, "hse": 1}
@@ -159,6 +161,7 @@ def coop_join(payload: dict) -> tuple[int, dict]:
                 "nextMsgId": 0,
                 "voice": [],
                 "nextVoiceId": 0,
+                "nextRtcId": 0,
                 "lastActivity": now,
             }
             COOP_ROOMS[code] = room
@@ -172,6 +175,7 @@ def coop_join(payload: dict) -> tuple[int, dict]:
         seat = room["nextSeat"]
         room["nextSeat"] += 1
         player_id = secrets.token_hex(8)
+        rtc_key = secrets.token_urlsafe(24)
         callsign = f"OP-{seat:02d}"
         color = PLAYER_COLORS[(seat - 1) % len(PLAYER_COLORS)]
         if room["hostId"] is None:
@@ -186,6 +190,8 @@ def coop_join(payload: dict) -> tuple[int, dict]:
             "look": look,
             "color": color,
             "lastSeen": now,
+            "rtcKey": rtc_key,
+            "rtcSignals": [],
             "pose": {"x": 4.0, "z": 12.0, "rotY": 3.14, "moving": False, "talking": False, "activeRoom": None},
         }
         room["lastActivity"] = now
@@ -194,6 +200,7 @@ def coop_join(payload: dict) -> tuple[int, dict]:
         return 200, {
             "room": code,
             "playerId": player_id,
+            "rtcKey": rtc_key,
             "callsign": callsign,
             "color": color,
             "hostId": room["hostId"],
@@ -222,6 +229,37 @@ def _pose_interaction(value: object) -> dict | None:
     if type(progress) not in (int, float) or not 0 <= progress < 1:
         return None
     return {"name": value["name"], "progress": progress}
+
+
+def _rtc_authorized(player: dict, key: object) -> bool:
+    return isinstance(key, str) and key.isascii() and secrets.compare_digest(player["rtcKey"], key)
+
+
+def coop_rtc(payload: dict) -> tuple[int, dict]:
+    """Forward an offer or answer only to its intended teammate."""
+    code = str(payload.get("room") or "").strip().upper()
+    sender = payload.get("playerId")
+    recipient = payload.get("to")
+    kind, sdp = payload.get("type"), payload.get("sdp")
+    if not isinstance(sender, str) or not isinstance(recipient, str) or sender == recipient:
+        return 400, {"error": "Expected a teammate as recipient"}
+    if kind not in ("offer", "answer") or not isinstance(sdp, str) or not sdp or len(sdp) > MAX_RTC_SDP:
+        return 400, {"error": "Invalid radio signal"}
+
+    with COOP_LOCK:
+        now = time.time()
+        _prune_rooms_locked(now)
+        room = COOP_ROOMS.get(code)
+        if room is None or sender not in room["players"] or recipient not in room["players"]:
+            return 404, {"error": "Room or player session not found"}
+        if not _rtc_authorized(room["players"][sender], payload.get("rtcKey")):
+            return 403, {"error": "Invalid radio session key"}
+        room["nextRtcId"] += 1
+        signals = room["players"][recipient]["rtcSignals"]
+        signals.append({"id": room["nextRtcId"], "from": sender, "type": kind, "sdp": sdp, "time": now})
+        del signals[:-32]
+        COOP_COND.notify_all()
+        return 200, {"ok": True}
 
 
 def coop_sync(payload: dict) -> tuple[int, dict]:
@@ -322,6 +360,11 @@ def coop_sync(payload: dict) -> tuple[int, dict]:
         except (TypeError, ValueError):
             wait_ms = 0
 
+        rtc_since = payload.get("rtcSince", 0)
+        if type(rtc_since) is not int or rtc_since < 0:
+            rtc_since = 0
+        rtc_enabled = _rtc_authorized(player, payload.get("rtcKey"))
+
         # Long-poll: hold the request until there is news for this player (or the timeout)
         if wait_ms:
             def has_news() -> bool:
@@ -329,6 +372,8 @@ def coop_sync(payload: dict) -> tuple[int, dict]:
                 if r is None or player_id not in r["players"]:
                     return True
                 if r.get("nextMsgId", 0) != chat_latest or r.get("nextVoiceId", 0) > voice_since:
+                    return True
+                if rtc_enabled and any(sig["id"] > rtc_since for sig in player["rtcSignals"]):
                     return True
                 if r["hostId"] == player_id:
                     return bool(r["pendingActions"])
@@ -353,6 +398,15 @@ def coop_sync(payload: dict) -> tuple[int, dict]:
             if v["id"] > voice_since and v["playerId"] != player_id
         ]
 
+        rtc_out = []
+        if rtc_enabled:
+            signals = player["rtcSignals"]
+            signals[:] = [sig for sig in signals if now - sig["time"] <= RTC_SIGNAL_KEEP_SEC]
+            rtc_out = [
+                {k: sig[k] for k in ("id", "from", "type", "sdp")}
+                for sig in signals if sig["id"] > rtc_since and sig["from"] in room["players"]
+            ]
+
         # Only send what changed since the client's last sync (keeps polling light)
         latest_msg = room.get("nextMsgId", 0)
         send_snapshot = (not is_host) and room["rev"] != known_rev
@@ -362,6 +416,7 @@ def coop_sync(payload: dict) -> tuple[int, dict]:
             "hostId": room["hostId"],
             "isHost": is_host,
             "voice": voice_out,
+            "rtcSignals": rtc_out,
             "voiceLatestId": room.get("nextVoiceId", 0),
             "rev": room["rev"],
             "simSnapshot": room["simSnapshot"] if send_snapshot else None,
@@ -562,6 +617,8 @@ class SimHandler(SimpleHTTPRequestHandler):
             status, res = coop_sync(payload)
         elif path == "/api/coop/leave":
             status, res = coop_leave(payload)
+        elif path == "/api/coop/rtc":
+            status, res = coop_rtc(payload)
         elif path == "/api/coop/voice":
             status, res = coop_voice(payload)
         else:

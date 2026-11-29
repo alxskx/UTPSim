@@ -6,6 +6,7 @@ from __future__ import annotations
 import json
 import sys
 import urllib.request
+import urllib.error
 
 BASE = sys.argv[1] if len(sys.argv) > 1 else "http://127.0.0.1:8780"
 
@@ -36,6 +37,29 @@ def main() -> int:
     assert c["isHost"] is False
     assert c["callsign"] == "OP-02"
     assert len(c["players"]) == 2
+
+    # Only the addressed, authenticated peer receives WebRTC signaling.
+    other = post("/api/coop/join", {"name": "OtherRoom"})
+    offer = {
+        "room": code, "playerId": h["playerId"], "rtcKey": h["rtcKey"],
+        "to": c["playerId"], "type": "offer", "sdp": "v=0",
+    }
+    assert post("/api/coop/rtc", offer)["ok"]
+    for bad, status in [({"rtcKey": c["rtcKey"]}, 403), ({"to": other["playerId"]}, 404)]:
+        try:
+            post("/api/coop/rtc", {**offer, **bad})
+        except urllib.error.HTTPError as exc:
+            assert exc.code == status
+        else:
+            raise AssertionError("invalid signal accepted")
+    assert all("rtcKey" not in player for player in c["players"])
+    assert post("/api/coop/sync", {"room": code, "playerId": c["playerId"]})["rtcSignals"] == []
+    assert post("/api/coop/sync", {**offer, "rtcSince": 0})["rtcSignals"] == []
+    receipt = {"room": code, "playerId": c["playerId"], "rtcKey": c["rtcKey"]}
+    signals = post("/api/coop/sync", {**receipt, "rtcSince": 0})["rtcSignals"]
+    assert len(signals) == 1 and signals[0]["from"] == h["playerId"] and signals[0]["type"] == "offer"
+    assert post("/api/coop/sync", {**receipt, "rtcSince": signals[0]["id"]})["rtcSignals"] == []
+    post("/api/coop/leave", {"room": other["room"], "playerId": other["playerId"]})
 
     # 3. Host publishes simSnapshot + pose
     hs1 = post("/api/coop/sync", {
