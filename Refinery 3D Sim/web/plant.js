@@ -1225,16 +1225,46 @@ export function buildPlant(scene) {
     }
   }
 
-  function handrailBox(p, x0, x1, z0, z1, y, skip = []) {
+  /**
+   * Guardrail along a straight edge (axis-aligned): top rail 1.1 m, knee rail 0.55 m, posts ≤ 1.5 m apart
+   * and a 150 mm toe plate. `collide` makes it a solid edge so nobody walks off the platform.
+   */
+  function guardRail(p, a, b, y, collide = false) {
+    const len = Math.hypot(b[0] - a[0], b[1] - a[1]);
+    if (len < 0.05) return;
+    for (const hy of [0.55, 1.1]) seg(p, [a[0], y + hy, a[1]], [b[0], y + hy, b[1]], 0.025, M.rail, 6);
+    const n = Math.max(1, Math.round(len / 1.5));
+    for (let i = 0; i <= n; i++) {
+      const t = i / n;
+      box(p, 0.05, 1.1, 0.05, M.rail, a[0] + (b[0] - a[0]) * t, y + 0.55, a[1] + (b[1] - a[1]) * t);
+    }
+    box(p, Math.abs(b[0] - a[0]) || 0.02, 0.15, Math.abs(b[1] - a[1]) || 0.02, M.rail, (a[0] + b[0]) / 2, y + 0.075, (a[1] + b[1]) / 2);
+    if (collide) {
+      addCollider(Math.min(a[0], b[0]) - 0.04, Math.max(a[0], b[0]) + 0.04, Math.min(a[1], b[1]) - 0.04, Math.max(a[1], b[1]) + 0.04, y - 0.1, y + 1.15);
+    }
+  }
+  /**
+   * Guardrails round a rectangular platform. `skip` lists edges left open ('n', 's', 'w', 'e') or
+   * openings `{ e: 's', from, to }` (along the edge) where a stair or ladder arrives.
+   */
+  function handrailBox(p, x0, x1, z0, z1, y, skip = [], { collide = false } = {}) {
     const edges = [
-      ['n', [x0, z0], [x1, z0]],
-      ['s', [x0, z1], [x1, z1]],
-      ['w', [x0, z0], [x0, z1]],
-      ['e', [x1, z0], [x1, z1]],
+      ['n', [x0, z0], [x1, z0], 'x'],
+      ['s', [x0, z1], [x1, z1], 'x'],
+      ['w', [x0, z0], [x0, z1], 'z'],
+      ['e', [x1, z0], [x1, z1], 'z'],
     ];
-    for (const [id, a, b] of edges) {
+    for (const [id, a, b, ax] of edges) {
       if (skip.includes(id)) continue;
-      handrail(p, [a[0], y, a[1]], [b[0], y, b[1]], { toeBoard: true });
+      const gaps = skip.filter((g) => typeof g === 'object' && g.e === id).sort((g, h) => g.from - h.from);
+      const i0 = ax === 'x' ? 0 : 1;
+      let cur = a[i0];
+      const at = (v) => (ax === 'x' ? [v, a[1]] : [a[0], v]);
+      for (const g of gaps) {
+        if (g.from > cur) guardRail(p, at(cur), at(g.from), y, collide);
+        cur = Math.max(cur, g.to);
+      }
+      if (b[i0] > cur) guardRail(p, at(cur), at(b[i0]), y, collide);
     }
   }
 
@@ -1571,14 +1601,21 @@ export function buildPlant(scene) {
     for (const cx of [sx0, sx1]) box(exchGroup, 0.22, 0.25, sz1 - sz0, M.struct, cx, y - 0.16, (sz0 + sz1) / 2);
     addFloor(sx0 - 0.15, sx1 + 0.15, sz0 - 0.15, sz1 + 0.15, y);
   }
-  handrailBox(exchGroup, sx0 - 0.15, sx1 + 0.15, sz0 - 0.15, sz1 + 0.15, L1, ['s']);
-  handrailBox(exchGroup, sx0 - 0.15, sx1 + 0.15, sz0 - 0.15, sz1 + 0.15, L2, ['s']);
-  // Leave the south edge open only where each switchback landing meets its deck.
-  for (const [y, gapStart, gapEnd] of [[L1, -14.85, -13.15], [L2, -8.6, -7.6]]) {
-    const edge = sz1 + 0.15;
-    handrail(exchGroup, [sx0 - 0.15, y, edge], [gapStart, y, edge], { toeBoard: true });
-    handrail(exchGroup, [gapEnd, y, edge], [sx1 + 0.15, y, edge], { toeBoard: true });
-  }
+  // Solid guardrails all round both levels, open only where the stair landings join
+  handrailBox(exchGroup, sx0 - 0.15, sx1 + 0.15, sz0 - 0.15, sz1 + 0.15, L1, [{ e: 's', from: -14.85, to: -13.1 }], { collide: true });
+  handrailBox(exchGroup, sx0 - 0.15, sx1 + 0.15, sz0 - 0.15, sz1 + 0.15, L2, [{ e: 's', from: -8.65, to: -7.45 }], { collide: true });
+  // L1 landing: west + south rails (east side is where both flights meet it)
+  guardRail(exchGroup, [-14.85, sz1 + 0.15], [-14.85, 2.25], L1, true);
+  guardRail(exchGroup, [-14.85, 2.25], [-13.15, 2.25], L1, true);
+  // L2 landing: east + south rails, west rail only beside the drop to the lower flight
+  guardRail(exchGroup, [-7.55, sz1 + 0.15], [-7.55, 2.25], L2, true);
+  guardRail(exchGroup, [-8.65, 2.25], [-7.55, 2.25], L2, true);
+  guardRail(exchGroup, [-8.65, sz1 + 0.15], [-8.65, 1.15], L2, true);
+  // landing support posts down to grade
+  for (const [px, pz, top] of [[-14.8, 2.2, L1], [-14.8, 0.2, L1], [-7.6, 2.2, L2]]) box(exchGroup, 0.16, top, 0.16, M.struct, px, top / 2, pz);
+  addCollider(-14.9, -14.7, 2.1, 2.3);
+  addCollider(-14.9, -14.7, 0.1, 0.3);
+  addCollider(-7.7, -7.5, 2.1, 2.3);
   for (const cz of [sz0, sz1]) for (const y of [L2 + 1.2]) box(exchGroup, sx1 - sx0, 0.22, 0.22, M.struct, (sx0 + sx1) / 2, y, cz);
   // Exchanger shells (x from west channel to east head)
   const shell = (x0, x1, y, z, r, floorY) => {
@@ -1592,7 +1629,8 @@ export function buildPlant(scene) {
     shell(-15.4, -9.0, 2.35, z, 0.55, 1.6);
   }
   // level 1: hot train E-1105…E-1108
-  for (const z of [-6.0, -4.2, -2.4, -0.9]) shell(-15.4, -9.2, L1 + 0.85, z, 0.5, L1);
+  // (shells kept north so a 1.2 m access aisle runs along the south edge from the stair landing)
+  for (const z of [-6.4, -4.8, -3.2, -1.6]) shell(-15.4, -9.2, L1 + 0.85, z, 0.45, L1);
   // level 2: E-1109 and E-1134
   for (const z of [-5.4, -2.6]) shell(-15.4, -9.2, L2 + 0.9, z, 0.55, L2);
   // Equipment tag boards on each level
@@ -1602,10 +1640,6 @@ export function buildPlant(scene) {
   // Stair tower on the south face: grade → L1 (flight along -x), L1 → L2 (flight along +x)
   box(exchGroup, 1.7, 0.08, 2.2, M.grating, -14.0, L1, 1.15);
   box(exchGroup, 1.0, 0.08, 2.2, M.grating, -8.1, L2, 1.15);
-  handrail(exchGroup, [-14.85, L1, 0.15], [-14.85, L1, 2.25], { toeBoard: true });
-  handrail(exchGroup, [-14.85, L1, 2.25], [-13.15, L1, 2.25], { toeBoard: true });
-  handrail(exchGroup, [-7.6, L2, 0.15], [-7.6, L2, 2.25], { toeBoard: true });
-  handrail(exchGroup, [-8.6, L2, 2.25], [-7.6, L2, 2.25], { toeBoard: true });
   stairFlight(exchGroup, -13.15, -8.2, 0.1, 1.1, 'x', -8.2, -13.15, 0, L1);
   stairFlight(exchGroup, -13.15, -8.6, 1.2, 2.2, 'x', -13.15, -8.6, L1, L2);
   addFloor(-14.85, -13.1, 0.05, 2.25, L1);
@@ -1672,9 +1706,9 @@ export function buildPlant(scene) {
   markHot(pipe([[-17.85, 1.95, 7.0], [-16.8, 1.95, 7.0], [-16.8, 0.73, 7.0], [-16.8, 0.73, 5.2], [p1101a.suction.x, p1101a.suction.y, p1101a.suction.z]], 0.15,
     { label: 'DESALTED CRUDE', style: 'hc', noSupports: true, material: M.steel, collisionPadding: 0 }), 0.15, 'Desalted crude line to P-1101', 'Tdes');
   signBoard(-17.9, 9.0, 0, ['CAUTION', 'HOT SURFACE'], { bg: '#eab308', fg: '#161616', w: 1.35, h: 0.48 });
-  pipe([p1101a.discharge, [-16.0, p1101a.discharge.y, 5.2], [-16.0, 6.2, 5.2], [-16.0, 6.2, 2.6], [-16.9, 6.2, 2.6], [-16.9, 6.2, -4.2], [-16.9, 5.35, -4.2], [-16.0, 5.35, -4.2]], 0.15, { label: 'TO HOT TRAIN', style: 'hc', maxLabels: 2 });
-  // hot train → L2 → heater convection inlet
-  pipe([[-8.7, 5.35, -2.4], [-8.2, 5.35, -2.4], [-8.2, 9.4, -2.4], [-8.2, 9.4, -2.6], [-8.7, 9.4, -2.6]], 0.15, { flanges: false });
+  pipe([p1101a.discharge, [-16.0, p1101a.discharge.y, 5.2], [-16.0, 6.2, 5.2], [-16.0, 6.2, 2.6], [-16.9, 6.2, 2.6], [-16.9, 6.2, -4.8], [-16.9, 5.35, -4.8], [-16.0, 5.35, -4.8]], 0.15, { label: 'TO HOT TRAIN', style: 'hc', maxLabels: 2 });
+  // hot train outlet → E-1134 (L2): rises from the shell top inside the exchanger bay, clear of the access aisles
+  pipe([[-9.6, 5.78, -3.2], [-9.6, 7.6, -3.2], [-9.6, 7.6, -2.6], [-9.6, 8.87, -2.6]], 0.15, { flanges: false });
   pipe([[-8.7, 9.4, -5.4], [-7.2, 9.4, -5.4], [-7.2, 9.4, -3.2], [-2.05, 9.4, -3.2]], 0.18, { label: 'PREHEATED CRUDE', style: 'hc' });
 
   // =========================================================================
@@ -2050,15 +2084,14 @@ export function buildPlant(scene) {
   const OH1 = 4.9;
   box(condGroup, ex1 - ex0 + 0.3, 0.08, ez1 - ez0 + 0.3, M.grating, (ex0 + ex1) / 2, OH1, (ez0 + ez1) / 2);
   addFloor(ex0 - 0.15, ex1 + 0.15, ez0 - 0.15, ez1 + 0.15, OH1);
-  handrailBox(condGroup, ex0 - 0.15, ex1 + 0.15, ez0 - 0.15, ez1 + 0.15, OH1, ['e']);
-  handrail(condGroup, [ex1 + 0.15, OH1, ez0 - 0.15], [ex1 + 0.15, OH1, -2.3], { toeBoard: true });
+  // Solid guardrails round level 1: openings only for the stair landing (east) and the fan-deck ladder (south)
+  handrailBox(condGroup, ex0 - 0.15, ex1 + 0.15, ez0 - 0.15, ez1 + 0.15, OH1,
+    [{ e: 'e', from: -2.3, to: -1.0 }, { e: 's', from: 18.4, to: 19.6 }], { collide: true });
+  guardRail(condGroup, [ex1 + 0.15, -2.3], [ex1 + 1.5, -2.3], OH1, true);   // landing north rail
+  guardRail(condGroup, [ex1 + 1.5, -2.3], [ex1 + 1.5, -1.0], OH1, false);   // landing east rail (collider below)
   stairFlight(condGroup, ex1 + 0.4, ex1 + 1.5, -1.0, 2.8, 'z', 2.8, -1.0, 0, OH1);
   box(condGroup, 1.6, 0.08, 1.3, M.grating, ex1 + 0.7, OH1, -1.65);
   addFloor(ex1 - 0.1, ex1 + 1.5, -2.3, -1.0, OH1);
-  handrail(condGroup, [ex1 + 0.15, OH1, -2.3], [ex1 + 1.5, OH1, -2.3], { toeBoard: true });
-  handrail(condGroup, [ex1 + 1.5, OH1, -2.3], [ex1 + 1.5, OH1, -1.0], { toeBoard: true });
-  handrail(condGroup, [ex1 + 0.4, OH1, -1.0], [ex1 + 0.15, OH1, -1.0]);
-  handrail(condGroup, [ex1 + 0.15, OH1, -1.0], [ex1 + 0.15, OH1, ez1 + 0.15], { toeBoard: true });
   addCollider(ex1 + 1.5, ex1 + 1.6, -2.3, 2.8);                 // outer stair rail
   addCollider(ex1 + 0.3, ex1 + 0.38, -0.9, 2.8, 0, OH1 + 1.2);  // inner stair rail
   ladder(condGroup, 19.0, -0.8, OH1, 7.6, 0, true);
