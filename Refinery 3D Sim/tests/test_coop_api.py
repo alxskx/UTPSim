@@ -74,12 +74,14 @@ def main() -> int:
     post("/api/coop/sync", {
         "room": code,
         "playerId": c["playerId"],
-        "pose": {"health": 84, "harness": True, "attached": True},
+        "pose": {"health": 84, "harness": True, "attached": True,
+                 "interaction": {"name": "clip", "progress": 0.4}},
         "actions": [{"type": "heater_work", "payload": False}],
     })
     post("/api/coop/sync", {
         "room": code,
         "playerId": officer["playerId"],
+        "pose": {"interaction": {"name": "unknown", "progress": 0.3}},
         "actions": [{"type": "heater_work", "payload": True}],
     })
     safety = post("/api/coop/sync", {"room": code, "playerId": h["playerId"]})
@@ -88,6 +90,9 @@ def main() -> int:
     ]
     field = next(p["pose"] for p in safety["players"] if p["playerId"] == c["playerId"])
     assert field["health"] == 84 and field["harness"] and field["attached"]
+    assert field["interaction"] == {"name": "clip", "progress": 0.4}
+    officer_pose = next(p["pose"] for p in safety["players"] if p["playerId"] == officer["playerId"])
+    assert officer_pose["interaction"] is None
     post("/api/coop/leave", {"room": code, "playerId": officer["playerId"]})
 
     # 6. Host leaves -> client promotes to host cleanly

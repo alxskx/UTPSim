@@ -2,13 +2,13 @@ import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { buildPlant } from './plant.js';
-import { buildEngineerAvatar, animateAvatar } from './avatar.js';
-import { createFieldState, updateFieldState } from './fieldwork.js';
+import { buildEngineerAvatar, animateAvatar, interactionDuration } from './avatar.js';
+import { createFieldState, heaterTransferTemperature, updateFieldState } from './fieldwork.js';
 
 export const CAMERA_PRESETS = Object.freeze({
   overview:    { pos: [62, 52, 74], target: [0, 4, -4], label: 'Overview' },
   pumps:       { pos: [-23, 6.5, 11], target: [-30, 1.5, 0.5], label: 'Pumps P-101' },
-  furnace:     { pos: [9, 11, 13], target: [-0.5, 6, -3.2], label: 'Furnace F-101' },
+  furnace:     { pos: [10, 9, 13], target: [3.5, 5, -3.2], label: 'Heater H-1101' },
   column:      { pos: [27, 19, 17], target: [12, 13, -2], label: 'Tower C-101' },
   condenser:   { pos: [34, 15, 11], target: [21.8, 7, -3.2], label: 'Condenser E-102' },
   flare:       { pos: [-28, 16, -18], target: [-48, 14, -36], label: 'Flare FL-101' },
@@ -277,6 +277,10 @@ export function createRefineryScene(
         entry.targetPos.set(nx, Number(p.pose.y || 0), nz);
         entry.climbing = Boolean(p.pose.climbing);
         entry.hasHarness = p.pose.harness;
+        const action = p.pose.interaction;
+        const duration = interactionDuration(action?.name);
+        entry.interaction = duration && Number.isFinite(action.progress) && action.progress >= 0 && action.progress < 1
+          ? { name: action.name, start: nowT - action.progress * duration, duration } : null;
         entry.targetYaw = Number(p.pose.rotY || 0);
         entry.moving = Boolean(p.pose.moving);
         entry.talking = Boolean(p.pose.talking);
@@ -572,6 +576,29 @@ export function createRefineryScene(
   let climb = null;   // { ld, dir: 1 | -1 }
   let field = createFieldState();
   let previousClimb = null;
+  let interaction = null;
+
+  function playInteraction(name, target = null, complete = null) {
+    const duration = interactionDuration(name);
+    if (!duration || !engineerMode || climb) return false;
+    const position = engineerGroup.position;
+    const facing = target && Math.hypot(target.x - position.x, target.z - position.z) > 0.12
+      ? Math.atan2(target.x - position.x, target.z - position.z) : null;
+    interaction = { name, start: performance.now() / 1000, duration, facing, complete };
+    if (name !== 'recoil') {
+      moveTarget = null;
+      moveQueue = [];
+      waypointRing.visible = false;
+    }
+    return true;
+  }
+
+  function interactionFrame(clock) {
+    if (!interaction) return null;
+    const progress = Math.max(0, (clock - interaction.start) / interaction.duration);
+    return progress < 1 ? { name: interaction.name, progress } : null;
+  }
+
   function startClimb(id, dir) {
     const ld = ladders.find((l) => l.id === id);
     const nearby = getNearbyEquipment();
@@ -579,6 +606,7 @@ export function createRefineryScene(
     if (dir > 0 && (field.health <= 0 || (ld.name.startsWith('H-1101') && isWorkStopped()))) return false;
     if (ld.requiresHarness && (!field.harness || field.attached !== id)) return false;
     previousClimb = null;
+    interaction = null;
     climb = { ld, dir };
     moveTarget = null;
     moveQueue = [];
@@ -705,6 +733,7 @@ export function createRefineryScene(
   snapCameraToEngineer();
 
   function setPreset(name) {
+    interaction = null;
     const preset = CAMERA_PRESETS[name] || CAMERA_PRESETS.overview;
     engineerMode = false;
     moveTarget = null;
@@ -726,6 +755,7 @@ export function createRefineryScene(
     cameraAnim = null;
     controls.enabled = !engineerMode;
     if (!engineerMode) {
+      interaction = null;
       moveTarget = null;
       moveQueue = [];
       waypointRing.visible = false;
@@ -769,6 +799,7 @@ export function createRefineryScene(
   }
 
   function resetEngineerPosition() {
+    interaction = null;
     climb = null;
     engineerGroup.position.set(4, 0, 12);
     engineerGroup.rotation.y = Math.PI;
@@ -814,8 +845,8 @@ export function createRefineryScene(
       const station = plant.fieldStations.find((item) =>
         (activeRoom?.id ?? null) === item.room && Math.abs(ep.y - item.y) < 0.5 &&
         Math.hypot(ep.x - item.x, ep.z - item.z) <= item.radius);
-      if (station) return { id: station.id, kind: 'field-station', inside: Boolean(activeRoom) };
-      if (activeRoom) return { id: activeRoom.id, dist: 0, inside: true };
+      if (station) return { id: station.id, kind: 'field-station', inside: Boolean(activeRoom), target: station };
+      if (activeRoom) return { id: activeRoom.id, dist: 0, inside: true, target: labelAnchors[activeRoom.id] };
     }
     let best = null;
     const consider = (item, dist, score) => {
@@ -827,7 +858,7 @@ export function createRefineryScene(
       for (const [pt, y, dir] of [[ld.bottom, ld.y0, 1], [ld.top, ld.y1, -1]]) {
         if (Math.abs(ep.y - y) > 0.6) continue;
         const dist = Math.hypot(ep.x - pt.x, ep.z - pt.z);
-        if (dist <= 0.85) consider({ id: ld.id, kind: 'ladder', dir, name: ld.name, requiresHarness: ld.requiresHarness, toY: dir > 0 ? ld.y1 : ld.y0 }, dist, dist - 30);
+        if (dist <= 0.85) consider({ id: ld.id, kind: 'ladder', dir, name: ld.name, requiresHarness: ld.requiresHarness, target: ld, toY: dir > 0 ? ld.y1 : ld.y0 }, dist, dist - 30);
       }
     }
     const onGround = ep.y < 0.6;
@@ -847,6 +878,7 @@ export function createRefineryScene(
     return {
       id: best.id, dist: best.dist, inside: false, kind: best.kind || 'equipment', pump: best.pump || null,
       dir: best.dir, name: best.name, requiresHarness: best.requiresHarness, toY: best.toY,
+      target: best.target ?? best.pos ?? labelAnchors[best.id],
     };
   }
 
@@ -963,9 +995,9 @@ export function createRefineryScene(
       }
       if (id) {
         focusEquipment(id);
-        onSelectEquipment?.(id);
+        onSelectEquipment?.(id, hits[0].point);
         if (id === 'DCS-01') {
-          onOpenComputer?.();
+          onOpenComputer?.(hits[0].point);
         }
         return;
       }
@@ -1016,15 +1048,19 @@ export function createRefineryScene(
   let shadowAccum = 0;
   function updateVitals(view, dt, now, running = false, moving = false) {
     const { x, y, z } = engineerGroup.position;
+    const temperature = heaterTransferTemperature(view?.S?.p);
     const result = updateFieldState(field, {
       dt: Math.min(dt, 0.1), now,
       pose: { x, y, z, climbing: Boolean(climb && movementEnabled), moving },
       running,
       surfaces: plant.hotSurfaces,
-      // Use the simulated heater state as a proxy for this exposed fitting.
-      heaterHot: Number(view?.S?.p?.COT) >= 90,
+      // Use the process reading as the gameplay heat signal for the exposed transfer run.
+      heaterHot: temperature != null && temperature >= 90,
     });
-    if (result.burned) onBurn?.(result.surface.name, field.health);
+    if (result.burned) {
+      playInteraction('recoil');
+      onBurn?.(result.surface.name, field.health);
+    }
   }
 
   function update(view, rawDtReal, elapsed, worldHours) {
@@ -1094,12 +1130,24 @@ export function createRefineryScene(
       }
     }
 
-    localAvatar.harness.visible = field.harness;
-    animateAvatar(localAvatar, { moving: isMoving, running: isMoving && !climb && speed > 6, talking: localTalking, climbing: !!climb, dt: dtReal });
-
     lastMoving = isMoving;
     const fieldNow = performance.now() / 1000;
+    if (isMoving && interaction && interaction.name !== 'recoil') interaction = null;
     updateVitals(view, dtReal, fieldNow, running && moveVec.lengthSq() > 0.001, isMoving);
+    const frame = interactionFrame(fieldNow);
+    if (frame && interaction.facing != null && !isMoving) {
+      const current = engineerGroup.rotation.y;
+      engineerGroup.rotation.y += Math.atan2(Math.sin(interaction.facing - current), Math.cos(interaction.facing - current)) * Math.min(1, dtReal * 14);
+    } else if (interaction && !frame) {
+      const complete = interaction.complete;
+      interaction = null;
+      complete?.();
+    }
+    localAvatar.harness.visible = field.harness;
+    animateAvatar(localAvatar, {
+      moving: isMoving, running: isMoving && !climb && speed > 6, talking: localTalking,
+      climbing: Boolean(climb), interaction: frame, dt: dtReal,
+    });
     const nearLadder = field.attached && !climb ? getNearbyEquipment() : null;
     if (field.attached && !climb && nearLadder?.id !== field.attached) field.attached = null;
 
@@ -1116,7 +1164,11 @@ export function createRefineryScene(
       r.group.rotation.y += diff * Math.min(1, dtReal * 10);
       r.harness.visible = Boolean(r.hasHarness);
       const remoteRunning = r.group.position.distanceTo(r.targetPos) > 1.2;
-      animateAvatar(r, { moving: r.moving, running: remoteRunning && !r.climbing, talking: Boolean(r.talking), climbing: Boolean(r.climbing), dt: dtReal });
+      const progress = r.interaction ? (nowSec - r.interaction.start) / r.interaction.duration : 1;
+      animateAvatar(r, {
+        moving: r.moving, running: remoteRunning && !r.climbing, talking: Boolean(r.talking), climbing: Boolean(r.climbing),
+        interaction: progress < 1 ? { name: r.interaction.name, progress } : null, dt: dtReal,
+      });
     }
 
     // Detect if OP-01 is inside an enterable room & toggle roof cutaway
@@ -1242,22 +1294,28 @@ export function createRefineryScene(
   return {
     update,
     updateVitals,
+    playInteraction,
     setPreset,
     focusEquipment,
     setEngineerMode,
     getEngineerMode: () => engineerMode,
     setMovementEnabled: (flag) => {
       movementEnabled = Boolean(flag);
-      if (!movementEnabled) keysDown.clear();
+      if (!movementEnabled) {
+        keysDown.clear();
+        if (interaction?.complete) interaction = null;
+      }
     },
     setTimeOfDay,
     setWorldTimeHours,
     getWorldTimeHours: () => worldTimeHours,
     getTimeOfDay: () => (worldTimeHours >= 19.0 || worldTimeHours <= 5.8 ? 'night' : worldTimeHours >= 16.8 || worldTimeHours <= 7.2 ? 'sunset' : 'day'),
     getActiveRoom: () => activeRoom,
+    getDcsPosition: () => labelAnchors['DCS-01'],
+    interactWithBreaker: (id) => activeRoom?.id === 'MCC-101' ? plant.pressBreaker(id) : null,
     getFieldState: () => field,
     getLastClimb: () => previousClimb,
-    resetFieldState: () => { field = createFieldState(); previousClimb = null; climb = null; },
+    resetFieldState: () => { field = createFieldState(); previousClimb = null; climb = null; interaction = null; },
     attachLifeline: (id) => {
       const near = getNearbyEquipment();
       if (!field.harness || near?.kind !== 'ladder' || near.id !== id || (near.dir > 0 && near.name.startsWith('H-1101') && isWorkStopped())) return false;
@@ -1280,6 +1338,7 @@ export function createRefineryScene(
       y: Number(engineerGroup.position.y.toFixed(2)),
       climbing: !!climb,
       talking: localTalking,
+      interaction: interactionFrame(performance.now() / 1000),
       activeRoom: activeRoom?.id || null,
     }),
     getProjectedLabels,

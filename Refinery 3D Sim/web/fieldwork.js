@@ -3,6 +3,12 @@ const BODY_RADIUS = 0.35;
 const TOUCH_MARGIN = 0.04;
 const DANGER_DISTANCE = 0.55;
 
+export const HEATER_TRANSFER = 'HEATER-TRANSFER';
+
+export function heaterTransferTemperature(process) {
+  return Number.isFinite(process?.COT) ? process.COT : null;
+}
+
 export const HEATER_DRILL = 'field:heater-inspection';
 export const DRILL_STEPS = [
   'Collect a harness at the control room',
@@ -18,7 +24,12 @@ export function createFieldState() {
 
 export function surfaceDistance(pose, surface) {
   const vertical = Math.max(surface.minY - (pose.y + 1.75), pose.y + 0.2 - surface.maxY, 0);
-  const horizontal = Math.max(0, Math.hypot(pose.x - surface.x, pose.z - surface.z) - surface.radius - BODY_RADIUS);
+  const dx = (surface.endX ?? surface.x) - surface.x;
+  const dz = (surface.endZ ?? surface.z) - surface.z;
+  const lengthSquared = dx * dx + dz * dz;
+  const along = lengthSquared ? ((pose.x - surface.x) * dx + (pose.z - surface.z) * dz) / lengthSquared : 0;
+  const t = Math.max(0, Math.min(1, along));
+  const horizontal = Math.max(0, Math.hypot(pose.x - surface.x - t * dx, pose.z - surface.z - t * dz) - surface.radius - BODY_RADIUS);
   return Math.hypot(horizontal, vertical);
 }
 

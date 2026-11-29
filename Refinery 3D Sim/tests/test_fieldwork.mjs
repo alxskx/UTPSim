@@ -3,7 +3,7 @@ import { readFile } from 'node:fs/promises';
 import { test } from 'node:test';
 
 const source = await readFile(new URL('../web/fieldwork.js', import.meta.url));
-const { createFieldState, updateFieldState } = await import(`data:text/javascript;base64,${source.toString('base64')}`);
+const { createFieldState, surfaceDistance, updateFieldState } = await import(`data:text/javascript;base64,${source.toString('base64')}`);
 
 const surfaces = [{ x: 0, z: 0, radius: 0.18, minY: 1.06, maxY: 1.56 }];
 
@@ -45,4 +45,24 @@ test('sprinting exhausts the operator and coffee accelerates recovery', () => {
   assert.equal(state.exhausted, false);
   frame(state, { x: 4, now: 4, dt: 1, climbing: true });
   assert.equal(state.stamina, 26);
+});
+
+test('the exposed run detects contact along the pipe and at the ends', () => {
+  const pipe = { x: 0, endX: 5, z: 0, radius: 0.24, minY: 1.21, maxY: 1.69 };
+  const state = createFieldState();
+  const update = (x, z, now, heaterHot = true) => updateFieldState(state, {
+    dt: 0.1, now, pose: { x, y: 0, z }, running: false, surfaces: [pipe], heaterHot,
+  });
+  update(2.5, 1.75, 1);
+  assert.equal(state.heat, 1);
+  update(3, 0.95, 2);
+  assert.equal(state.heat, 2);
+  assert.equal(state.health, 100);
+  assert.equal(update(4, 0.59, 3).burned, true);
+  assert.equal(update(0, -0.59, 5).burned, true);
+  assert.equal(update(4, 0.59, 7, false).burned, false);
+  assert.equal(state.heat, 0);
+  assert.equal(state.health, 68);
+  const overhead = { ...pipe, minY: 3, maxY: 3.48 };
+  assert.ok(surfaceDistance({ x: 2.5, y: 0, z: 0 }, overhead) > 1.2);
 });

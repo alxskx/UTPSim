@@ -210,6 +210,17 @@ def _pose_health(value: object) -> int:
     return 100
 
 
+def _pose_interaction(value: object) -> dict | None:
+    names = ("button", "breaker", "valve", "sample", "coffee", "harness", "clip",
+             "firstAid", "inspect", "terminal", "recoil", "safety")
+    if not isinstance(value, dict) or value.get("name") not in names:
+        return None
+    progress = value.get("progress")
+    if type(progress) not in (int, float) or not 0 <= progress < 1:
+        return None
+    return {"name": value["name"], "progress": progress}
+
+
 def coop_sync(payload: dict) -> tuple[int, dict]:
     now = time.time()
     code = str(payload.get("room") or "").strip().upper()
@@ -237,6 +248,7 @@ def coop_sync(payload: dict) -> tuple[int, dict]:
                 "climbing": bool(pose.get("climbing", False)),
                 "activeRoom": pose.get("activeRoom"),
                 "health": _pose_health(pose.get("health")),
+                "interaction": _pose_interaction(pose.get("interaction")),
                 "harness": pose.get("harness") is True,
                 "attached": pose.get("harness") is True and pose.get("attached") is True,
             }

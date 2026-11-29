@@ -15,6 +15,8 @@
  */
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+import { HEATER_TRANSFER } from './fieldwork.js';
+import { FIELD_MOTORS } from './equipment.js';
 
 const V = (x, y, z) => new THREE.Vector3(x, y, z);
 const toV = (p) => (p.isVector3 ? p.clone() : V(p[0], p[1], p[2]));
@@ -712,14 +714,16 @@ export function buildPlant(scene) {
    */
   function pipe(points, r, opts = {}) {
     const pts = points.map(toV);
+    const group = opts.group ?? pipeGroup;
+    const material = opts.material ?? M.pipe;
     for (let i = 0; i < pts.length - 1; i++) {
-      seg(pipeGroup, pts[i], pts[i + 1], r, M.pipe);
-      if (i > 0) sphere(pipeGroup, r * 1.04, M.pipe, pts[i].x, pts[i].y, pts[i].z, 12);
+      seg(group, pts[i], pts[i + 1], r, material);
+      if (i > 0) sphere(group, r * 1.04, material, pts[i].x, pts[i].y, pts[i].z, 12);
     }
     if (opts.flanges !== false) {
       for (const [p, q] of [[pts[0], pts[1]], [pts[pts.length - 1], pts[pts.length - 2]]]) {
         const d = new THREE.Vector3().subVectors(q, p).normalize();
-        const f = seg(pipeGroup, p, p.clone().addScaledVector(d, 0.09), r * 1.75, M.flange, 16);
+        const f = seg(group, p, p.clone().addScaledVector(d, 0.09), r * 1.75, M.flange, 16);
         if (f) f.userData.flange = true;
       }
     }
@@ -764,7 +768,7 @@ export function buildPlant(scene) {
       for (let i = 0; i < pts.length - 1; i++) {
         const a = pts[i];
         const b = pts[i + 1];
-        const pad = r + 0.06;
+        const pad = r + (opts.collisionPadding ?? 0.06);
         addCollider(Math.min(a.x, b.x) - pad, Math.max(a.x, b.x) + pad, Math.min(a.z, b.z) - pad, Math.max(a.z, b.z) + pad,
           Math.min(a.y, b.y) - r - 0.05, Math.max(a.y, b.y) + r + 0.05);
       }
@@ -813,7 +817,7 @@ export function buildPlant(scene) {
       plate.position.set(0, r * 3.0, r * 1.0 + 0.02);
       g.add(plate);
       fieldValves[opts.id] = { wheel, lampMat, open: true, spin: 0, label: opts.label || opts.id, tag: opts.tag || opts.id };
-      proximity.push({ id: opts.id, kind: 'valve', pos: V(opts.stand[0], 0, opts.stand[1]), radius: 1.5 });
+      proximity.push({ id: opts.id, kind: 'valve', pos: V(opts.stand[0], 0, opts.stand[1]), target: wheel.getWorldPosition(new THREE.Vector3()), radius: 1.5 });
     }
     return g;
   }
@@ -1093,7 +1097,7 @@ export function buildPlant(scene) {
     g.position.set(x, 0, z);
     g.rotation.y = rotY;
     parent.add(g);
-    return { group: g, lampMat, startBtn, stopBtn, baseZ: { start: 0.105, stop: 0.11 }, press: { start: 0, stop: 0 } };
+    return { group: g, lampMat, startBtn, stopBtn, baseZ: { start: 0.105, stop: 0.11 }, press: { start: -Infinity, stop: -Infinity } };
   }
 
   // ---- structural helpers ---------------------------------------------------
@@ -1358,7 +1362,7 @@ export function buildPlant(scene) {
     const lcs = buildLCS(pumpGroup, PX + 1.6, pz + 1.3, 0, `P-6001${pid}`);
     addCollider(PX + 1.45, PX + 1.75, pz + 1.15, pz + 1.45);
     pumps[pid] = { ...pmp, lcs, gaugeS: gS, gaugeD: gD, spin: pid === 'A' ? 1 : 0 };
-    proximity.push({ id: 'P-6001', kind: 'pump_lcs', pump: pid, pos: V(PX + 1.6, 0, pz + 2.0), radius: 1.6 });
+    proximity.push({ id: 'P-6001', kind: 'pump_lcs', pump: pid, pos: V(PX + 1.6, 0, pz + 2.0), target: V(PX + 1.6, 1.34, pz + 1.4), radius: 1.6 });
   }
   dyn.pumps = pumps;
   finishEquip(pumpGroup, 'P-6001', V(PX, 3.6, 1.25));
@@ -1477,15 +1481,30 @@ export function buildPlant(scene) {
   for (const bx of [-2.1, -0.9, 0.3, 1.5]) seg(pipeGroup, [bx, 0.9, -3.2], [bx, 1.2, -3.2], 0.05, M.pipe, 8);
   addCollider(-5.8, -5.2, -7.2, -0.6);
 
-  // The insulated transfer line has a reachable, exposed instrument riser.
-  pipe([[2.55, 3.2, -3.2], [6.5, 3.2, -3.2], [6.5, 5.0, -3.2], [9.1, 5.0, -3.2]], 0.24, { label: 'HEATER TRANSFER', style: 'hc' });
-  const riserX = 4.8, riserZ = -3.2;
-  cyl(pipeGroup, 0.12, 1.63, M.cladding, riserX, 2.36, riserZ, 'y', 16);
-  cyl(pipeGroup, 0.09, 0.50, M.steel, riserX, 1.31, riserZ, 'y', 16);
-  cyl(pipeGroup, 0.18, 0.12, M.flange, riserX, 1.24, riserZ, 'y', 16);
-  addCircle(riserX, riserZ, 0.18, 1.06, 3.2);
-  hotSurfaces.push({ name: 'H-1101 outlet instrument flange', x: riserX, z: riserZ, radius: 0.18, minY: 1.06, maxY: 1.56 });
-  signBoard(5.85, -3.5, 0, ['CAUTION', 'HOT SURFACE'], { bg: '#eab308', fg: '#161616', w: 1.35, h: 0.48 });
+  // Drop the exposed transfer run to operator height before it rises to the tower feed.
+  const heaterTransfer = new THREE.Group();
+  const transferRadius = 0.24;
+  const transferElevation = 1.45;
+  const transferZ = -3.2;
+  const transferRoute = pipe([
+    [2.48, 3.2, transferZ], [3.55, 3.2, transferZ], [3.55, transferElevation, transferZ],
+    [6.5, transferElevation, transferZ], [6.5, 5.0, transferZ], [9.18, 5.0, transferZ],
+  ], transferRadius, {
+    group: heaterTransfer, material: M.steel, label: 'HEATED CRUDE · TIC-066', style: 'hc', collisionPadding: 0,
+  });
+  for (let i = 1; i < transferRoute.length; i++) {
+    const a = transferRoute[i - 1];
+    const b = transferRoute[i];
+    hotSurfaces.push({
+      name: 'H-1101 heated crude transfer pipe',
+      x: a.x, z: a.z, endX: b.x, endZ: b.z, radius: transferRadius,
+      minY: Math.min(a.y, b.y) - transferRadius, maxY: Math.max(a.y, b.y) + transferRadius,
+    });
+  }
+  pipeSupport(6.4, transferElevation, transferZ, transferRadius);
+  finishEquip(heaterTransfer, HEATER_TRANSFER, V(5.1, 2.2, transferZ));
+  proximity.push({ id: HEATER_TRANSFER, kind: 'instrument', pos: V(5.1, 0, transferZ), radius: 3 });
+  signBoard(5.85, -3.6, 0, ['CAUTION', 'HOT SURFACE'], { bg: '#eab308', fg: '#161616', w: 1.35, h: 0.48 });
   // Keep the designated platform approach on the west side, clear of the outlet piping.
   for (const x of [-4.65, -4.05]) box(pipeGroup, 0.09, 0.015, 3.0, M.rail, x, 0.025, 1.5);
   signBoard(-5.65, 0.8, 0, ['H-1101 ACCESS', 'HARNESS REQUIRED'], { bg: '#1e3a5f', w: 1.15, h: 0.42 });
@@ -2082,18 +2101,26 @@ export function buildPlant(scene) {
   });
   const mccGroup = mcc.group;
   const mccBreakerLeds = {};
-  const breakerTags = ['P6001', 'P1101', 'E1111', 'P1110', 'B1101', 'MAIN'];
-  for (let i = 0; i < 6; i++) {
-    const bx = -36.9 + i * 1.3;
-    box(mccGroup, 1.2, 2.3, 0.8, std('#9ca3af', 0.5, 0.45), bx, 1.15, 31.2);
-    box(mccGroup, 1.1, 0.02, 0.02, M.frame, bx, 1.6, 30.79);
-    box(mccGroup, 0.02, 2.1, 0.02, M.frame, bx + 0.6, 1.15, 30.79);
+  const mccHandles = {};
+  const breakerTags = [...FIELD_MOTORS, 'MAIN'];
+  const panelMaterial = std('#9ca3af', 0.5, 0.45);
+  for (const [i, tag] of breakerTags.entries()) {
+    const bx = -37.15 + i * 1.02;
+    box(mccGroup, 0.94, 2.3, 0.8, panelMaterial, bx, 1.15, 31.2);
+    box(mccGroup, 0.90, 0.02, 0.02, M.frame, bx, 1.6, 30.79);
+    box(mccGroup, 0.02, 2.1, 0.02, M.frame, bx + 0.47, 1.15, 30.79);
     const ledMat = new THREE.MeshBasicMaterial({ color: '#22c55e' });
     box(mccGroup, 0.2, 0.12, 0.04, ledMat, bx - 0.25, 2.0, 30.79);
-    mccBreakerLeds[breakerTags[i]] = ledMat;
-    tagPlate(mccGroup, breakerTags[i], bx + 0.15, 2.0, 30.78, Math.PI, 0.45, 0.14);
+    mccBreakerLeds[tag] = ledMat;
+    const lever = new THREE.Group();
+    lever.position.set(bx + 0.12, 1.36, 30.76);
+    lever.userData.dynamic = true;
+    box(lever, 0.12, 0.23, 0.09, M.black, 0, 0.08, -0.03);
+    mccGroup.add(lever);
+    mccHandles[tag] = { lever, pressedAt: -Infinity };
+    tagPlate(mccGroup, tag, bx + 0.15, 2.0, 30.78, Math.PI, 0.45, 0.14);
   }
-  addCollider(-37.6, -29.4, 30.7, 31.7);
+  addCollider(-37.66, -28.49, 30.7, 31.7);
   // Overhead cable tray
   box(mccGroup, 8.5, 0.1, 0.5, M.steel, -33, 3.6, 30.6);
   box(mccGroup, 0.35, 0.6, 0.2, M.redPaint, -37.5, 0.9, 25.6);
@@ -2199,9 +2226,10 @@ export function buildPlant(scene) {
       p.lcs.lampMat.color.set(lampCol);
       p.lcs.lampMat.emissive.set(lampCol);
       for (const which of ['start', 'stop']) {
-        p.lcs.press[which] = Math.max(0, p.lcs.press[which] - dt * 4);
+        const elapsedSincePress = elapsed - p.lcs.press[which];
+        const pulse = elapsedSincePress >= 0 && elapsedSincePress < 0.28 ? Math.sin(Math.PI * elapsedSincePress / 0.28) : 0;
         const btn = which === 'start' ? p.lcs.startBtn : p.lcs.stopBtn;
-        btn.position.z = p.lcs.baseZ[which] - 0.025 * Math.sin(Math.min(1, p.lcs.press[which]) * Math.PI);
+        btn.position.z = p.lcs.baseZ[which] - 0.025 * pulse;
       }
       const dP = v.suctionBar + (v.dischargeBar - v.suctionBar) * p.spin;
       for (const [gauge, val] of [[p.gaugeS, v.suctionBar], [p.gaugeD, dP]]) {
@@ -2209,13 +2237,9 @@ export function buildPlant(scene) {
         gauge.pivot.rotation.z = THREE.MathUtils.degToRad(135 - (gauge.value / gauge.max) * 270);
       }
     }
-    const b = v.breakers;
-    mccBreakerLeds.P6001.color.set(b.P6001 ? '#22c55e' : '#ef4444');
-    mccBreakerLeds.P1101.color.set(b.P1101 ? '#22c55e' : '#ef4444');
-    mccBreakerLeds.E1111.color.set(b.E1111 ? '#22c55e' : '#ef4444');
-    mccBreakerLeds.P1110.color.set(b.P1110 ? '#22c55e' : '#f59e0b');
-    mccBreakerLeds.B1101.color.set(b.B1101 ? '#22c55e' : '#ef4444');
-    mccBreakerLeds.MAIN.color.set(b.MAIN ? '#22c55e' : '#ef4444');
+    for (const [id, led] of Object.entries(mccBreakerLeds)) {
+      led.color.set(v.breakers[id] ? '#22c55e' : id === 'P1110' ? '#f59e0b' : '#ef4444');
+    }
 
     // Other rotating equipment
     dyn.p102.spin += ((v.p1110 ? 1 : 0) - dyn.p102.spin) * Math.min(1, dt);
@@ -2262,6 +2286,14 @@ export function buildPlant(scene) {
     dyn.flareTip.scale.set(0.7 + flareScale * 0.35, flareScale * flicker, 0.7 + flareScale * 0.35);
     dyn.flareLight.intensity = 2.0 + flareScale * 4.5 * flicker;
 
+    for (const [id, { lever, pressedAt }] of Object.entries(mccHandles)) {
+      const active = v.breakers?.[id];
+      const age = elapsed - pressedAt;
+      const pull = age >= 0 && age < 0.8 ? Math.sin(Math.PI * age / 0.8) * 0.55 : 0;
+      const target = (active ? -0.2 : 0.35) + pull;
+      lever.rotation.x += (target - lever.rotation.x) * Math.min(1, dt * 14);
+    }
+
     // Field block valves: lamp + handwheel turning towards the new position
     for (const [id, fv] of Object.entries(fieldValves)) {
       const open = v.fv ? !!v.fv[id] : true;
@@ -2282,7 +2314,7 @@ export function buildPlant(scene) {
 
   function pressPumpButton(pumpId, which) {
     const p = dyn.pumps[pumpId];
-    if (p) p.lcs.press[which] = 1;
+    if (p) p.lcs.press[which] = performance.now() / 1000 + 0.19;
   }
 
   function getPumpPositions() {
@@ -2305,6 +2337,12 @@ export function buildPlant(scene) {
     darkMat: M.struct,
     update,
     pressPumpButton,
+    pressBreaker: (id) => {
+      const handle = mccHandles[id];
+      if (!handle) return null;
+      handle.pressedAt = performance.now() / 1000 + 0.24;
+      return handle.lever.position;
+    },
     getPumpPositions,
     fieldValves: Object.fromEntries(Object.entries(fieldValves).map(([k, f]) => [k, { label: f.label, tag: f.tag }])),
     bounds: { minX: -61, maxX: 65, minZ: -45, maxZ: 41 },

@@ -3,6 +3,10 @@
  * `dcsPage` opens that page of the DCS; `alarmPages` / `alarmTags` light the 3D tag red
  * when a matching CDU alarm is active.
  */
+import { HEATER_TRANSFER } from './fieldwork.js';
+
+export const FIELD_MOTORS = Object.freeze(['P6001', 'P1101', 'P1106', 'P1102', 'P1114', 'P1110', 'B1101', 'E1111']);
+
 export const EQUIPMENT_META = Object.freeze({
   'TK-6001': {
     id: 'TK-6001', name: 'Crude Tankage (TK-6001A/B)',
@@ -23,6 +27,11 @@ export const EQUIPMENT_META = Object.freeze({
     id: 'H-1101', name: 'Crude Heater (H-1101)',
     role: 'Box heater, 8 passes, 16 fuel-gas burners, FD fans B-1101. Heats the crude to the coil outlet temperature (TIC-066).',
     tags: ['TIC-066', 'AIC-063', 'TI-SKIN'], dcsPage: 'heater', alarmTags: ['TIC-066', 'TI-SKIN', 'FI-PASS', 'AIC-063', 'B-1101', 'H-1101', 'PI-123'],
+  },
+  [HEATER_TRANSFER]: {
+    id: HEATER_TRANSFER, name: 'Heater transfer · H-1101 → T-1101',
+    role: 'Carries heated crude from the heater outlet to the fractionator feed nozzle. The exposed line shares one stream reading from TIC-066. Contact can cause burns while the line is hot.',
+    tags: ['TIC-066'], dcsPage: 'heater', alarmTags: ['TIC-066', 'TZHH-066'],
   },
   'T-1101': {
     id: 'T-1101', name: 'Main Fractionator (T-1101)',

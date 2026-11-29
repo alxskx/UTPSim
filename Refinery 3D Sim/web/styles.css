@@ -528,3 +528,14 @@ body.touch .cam-bar { bottom: calc(160px + env(safe-area-inset-bottom)); }
 #field-notice { position: fixed; top: 72px; left: 50%; transform: translateX(-50%); z-index: 23; max-width: min(540px, 78vw); background: #212824; color: #f3f2e9; border: 1px solid #707d73; border-radius: 4px; padding: 8px 12px; }
 #btn-more { display: inline-flex; align-items: center; }
 body.dcs-open #field-notice { display: none; }
+
+@media (prefers-reduced-motion: no-preference) {
+  .shift-menu:not(.hidden), .inspector-toast:not(.hidden), #field-report[open],
+  .dcs-overlay:not(.hidden), .modal-overlay:not(.hidden), #field-notice:not(.hidden) {
+    animation: reveal-control 150ms ease-out both;
+  }
+  @keyframes reveal-control {
+    from { opacity: 0; }
+    to { opacity: 1; }
+  }
+}

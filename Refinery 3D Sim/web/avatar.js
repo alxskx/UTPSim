@@ -279,14 +279,25 @@ export function buildEngineerAvatar({ helmetHex = null, ringHex = '#0284c7', wit
   const handRadio = mesh(new THREE.BoxGeometry(0.045, 0.1, 0.03), m.radio, 0.0, -0.06, 0.04);
   handRadio.visible = false;
   const armL = buildArm(-1, (wrist) => wrist.add(handRadio), suit, role === 'board' ? m.skin : null);
-  const armR = buildArm(1, (wrist) => {
-    if (!withTablet) return;
+  const tablet = new THREE.Group();
+  tablet.userData.dynamic = true;
+  if (withTablet) {
     const tab = mesh(new THREE.BoxGeometry(0.15, 0.2, 0.012), m.tablet, -0.02, -0.08, 0.05);
     tab.rotation.set(-0.3, 0.2, 0);
-    const scr = mesh(new THREE.PlaneGeometry(0.13, 0.17), m.screen, 0, 0, 0.007);
-    tab.add(scr);
-    wrist.add(tab);
-  }, suit, role === 'board' ? m.skin : null);
+    tab.add(mesh(new THREE.PlaneGeometry(0.13, 0.17), m.screen, 0, 0, 0.007));
+    tablet.add(tab);
+  }
+  const cup = mesh(new THREE.CylinderGeometry(0.047, 0.034, 0.10, 12), m.eyeWhite, 0, -0.05, 0.09);
+  const vial = mesh(new THREE.CylinderGeometry(0.025, 0.025, 0.105, 10), tinted('sample', '#cc882e'), 0, -0.05, 0.07);
+  const bandage = mesh(new THREE.BoxGeometry(0.065, 0.07, 0.02), m.eyeWhite, 0, -0.05, 0.043);
+  const carabiner = mesh(new THREE.TorusGeometry(0.033, 0.009, 6, 12), m.buckle, 0, -0.08, 0.045);
+  const props = { coffee: cup, sample: vial, firstAid: bandage, clip: carabiner };
+  for (const prop of Object.values(props)) {
+    prop.visible = false;
+    prop.userData.dynamic = true;
+  }
+  const armR = buildArm(1, (wrist) => wrist.add(tablet, ...Object.values(props)), suit, role === 'board' ? m.skin : null);
+
   if (slim) {
     armL.shoulder.position.x *= 0.9;
     armR.shoulder.position.x *= 0.9;
@@ -319,6 +330,8 @@ export function buildEngineerAvatar({ helmetHex = null, ringHex = '#0284c7', wit
     helmetMat,
     handRadio,
     chestRadio,
+    tablet,
+    props,
     harness,
     phase: Math.random() * Math.PI * 2,
     idleT: Math.random() * 10,
@@ -327,12 +340,69 @@ export function buildEngineerAvatar({ helmetHex = null, ringHex = '#0284c7', wit
 
 const damp = (cur, target, k) => cur + (target - cur) * k;
 
+// Time-normalized poses. Empty poses blend back to the current idle or walk cycle.
+const INTERACTIONS = Object.freeze({
+  button: [0.72, [[0.42, { shoulderR: -1.55, elbowR: -0.28, spineX: 0.12 }],
+    [0.58, { shoulderR: -1.67, elbowR: -0.13, spineX: 0.16 }]]],
+  breaker: [0.90, [[0.38, { shoulderR: -1.81, elbowR: -0.35, spineX: 0.12 }],
+    [0.62, { shoulderR: -1.27, elbowR: -0.52, spineX: 0.16 }]]],
+  valve: [1.65, [[0.22, { shoulderL: -1.56, shoulderR: -1.2, elbowL: -0.45, elbowR: -0.75, spineY: -0.15 }],
+    [0.43, { shoulderL: -1.18, shoulderR: -1.61, elbowL: -0.8, elbowR: -0.4, spineY: 0.16 }],
+    [0.65, { shoulderL: -1.65, shoulderR: -1.2, elbowL: -0.42, elbowR: -0.74, spineY: -0.15 }],
+    [0.81, { shoulderL: -1.2, shoulderR: -1.6, elbowL: -0.76, elbowR: -0.45, spineY: 0.13 }]]],
+  sample: [1.55, [[0.27, { shoulderR: -1.5, elbowR: -0.52, spineX: 0.24, headX: 0.22 }],
+    [0.55, { shoulderR: -0.86, elbowR: -1.65, shoulderL: -1, elbowL: -1.25, headX: 0.28 }],
+    [0.79, { shoulderR: -1.48, elbowR: -0.45, spineX: 0.2 }]]],
+  coffee: [1.85, [[0.24, { shoulderR: -1.52, elbowR: -0.55, spineX: 0.13 }],
+    [0.46, { shoulderR: -0.45, shoulderRZ: -0.46, elbowR: -2.24, headX: -0.12 }],
+    [0.69, { shoulderR: -0.51, shoulderRZ: -0.46, elbowR: -2.20, headX: -0.1 }],
+    [0.85, { shoulderR: -0.75, elbowR: -1.14 }]]],
+  harness: [1.40, [[0.28, { shoulderL: -0.6, shoulderR: -0.6, elbowL: -2, elbowR: -2, headX: 0.2 }],
+    [0.65, { shoulderL: -0.9, shoulderR: -0.87, elbowL: -1.45, elbowR: -1.42, headX: 0.34 }]]],
+  clip: [0.94, [[0.32, { shoulderR: -0.65, elbowR: -1.65, headX: 0.22 }],
+    [0.63, { shoulderR: -1.65, elbowR: -0.46, spineX: 0.12 }]]],
+  firstAid: [1.68, [[0.28, { shoulderL: -1.2, elbowL: -1.3, shoulderR: -1, elbowR: -1.7, shoulderRZ: -0.44, headX: 0.3 }],
+    [0.57, { shoulderL: -1.15, elbowL: -1.42, shoulderR: -1.04, elbowR: -1.52, shoulderRZ: -0.5, headX: 0.3 }],
+    [0.79, { shoulderL: -1.22, elbowL: -1.36, shoulderR: -0.94, elbowR: -1.72, shoulderRZ: -0.42, headX: 0.26 }]]],
+  inspect: [1.05, [[0.36, { shoulderR: -0.66, elbowR: -1.44, spineX: 0.13, headX: 0.23 }],
+    [0.72, { shoulderR: -0.75, elbowR: -1.4, spineX: 0.12, headX: 0.12 }]]],
+  terminal: [0.84, [[0.38, { shoulderR: -1.32, shoulderL: -1.1, elbowR: -0.5, elbowL: -0.6, headX: 0.18 }],
+    [0.68, { shoulderR: -1.41, shoulderL: -1.19, elbowR: -0.39, elbowL: -0.55, headX: 0.2 }]]],
+  recoil: [0.55, [[0.18, { shoulderL: -1.21, shoulderR: -1.1, elbowL: -1.8, elbowR: -1.9, spineX: -0.24, headX: -0.15 }],
+    [0.53, { shoulderL: -0.62, shoulderR: -0.7, elbowL: -1.55, elbowR: -1.5, spineX: -0.17 }]]],
+  safety: [1.10, [[0.35, { shoulderR: -1.45, elbowR: -0.77, headY: 0.17 }],
+    [0.69, { shoulderR: -1.5, elbowR: -0.35, headY: 0.17 }]]],
+});
+
+const NEUTRAL = {};
+export function interactionDuration(name) {
+  return Object.hasOwn(INTERACTIONS, name) ? INTERACTIONS[name][0] : 0;
+}
+
+function applyInteraction(pose, name, progress) {
+  const frames = INTERACTIONS[name][1];
+  let beforeTime = 0;
+  let before = NEUTRAL;
+  let afterTime = 1;
+  let after = NEUTRAL;
+  for (const [time, frame] of frames) {
+    if (progress <= time) { afterTime = time; after = frame; break; }
+    beforeTime = time;
+    before = frame;
+  }
+  const t = (progress - beforeTime) / (afterTime - beforeTime);
+  const eased = t * t * (3 - 2 * t);
+  for (const joint in pose) {
+    pose[joint] = damp(before[joint] ?? pose[joint], after[joint] ?? pose[joint], eased);
+  }
+}
+
 /**
  * Procedural walk / run / idle / talk-on-radio animation.
  * @param {*} av avatar from buildEngineerAvatar
  * @param {{ moving: boolean, running?: boolean, talking?: boolean, dt: number }} st
  */
-export function animateAvatar(av, { moving, running = false, talking = false, climbing = false, dt }) {
+export function animateAvatar(av, { moving, running = false, talking = false, climbing = false, interaction = null, dt }) {
   const j = av.joints;
   const k = Math.min(1, dt * 12);
   av.idleT += dt;
@@ -352,8 +422,9 @@ export function animateAvatar(av, { moving, running = false, talking = false, cl
     spineY: moving ? s * 0.09 : 0.04 * Math.sin(av.idleT * 0.4),
     headY: moving ? -s * 0.05 : 0.25 * Math.sin(av.idleT * 0.35),
     bob: moving ? Math.abs(c) * (running ? 0.06 : 0.035) - 0.015 : 0.006 * Math.sin(av.idleT * 1.7),
-    shoulderLZ: -0.08,
+    shoulderLZ: -0.08, shoulderRZ: 0.08, headX: 0,
   };
+  const action = !climbing && interaction && interactionDuration(interaction.name) ? interaction.name : '';
   if (climbing) {
     // Hands and feet alternate on the ladder rungs
     av.phase += dt * 4.5;
@@ -363,6 +434,8 @@ export function animateAvatar(av, { moving, running = false, talking = false, cl
     t.hipL = -0.55 - Math.max(0, cl) * 0.6; t.hipR = -0.55 - Math.max(0, -cl) * 0.6;
     t.kneeL = 0.9 + Math.max(0, cl) * 0.6; t.kneeR = 0.9 + Math.max(0, -cl) * 0.6;
     t.spineX = 0.08; t.spineY = 0; t.headY = 0; t.bob = 0;
+  } else if (action) {
+    applyInteraction(t, action, THREE.MathUtils.clamp(interaction.progress, 0, 1));
   } else if (talking) {
     // Bring the radio up to the mouth with the left hand
     t.shoulderL = -0.55;
@@ -380,12 +453,19 @@ export function animateAvatar(av, { moving, running = false, talking = false, cl
   j.shoulderL.rotation.x = damp(j.shoulderL.rotation.x, t.shoulderL, k);
   j.shoulderL.rotation.z = damp(j.shoulderL.rotation.z, t.shoulderLZ, k);
   j.shoulderR.rotation.x = damp(j.shoulderR.rotation.x, t.shoulderR, k);
+  j.shoulderR.rotation.z = damp(j.shoulderR.rotation.z, t.shoulderRZ, k);
   j.elbowL.rotation.x = damp(j.elbowL.rotation.x, t.elbowL, k);
   j.elbowR.rotation.x = damp(j.elbowR.rotation.x, t.elbowR, k);
   j.spine.rotation.x = damp(j.spine.rotation.x, t.spineX, k);
   j.spine.rotation.y = damp(j.spine.rotation.y, t.spineY, k);
   j.head.rotation.y = damp(j.head.rotation.y, t.headY, k * 0.5);
+  j.head.rotation.x = damp(j.head.rotation.x, t.headX, k);
   av.body.position.y = damp(av.body.position.y, t.bob, k);
-  av.handRadio.visible = talking;
-  av.chestRadio.visible = !talking;
+  const holdsRadio = talking && !action && !climbing;
+  av.handRadio.visible = holdsRadio;
+  av.chestRadio.visible = !holdsRadio;
+  av.tablet.visible = !climbing && (!action || action === 'inspect');
+  for (const [name, prop] of Object.entries(av.props)) {
+    prop.visible = action === name && interaction.progress >= 0.22 && interaction.progress <= 0.85;
+  }
 }

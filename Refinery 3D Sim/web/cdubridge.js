@@ -9,6 +9,8 @@
  *   is carried over the game's /api/coop server through a small room adapter.
  */
 
+import { FIELD_MOTORS } from './equipment.js';
+
 const DCS_BASE = 'dcs/';
 const SCRIPTS = ['assets/model.js', 'assets/core.js'];
 
@@ -227,7 +229,7 @@ export async function createCduBridge() {
       colWarn: fract.length > 0,
       colCrit: fract.some((a) => a.prio === 1),
       breakers: {
-        P6001: eq.P6001, P1101: eq.P1101, E1111: eq.E1111, P1110: eq.P1110, B1101: eq.B1101, MAIN: !S.fail.power,
+        MAIN: !S.fail.power, ...Object.fromEntries(FIELD_MOTORS.map((id) => [id, Boolean(eq[id])])),
       },
       lpSteamBar: p.lpP,
       fv,
