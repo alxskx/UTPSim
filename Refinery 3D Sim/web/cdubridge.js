@@ -10,6 +10,7 @@
  */
 
 import { FIELD_MOTORS, PUMP_LINEUPS, SPARE_PUMPS } from './equipment.js';
+import { installProcedures, evalProcedure } from './procedures.js';
 
 const DCS_BASE = 'dcs/';
 const SCRIPTS = ['assets/model.js', 'assets/core.js'];
@@ -175,7 +176,9 @@ export async function createCduBridge() {
     const miss = lineupMissing(S);
     return miss.length ? `field line-up incomplete for P-6001${ensureFv(S).duty} — closed: ${miss.join(', ')}` : '';
   };
+  installProcedures(CDU, { labelOf: (k) => FV[k] || k });
   CDU.execHook = (S, c, L) => {
+    if (c.type === 'game') { CDU.gameCmd(S, c); return; }
     if (c.type !== 'fieldValve') return;
     const f = ensureFv(S);
     if (c.k === 'duty') {
@@ -479,6 +482,10 @@ export async function createCduBridge() {
     setDuty: (unit) => { if (unit === 'A' || unit === 'B') sendGameCommand({ type: 'fieldValve', k: 'duty', v: unit, src: 'FIELD' }); },
     setValve: (k, open) => sendGameCommand({ type: 'fieldValve', k, open: !!open, src: 'FIELD' }),
     valveLabel: (k) => FV[k] || k,
+    valveKeys: () => Object.keys(FV),
+    /** Crew procedure commands (inspect / report / assign / confirm / rec); host-authoritative in co-op. */
+    game: (op, payload = {}) => sendGameCommand({ type: 'game', op, ...payload, src: 'FIELD' }),
+    procedure: () => (CDU.rt.S ? evalProcedure(CDU.rt.S, CDU) : null),
     setRoleFilter: (fn) => { roleFilter = fn; },
     currentSessionValue,
     dcsUrl: (page = 'index') => `${DCS_BASE}${page === 'index' ? 'index' : page}.html`,

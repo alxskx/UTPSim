@@ -627,6 +627,10 @@ export function buildPlant(scene) {
   signBoard(41.5, 4.0, 0, ['UTILITY AREA', 'Cooling water · Steam · Boiler'], { bg: '#14532d' });
   signBoard(6, 22.6, 0, ['ADMIN & CONTROL', 'CR-101 · LAB-101 · CL-101'], { bg: '#334155' });
   signBoard(-44, -23.5, 0, ['FLARE ZONE', 'Authorised entry only'], { bg: '#991b1b' });
+  // Emergency assembly points (same positions as the plant map, plantdocs.js ASSEMBLY_POINTS)
+  for (const [name, ax, az] of [['AP-1', 11, 21], ['AP-2', -46, 18], ['AP-3', 48, -1]]) {
+    signBoard(ax, az, 0, ['EMERGENCY', `ASSEMBLY POINT ${name}`], { bg: '#15803d', w: 1.9, h: 0.9 });
+  }
   scene.add(signs);
 
   // =========================================================================

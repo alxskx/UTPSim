@@ -11,6 +11,8 @@ import { HEATER_DRILL, DRILL_STEPS, HEATER_TRANSFER, heaterTransferTemperature, 
 import { createCoopClient } from './coop.js';
 import { createCrewComms } from './crewchat.js';
 import { createCduBridge } from './cdubridge.js';
+import { createTaskPanel } from './taskpanel.js';
+import { createPlantDocs } from './plantdocs.js';
 import {
   ROLES, ROLE_KEYS, SKIN_TONES, HAIR_STYLES, HAIR_COLORS, BUILDS, canSendDcs, canDoField, loadProfile, saveProfile,
 } from './roles.js';
@@ -82,6 +84,9 @@ let showLabels = true;
 let soundEnabled = false;
 let dcsOpen = false;
 let sceneCtrl = null;
+let taskPanel = null;   // procedure & task panel (T)
+const lastInspectAt = {};
+let plantDocs = null;   // plant map (M), P&ID (P), PFD (O)
 let comms = null;
 let lastAlertShown = 0;
 const profile = loadProfile();
@@ -651,6 +656,16 @@ try {
     mobile: IS_TOUCH,
   });
   sceneCtrl.setLocalLook(profile.role, profile.look);
+  const crewName = () => coop.getSession()?.callsign ? `${coop.getSession().callsign} ${profile.name}` : profile.name;
+  taskPanel = createTaskPanel({
+    bridge, sceneCtrl, getRole: () => profile.role, getName: crewName, isSolo,
+    toast: (t) => fieldToast(t), sendChat: (t) => { if (coop.isConnected()) coop.sendChat(t); },
+    equipmentIds: Object.keys(EQUIPMENT_META).filter((k) => !['OP-01', 'DCS-01'].includes(k)),
+  });
+  plantDocs = createPlantDocs({
+    bridge, sceneCtrl, equipment: EQUIPMENT_META,
+    getPlayers: () => { const s = coop.getSession(); return s ? (s.players || []).filter((p) => p.playerId !== s.playerId) : []; },
+  });
 } catch (err) {
   console.error('3D scene init failed:', err);
   $('cdn-banner').classList.remove('hidden');
@@ -1217,6 +1232,14 @@ function triggerProximityAction() {
   else if (kind === 'inspect') {
     sceneCtrl.playInteraction('inspect', target);
     showInspector(arg);
+    // a field walk-down counts for the procedure / crew tasks (recorded in the shared state)
+    if (fieldAllowed()) {
+      const now = performance.now();
+      if (!lastInspectAt[arg] || now - lastInspectAt[arg] > 15000) {
+        lastInspectAt[arg] = now;
+        bridge.game('inspect', { id: arg, by: profile.name });
+      }
+    }
   }
   else if (kind === 'motor') {
     if (!fieldAllowed()) { fieldToast('Only field operators / engineers restart motors in the field.'); return; }
@@ -1544,8 +1567,13 @@ window.addEventListener('keydown', (e) => {
     return;
   }
   if (dcsOpen || !coopOverlay.classList.contains('hidden') || !shiftMenu.classList.contains('hidden') || !modalOverlay.classList.contains('hidden')) return;
-  // P pauses / resumes the plant in solo play (Space used to do this and froze the plant by accident)
-  if (e.code === 'KeyP' && !e.repeat && isSolo()) cmd({ type: 'freeze', on: !S()?.frozen });
+  // Plant documents and the procedure panel (pause / resume is the Pause button in the Shift menu)
+  if (!e.repeat && !e.ctrlKey && !e.metaKey && !e.altKey) {
+    if (e.code === 'KeyT') { taskPanel?.toggle(); return; }
+    if (e.code === 'KeyM') { plantDocs?.toggle('map'); return; }
+    if (e.code === 'KeyP') { plantDocs?.toggle('pid'); return; }
+    if (e.code === 'KeyO') { plantDocs?.toggle('pfd'); return; }
+  }
   if (e.code === 'KeyE' && !e.repeat) triggerProximityAction();
   if (!e.repeat && !e.ctrlKey && !e.metaKey && !e.altKey) {
     if (e.code === 'KeyC' && !rescuePending) sceneCtrl?.toggleCrouch();
@@ -1700,6 +1728,8 @@ function animate(now) {
   updatePumpHum();
   updateHazardSounds(v);
   adaptQuality(dtReal);
+  taskPanel?.update();
+  plantDocs?.update();
 
   if (!sceneCtrl) return;
   if (dcsOpen && !sceneCtrl.canUseDcs()) closeDcs();

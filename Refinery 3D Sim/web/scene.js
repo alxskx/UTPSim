@@ -1404,9 +1404,51 @@ export function createRefineryScene(
     if (seat?.sleeping && field.health > 0) field.stamina = Math.min(100, field.stamina + dt * 14);
   }
 
+  // ---- procedure guidance: bobbing arrow + light beam over the next valve / equipment (beginner mode)
+  const taskMarker = new THREE.Group();
+  {
+    const mat = new THREE.MeshBasicMaterial({ color: '#facc15', transparent: true, opacity: 0.95, depthTest: false });
+    const arrow = new THREE.Mesh(new THREE.ConeGeometry(0.28, 0.6, 16), mat);
+    arrow.rotation.x = Math.PI;
+    arrow.position.y = 0.9;
+    arrow.renderOrder = 999;
+    taskMarker.add(arrow);
+    const ring = new THREE.Mesh(new THREE.TorusGeometry(0.55, 0.04, 8, 32), mat);
+    ring.rotation.x = Math.PI / 2;
+    ring.renderOrder = 999;
+    taskMarker.add(ring);
+    const beam = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.06, 30, 8, 1, true),
+      new THREE.MeshBasicMaterial({ color: '#fde047', transparent: true, opacity: 0.18, depthWrite: false }));
+    beam.position.y = 15.9;
+    taskMarker.add(beam);
+    taskMarker.userData = { arrow, ring, base: new THREE.Vector3() };
+    taskMarker.visible = false;
+    scene.add(taskMarker);
+  }
+  /** World position of a valve / equipment / station id (for markers, maps and navigation). */
+  function getTargetPosition(id) {
+    const item = plant.proximity.find((p) => p.id === id);
+    if (!item) return null;
+    const p = (item.target || item.pos).clone();
+    if (!item.target) p.y = Math.max(p.y, 2.2);
+    return p;
+  }
+  function setTaskMarker(id) {
+    const p = id ? getTargetPosition(id) : null;
+    taskMarker.visible = !!p;
+    if (p) taskMarker.userData.base.copy(p).add(new THREE.Vector3(0, 0.35, 0));
+    return p;
+  }
+
   function update(view, rawDtReal, elapsed, worldHours) {
     const dtReal = Math.max(0, Number(rawDtReal) || 0);
     if (typeof worldHours === 'number') setWorldTimeHours(worldHours);
+    if (taskMarker.visible) {
+      const t = performance.now() / 1000;
+      taskMarker.position.copy(taskMarker.userData.base);
+      taskMarker.userData.arrow.position.y = 0.9 + Math.sin(t * 3) * 0.15;
+      taskMarker.userData.ring.scale.setScalar(1 + 0.15 * Math.sin(t * 4));
+    }
 
     // Clouds drift gently
     for (const cl of clouds) {
@@ -1781,6 +1823,14 @@ export function createRefineryScene(
     },
     signalSample: () => plant.signalSample(),
     getFieldLayout: () => ({ stations: plant.fieldStations, hotSurfaces: plant.hotSurfaces, ladders }),
+    getTargetPosition,
+    setTaskMarker,
+    /** Everything the plant map / P&ID need: positions of valves, equipment and rooms. */
+    getMapItems: () => plant.proximity.map((p) => ({ id: p.id, kind: p.kind || 'equip', x: (p.target || p.pos).x, z: (p.target || p.pos).z })),
+    /** Ground-level obstacles (equipment, walls, pipes at body height) for the 2D plant map. */
+    getMapObstacles: () => colliders
+      .filter((b) => (b.minY ?? 0) < 1.5 && (b.maxY ?? Infinity) > 0.4)
+      .map((b) => (b.r ? { c: [b.cx, b.cz, b.r] } : { b: [b.minX, b.minZ, b.maxX, b.maxZ] })),
     getRenderInfo: () => ({ calls: renderer.info.render.calls, triangles: renderer.info.render.triangles, pixelRatio: renderer.getPixelRatio() }),
     setPixelRatio: (pr) => { renderer.setPixelRatio(pr); resize(); },
     dispose,

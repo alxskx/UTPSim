@@ -457,6 +457,8 @@ CDU.procEval = function (S) {
   const steps = CDU.PROCS[pr.id].steps;
   while (pr.i < steps.length) {
     let ok = false; try { ok = !!steps[pr.i][2](S); } catch (e) { ok = false; }
+    // GAME EMBED: the field tasks attached to this step (inspections, line-ups) must be complete too
+    if (ok && CDU.stepGate) { try { ok = !!CDU.stepGate(S, pr.id, pr.i); } catch (e) { ok = false; } }
     if (!ok) break;
     pr.done[pr.i] = S.t; CDU.log(S, 'PROCEDURE', 'Step ' + (pr.i + 1) + ' done: ' + steps[pr.i][0]); pr.i++;
   }
