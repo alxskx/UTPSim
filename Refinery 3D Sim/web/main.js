@@ -375,7 +375,13 @@ function pumpLoudness(pumpId) {
 const bridge = await createCduBridge();
 const CDU = bridge.CDU;
 const S = () => bridge.getS();
-const cmd = (c) => bridge.cmd(c);
+/** Co-op: one shared live plant — nobody can freeze it (RUN is always allowed). */
+function coopAllows(c) {
+  if (isSolo() || !c || c.type !== 'freeze' || !c.on) return true;
+  fieldToast('Freeze is off in co-op — the plant runs live for the whole crew.');
+  return false;
+}
+const cmd = (c) => { if (coopAllows(c)) bridge.cmd(c); };
 
 let isCoopClient = false;
 let lastRosterKey = '';
@@ -386,6 +392,7 @@ const coop = createCoopClient({
     const field = sceneCtrl?.getFieldState();
     return { ...pose, health: field?.health ?? 100, harness: field?.harness ?? false, attached: Boolean(field?.attached) };
   },
+  onPulse: () => bridge.pulse(),
   getSimSnapshot: () => {
     const cdu = bridge.getHostState();
     return cdu ? { cdu, worldHours, drill, shiftId, workHold } : null;
@@ -464,6 +471,8 @@ const coop = createCoopClient({
 bridge.attachCoop(coop);
 bridge.setRoleFilter((c) => {
   if (c && c.src && String(c.src).startsWith('FIELD')) return true;
+  if (!coopAllows(c)) return false;
+  if (c && c.type === 'freeze' && !c.on) return true;   // anyone may put the plant back to RUN
   const ok = canSendDcs(profile.role, c, isSolo());
   if (!ok) fieldToast(`${ROLES[profile.role].label}: the DCS is view-only for your role — ask a board operator or engineer.`);
   return ok;
@@ -1002,6 +1011,7 @@ function triggerProximityAction() {
     sceneCtrl.playInteraction(breaker ? 'breaker' : 'button', breaker ?? target);
     fieldCmd({ type: 'motor', eq: arg, on: true }, `${CDU.EQ[arg].tag} start requested`);
   } else if (kind === 'valve') {
+    if (!fieldAllowed()) { fieldToast('Field valves are operated by the field operators / engineers / HSE — call them on the radio.'); return; }
     const open = !!bridge.view()?.fv?.[arg];
     sceneCtrl.playInteraction('valve', target);
     bridge.setValve(arg, !open);
@@ -1031,8 +1041,10 @@ function renderHud() {
   const s = S();
   if (!s) return;
   shiftTimerEl.textContent = CDU.fmtT(s.t);
-  btnPause.textContent = s.frozen ? 'Resume' : 'Pause';
+  const coopLive = !isSolo();
+  btnPause.textContent = s.frozen ? 'Resume' : coopLive ? 'Live' : 'Pause';
   btnPause.classList.toggle('active', !s.frozen);
+  btnPause.title = coopLive ? 'Co-op: the plant always runs live for the whole crew' : 'Pause / resume the plant (P)';
   btnSpeed.textContent = `${s.speed}×`;
   btnSpeed.classList.toggle('active', s.speed > 1);
   const hFloat = ((worldHours % 24) + 24) % 24;
@@ -1062,6 +1074,8 @@ function renderHud() {
     ? `${proc.title}: step ${Math.min(s.proc.i + 1, proc.steps.length)}/${proc.steps.length}${s.proc.complete != null ? ' — COMPLETE' : ''}`
     : (s.session?.title || `Normal operation — ${s.grade}`);
   for (const el of document.querySelectorAll('.host-only button, button.host-only, #scenario-select')) el.disabled = isCoopClient;
+  // co-op: "Live" (nothing to press) unless the plant is frozen — then anyone can press Resume
+  btnPause.disabled = !isSolo() && !s.frozen;
 
   // Plant alerts (SIS trips, PSV lifts) as a banner
   const alert = (s.alerts || []).find((a) => !a.closed);
@@ -1292,7 +1306,8 @@ window.addEventListener('keydown', (e) => {
     return;
   }
   if (dcsOpen || !coopOverlay.classList.contains('hidden') || !shiftMenu.classList.contains('hidden') || !modalOverlay.classList.contains('hidden')) return;
-  if (e.code === 'Space' && !isCoopClient) { e.preventDefault(); cmd({ type: 'freeze', on: !S()?.frozen }); }
+  // P pauses / resumes the plant in solo play (Space used to do this and froze the plant by accident)
+  if (e.code === 'KeyP' && !e.repeat && isSolo()) cmd({ type: 'freeze', on: !S()?.frozen });
   if (e.code === 'KeyE' && !e.repeat) triggerProximityAction();
   if (e.code === 'KeyV') {
     const on = sceneCtrl?.setEngineerMode(!sceneCtrl.getEngineerMode()) ?? true;

@@ -515,7 +515,7 @@ function becomeLeader() {
   rt.S = S; rt.last = Date.now(); saveState();
 }
 // code version: a tab running newer simulator code always takes over from a tab with older code
-CDU.CODE_VER = 101;
+CDU.CODE_VER = 102;
 function heartbeat() { lsSet(LKEY, JSON.stringify({ id: rt.id, ts: Date.now(), ver: CDU.CODE_VER })); }
 function drainQueue() {
   const q = parse(lsGet(QKEY)); if (!q || !q.length) return; lsSet(QKEY, '[]');
@@ -558,7 +558,8 @@ function tick() {
   }
   if (rt.leader) {
     heartbeat(); rt.lastBeat = Date.now(); rt.outdated = false; drainQueue();
-    const S = rt.S, real = Math.min(1, (now - rt.last) / 1000);
+    // up to 5 s per step so a throttled background tab still keeps real time
+    const S = rt.S, real = Math.min(5, (now - rt.last) / 1000);
     if (!S.frozen) {
       CDU.advance(S, real * S.speed);
     }
@@ -567,6 +568,10 @@ function tick() {
   rt.last = now;
   CDU.render();
 }
+// GAME EMBED: the co-op loop drives these while the host tab is in the background
+// (browsers slow down timers in hidden tabs, which made the shared plant look frozen)
+CDU.tickNow = () => tick();
+CDU.hostTxNow = () => hostTx();
 CDU.render = function () { for (const f of rt.listeners) { try { f(rt.S); } catch (e) { console.error(e); } } };
 CDU.onRender = (f) => rt.listeners.push(f);
 CDU.start = function () {
@@ -634,7 +639,9 @@ async function onCmd(m) {
   const c = m.data; if (!c || typeof c !== 'object' || typeof c.type !== 'string') return;
   const who = await nameOf(m);
   const S = rt.S; if (!S) return;
-  if (INSTR.has(c.type) && !m.isMe) { CDU.log(S, 'OPERATOR ' + who, 'Instructor-only command refused: ' + c.type); return; }
+  // GAME EMBED: in co-op the plant never stays frozen, so any crew member may send RUN
+  const runOnly = c.type === 'freeze' && !c.on;
+  if (INSTR.has(c.type) && !m.isMe && !runOnly) { CDU.log(S, 'OPERATOR ' + who, 'Instructor-only command refused: ' + c.type); return; }
   const cc = Object.assign({}, c, { src: 'OPERATOR ' + who }); delete cc.level;
   runCmd(cc); saveState(); CDU.render();
   hostTx();   // send the result to the crew now (do not wait for the next state tick)

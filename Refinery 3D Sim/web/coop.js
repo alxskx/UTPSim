@@ -14,6 +14,7 @@ export function createCoopClient({
   onVoiceClips,
   onProfileError,
   onConnectionNotice,
+  onPulse,
 } = {}) {
   let session = null; // { room, playerId, callsign, color, isHost, players, chat }
   let syncTick = 0;
@@ -151,9 +152,11 @@ export function createCoopClient({
       let failed = false;
       try { await doSync(250); } catch { failed = true; }
       if (!session || id !== loopId) return;
-      // keep poses flowing at least ~8x/s, back off after errors
-      const gap = failed ? 1000 : Math.max(40, 120 - (performance.now() - t0));
-      await new Promise((r) => setTimeout(r, gap));
+      onPulse?.();
+      // keep poses flowing at least ~8x/s, back off after errors. In a background tab timers are
+      // slowed to ≥1 s (even 1 min), so there the server-side wait alone paces the loop.
+      if (failed) await new Promise((r) => setTimeout(r, 1000));
+      else if (!document.hidden) await new Promise((r) => setTimeout(r, Math.max(40, 120 - (performance.now() - t0))));
     }
   }
 

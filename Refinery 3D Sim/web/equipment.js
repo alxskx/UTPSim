@@ -5,7 +5,13 @@
  */
 import { HEATER_TRANSFER } from './fieldwork.js';
 
-export const FIELD_MOTORS = Object.freeze(['P6001', 'P1101', 'P1106', 'P1102', 'P1114', 'P1110', 'B1101', 'E1111']);
+/** Pump-alley pumps with field-operated suction / discharge block valves (DCS motor key → tag). */
+export const PUMP_LINEUPS = Object.freeze({
+  P1106: 'P-1106', P1105: 'P-1105', P1104: 'P-1104', P1103: 'P-1103',
+  P1102: 'P-1102', P1107: 'P-1107', P1112: 'P-1112', P1113: 'P-1113',
+});
+
+export const FIELD_MOTORS =Object.freeze(['P6001', 'P1101', 'P1106', 'P1102', 'P1114', 'P1110', 'B1101', 'E1111']);
 
 export const EQUIPMENT_META = Object.freeze({
   'TK-6001': {
@@ -55,7 +61,7 @@ export const EQUIPMENT_META = Object.freeze({
   },
   'P-1102': {
     id: 'P-1102', name: 'Pump Alley (under the pipe rack)',
-    role: 'Duty/standby pumps: P-1102 top PA, P-1103 kero PA, P-1104 LGO PA, P-1105 HGO PA, P-1106 residue, P-1107 kero product, P-1112 LGO, P-1113 HGO product, P-1122 tempered water. Duty pumps spin when running in the DCS.',
+    role: 'Duty/standby pumps: P-1102 top PA, P-1103 kero PA, P-1104 LGO PA, P-1105 HGO PA, P-1106 residue, P-1107 kero product, P-1112 LGO, P-1113 HGO product, P-1122 tempered water. Duty pumps spin when running in the DCS. Each duty pump has field block valves HV-xxxxS (suction) and HV-xxxxD (discharge): the field operator must open both before the board can start it, and closing one on a running pump trips it.',
     tags: ['P-1102', 'P-1106', 'UIC-029', 'UIC-032'], dcsPage: 'fract', alarmTags: ['P-1102', 'P-1106', 'UIC-032'],
   },
   'E-1111': {

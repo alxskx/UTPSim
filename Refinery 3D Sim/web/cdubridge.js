@@ -9,7 +9,7 @@
  *   is carried over the game's /api/coop server through a small room adapter.
  */
 
-import { FIELD_MOTORS } from './equipment.js';
+import { FIELD_MOTORS, PUMP_LINEUPS } from './equipment.js';
 
 const DCS_BASE = 'dcs/';
 const SCRIPTS = ['assets/model.js', 'assets/core.js'];
@@ -82,14 +82,32 @@ export async function createCduBridge() {
     SUCB: 'P-6001B suction HV-B1', DISB: 'P-6001B discharge HV-B2',
     FVIN: 'FV-092 upstream isolation HV-092A', FVOUT: 'FV-092 downstream isolation HV-092B', FVBYP: 'FV-092 bypass HV-092C',
   };
+  // Pump-alley pumps: suction (…S) and discharge (…D) block valves on the duty pump
+  for (const [eq, tag] of Object.entries(PUMP_LINEUPS)) {
+    FV[`${eq}S`] = `${tag}A suction block valve HV-${tag.slice(2)}S`;
+    FV[`${eq}D`] = `${tag}A discharge block valve HV-${tag.slice(2)}D`;
+  }
   function ensureFv(S) {
-    if (S.fv) return S.fv;
-    const lined = !!S.eq.P6001 || (S.p && S.p.F > 50);
-    S.fv = {
-      TKA: lined, TKB: lined, SUCA: lined, DISA: lined, SUCB: lined, DISB: lined,
-      FVIN: lined, FVOUT: lined, FVBYP: false, duty: 'A', bad: 0,
-    };
-    return S.fv;
+    if (!S.fv) {
+      const lined = !!S.eq.P6001 || (S.p && S.p.F > 50);
+      S.fv = {
+        TKA: lined, TKB: lined, SUCA: lined, DISA: lined, SUCB: lined, DISB: lined,
+        FVIN: lined, FVOUT: lined, FVBYP: false, duty: 'A', bad: 0,
+      };
+    }
+    const f = S.fv;
+    // valves added later (older saves) or a new session: open if the pump runs, closed for a cold start-up
+    for (const eq in PUMP_LINEUPS) {
+      for (const k of [`${eq}S`, `${eq}D`]) {
+        if (!(k in f)) f[k] = !!S.eq[eq] || S.session?.mode !== 'startup';
+      }
+    }
+    return f;
+  }
+  /** Closed block valves on a pump-alley pump. */
+  function pumpMissing(S, eq) {
+    const f = ensureFv(S);
+    return [`${eq}S`, `${eq}D`].filter((k) => !f[k]).map((k) => FV[k]);
   }
   /** Which valves on the path tank → duty pump → FV-092 are still closed. */
   function lineupMissing(S, unit) {
@@ -103,6 +121,10 @@ export async function createCduBridge() {
     return miss;
   }
   CDU.permitHook = (S, eq) => {
+    if (PUMP_LINEUPS[eq]) {
+      const miss = pumpMissing(S, eq);
+      return miss.length ? `field line-up incomplete for ${PUMP_LINEUPS[eq]}A — closed: ${miss.join(', ')} (ask the field operator)` : '';
+    }
     if (eq !== 'P6001') return '';
     const miss = lineupMissing(S);
     return miss.length ? `field line-up incomplete for P-6001${ensureFv(S).duty} — closed: ${miss.join(', ')}` : '';
@@ -127,10 +149,26 @@ export async function createCduBridge() {
   let role = 'solo';
   function setRole(next) {
     if (next === role) return;
-    if (next === 'host') CDU.roomHost(true);
+    if (next === 'host') {
+      CDU.roomHost(true);
+      // a co-op shift is one live plant: never start (or take over) a frozen one
+      if (CDU.rt.S?.frozen) CDU.cmd({ type: 'freeze', on: false, src: 'CO-OP' });
+    }
     else if (next === 'op') { CDU.roomHost(false); CDU.roomFollow(true); }
     else { CDU.roomHost(false); CDU.roomFollow(false); }
     role = next;
+  }
+
+  /**
+   * Called by the co-op loop after every sync. When the host tab is in the background the
+   * browser slows its timers, so keep the plant running and broadcasting from here.
+   */
+  let lastPulseTx = 0;
+  function pulse() {
+    if (role !== 'host' || !document.hidden) return;
+    CDU.tickNow?.();
+    const now = Date.now();
+    if (now - lastPulseTx > 450) { lastPulseTx = now; CDU.hostTxNow?.(); }
   }
 
   /** Host: latest plant state to put into the co-op snapshot. */
@@ -219,6 +257,22 @@ export async function createCduBridge() {
       }
     } else {
       f.bad = 0;
+    }
+    // Pump-alley pumps running against a closed field valve trip after ~8 s
+    f.badP = f.badP || {};
+    for (const eq in PUMP_LINEUPS) {
+      const miss = S.eq[eq] ? pumpMissing(S, eq) : [];
+      if (!miss.length) { f.badP[eq] = 0; continue; }
+      const n = f.badP[eq] = (f.badP[eq] || 0) + 1;
+      const tag = PUMP_LINEUPS[eq];
+      if (n === 1) {
+        CDU.log(S, 'FIELD', `${tag}A running against a closed valve — ${miss.join(', ')}`);
+        CDU.alert(S, 'warn', tag, `${tag}A LOW FLOW`, `Field valve closed: ${miss.join(', ')}. Re-open it now or stop the pump — it will trip.`);
+      }
+      if (n >= 8) {
+        f.badP[eq] = 0;
+        CDU.tripEq(S, eq, `${tag}A tripped on low flow / high vibration: running dead-headed or without suction (field valve closed).`);
+      }
     }
   }, 1000);
 
@@ -312,6 +366,7 @@ export async function createCduBridge() {
     view,
     setRole,
     getRole: () => role,
+    pulse,
     getHostState,
     deliverState,
     deliverCmd,

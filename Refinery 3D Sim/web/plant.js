@@ -1785,10 +1785,14 @@ export function buildPlant(scene) {
       const px = bx + dx;
       const pm = procPump(alley, { x: px, z: -14.0, rotY: Math.PI / 2, s: 0.55, tag: `${tag}${unit}`, eqKey });
       pms.push(pm);
-      // suction block valve on the riser, check + block valve on the discharge
-      gateValve(pipeGroup, [px, 1.7, ZS], V(0, 1, 0), V(0, 0, 1), 0.08);
+      // suction block valve on the riser, check + block valve on the discharge.
+      // On the duty (A) pump both block valves are field valves (line-up needed before a DCS start).
+      const num = tag.slice(2);
+      const fvS = unit === 'A' ? { id: `${key}S`, tag: `HV-${num}S`, label: `${tag}A suction`, stand: [px - 0.45, -11.35] } : {};
+      const fvD = unit === 'A' ? { id: `${key}D`, tag: `HV-${num}D`, label: `${tag}A discharge`, stand: [px + 0.45, -11.35] } : {};
+      gateValve(pipeGroup, [px, 1.7, ZS], V(0, 1, 0), V(0, 0, 1), 0.08, fvS);
       checkValve(pipeGroup, [px, 1.5, pm.discharge.z], V(0, 1, 0), V(0, 0, 1), 0.07);
-      gateValve(pipeGroup, [px, 2.05, pm.discharge.z], V(0, 1, 0), V(0, 0, 1), 0.07);
+      gateValve(pipeGroup, [px, 2.05, pm.discharge.z], V(0, 1, 0), V(0, 0, 1), 0.07, fvD);
     }
     const [sa, sb] = pms.map((p) => p.suction);
     const [da, db] = pms.map((p) => p.discharge);
