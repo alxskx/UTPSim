@@ -9,7 +9,7 @@
  *   is carried over the game's /api/coop server through a small room adapter.
  */
 
-import { FIELD_MOTORS, PUMP_LINEUPS } from './equipment.js';
+import { FIELD_MOTORS, PUMP_LINEUPS, SPARE_PUMPS } from './equipment.js';
 
 const DCS_BASE = 'dcs/';
 const SCRIPTS = ['assets/model.js', 'assets/core.js'];
@@ -82,10 +82,13 @@ export async function createCduBridge() {
     SUCB: 'P-6001B suction HV-B1', DISB: 'P-6001B discharge HV-B2',
     FVIN: 'FV-092 upstream isolation HV-092A', FVOUT: 'FV-092 downstream isolation HV-092B', FVBYP: 'FV-092 bypass HV-092C',
   };
-  // Pump-alley pumps: suction (…S) and discharge (…D) block valves on the duty pump
-  for (const [eq, tag] of Object.entries(PUMP_LINEUPS)) {
-    FV[`${eq}S`] = `${tag}A suction block valve HV-${tag.slice(2)}S`;
-    FV[`${eq}D`] = `${tag}A discharge block valve HV-${tag.slice(2)}D`;
+  // Every other pump: suction (…S) and discharge (…D) block valves
+  const ALL_PUMPS = { ...PUMP_LINEUPS, ...SPARE_PUMPS };
+  for (const [id, tag] of Object.entries(ALL_PUMPS)) {
+    // duty pumps keep the short tag (HV-1106S), spares carry their letter (HV-1106BS, HV-401AS)
+    const hv = `HV-${id in PUMP_LINEUPS ? tag.slice(2).replace(/A$/, '') : tag.slice(2)}`;
+    FV[`${id}S`] = `${tag} suction block valve ${hv}S`;
+    FV[`${id}D`] = `${tag} discharge block valve ${hv}D`;
   }
   function ensureFv(S) {
     if (!S.fv) {
@@ -97,9 +100,9 @@ export async function createCduBridge() {
     }
     const f = S.fv;
     // valves added later (older saves) or a new session: open if the pump runs, closed for a cold start-up
-    for (const eq in PUMP_LINEUPS) {
-      for (const k of [`${eq}S`, `${eq}D`]) {
-        if (!(k in f)) f[k] = !!S.eq[eq] || S.session?.mode !== 'startup';
+    for (const id in ALL_PUMPS) {
+      for (const k of [`${id}S`, `${id}D`]) {
+        if (!(k in f)) f[k] = id.startsWith('P401') || !!S.eq[id] || S.session?.mode !== 'startup';
       }
     }
     return f;
@@ -123,7 +126,7 @@ export async function createCduBridge() {
   CDU.permitHook = (S, eq) => {
     if (PUMP_LINEUPS[eq]) {
       const miss = pumpMissing(S, eq);
-      return miss.length ? `field line-up incomplete for ${PUMP_LINEUPS[eq]}A — closed: ${miss.join(', ')} (ask the field operator)` : '';
+      return miss.length ? `field line-up incomplete for ${PUMP_LINEUPS[eq]} — closed: ${miss.join(', ')} (ask the field operator)` : '';
     }
     if (eq !== 'P6001') return '';
     const miss = lineupMissing(S);
@@ -266,13 +269,24 @@ export async function createCduBridge() {
       const n = f.badP[eq] = (f.badP[eq] || 0) + 1;
       const tag = PUMP_LINEUPS[eq];
       if (n === 1) {
-        CDU.log(S, 'FIELD', `${tag}A running against a closed valve — ${miss.join(', ')}`);
-        CDU.alert(S, 'warn', tag, `${tag}A LOW FLOW`, `Field valve closed: ${miss.join(', ')}. Re-open it now or stop the pump — it will trip.`);
+        CDU.log(S, 'FIELD', `${tag} running against a closed valve — ${miss.join(', ')}`);
+        CDU.alert(S, 'warn', tag, `${tag} LOW FLOW`, `Field valve closed: ${miss.join(', ')}. Re-open it now or stop the pump — it will trip.`);
       }
       if (n >= 8) {
         f.badP[eq] = 0;
-        CDU.tripEq(S, eq, `${tag}A tripped on low flow / high vibration: running dead-headed or without suction (field valve closed).`);
+        CDU.tripEq(S, eq, `${tag} tripped on low flow / high vibration: running dead-headed or without suction (field valve closed).`);
       }
+    }
+    // Cooling water: P-401A or P-401B must be lined up, otherwise the unit loses CW
+    const cwLined = (f.P401AS && f.P401AD) || (f.P401BS && f.P401BD);
+    if (!cwLined && !S.fail.cwFail) {
+      CDU.applyFail(S, 'cwFail', true, 'FIELD');
+      f.cwByField = true;
+      CDU.alert(S, 'trip', 'P-401', 'COOLING WATER LOST', 'Both CW pumps P-401A/B are isolated in the field (block valve closed). Re-open the line-up of one pump.');
+    } else if (cwLined && f.cwByField) {
+      f.cwByField = false;
+      if (S.fail.cwFail) CDU.applyFail(S, 'cwFail', false, 'FIELD');
+      CDU.log(S, 'FIELD', 'P-401 line-up restored — cooling water back');
     }
   }, 1000);
 

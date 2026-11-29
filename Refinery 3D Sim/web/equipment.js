@@ -5,10 +5,22 @@
  */
 import { HEATER_TRANSFER } from './fieldwork.js';
 
-/** Pump-alley pumps with field-operated suction / discharge block valves (DCS motor key → tag). */
+/**
+ * Pumps with field-operated suction (id + 'S') / discharge (id + 'D') block valves.
+ * PUMP_LINEUPS: DCS motor key → duty pump tag. Both valves must be open before the DCS can start
+ * it, and closing one while it runs trips it. P-6001 has its own line-up (tank, FV-092) in cdubridge.
+ */
 export const PUMP_LINEUPS = Object.freeze({
-  P1106: 'P-1106', P1105: 'P-1105', P1104: 'P-1104', P1103: 'P-1103',
-  P1102: 'P-1102', P1107: 'P-1107', P1112: 'P-1112', P1113: 'P-1113',
+  P1106: 'P-1106A', P1105: 'P-1105A', P1104: 'P-1104A', P1103: 'P-1103A',
+  P1102: 'P-1102A', P1107: 'P-1107A', P1112: 'P-1112A', P1113: 'P-1113A',
+  P1101: 'P-1101A', P1118: 'P-1118', P1119: 'P-1119', P1122: 'P-1122',
+  P1110: 'P-1110', P1114: 'P-1114', P1115: 'P-1115',
+});
+/** Standby / utility pumps: field valves only (P-401A/B cooling water: at least one must be lined up). */
+export const SPARE_PUMPS = Object.freeze({
+  P1106B: 'P-1106B', P1105B: 'P-1105B', P1104B: 'P-1104B', P1103B: 'P-1103B',
+  P1102B: 'P-1102B', P1107B: 'P-1107B', P1112B: 'P-1112B', P1113B: 'P-1113B',
+  P1101B: 'P-1101B', P401A: 'P-401A', P401B: 'P-401B',
 });
 
 export const FIELD_MOTORS =Object.freeze(['P6001', 'P1101', 'P1106', 'P1102', 'P1114', 'P1110', 'B1101', 'E1111']);
@@ -116,7 +128,7 @@ export const EQUIPMENT_META = Object.freeze({
   },
   'CT-101': {
     id: 'CT-101', name: 'Cooling Tower (CT-101)',
-    role: 'Utility area: cooling water supply to the unit coolers.',
+    role: 'Utility area: cooling water supply to the unit coolers by P-401A/B. Each CW pump has field block valves HV-401AS/AD and HV-401BS/BD — if both pumps are isolated the unit loses cooling water.',
     tags: ['TI-CW', 'UTILITY'], dcsPage: 'utilities', alarmTags: ['TI-CW'],
   },
   'B-101': {
