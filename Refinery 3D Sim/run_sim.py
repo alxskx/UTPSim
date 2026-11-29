@@ -1,0 +1,366 @@
+#!/usr/bin/env python3
+"""Local / LAN HTTP + Cooperative Multiplayer server for CDU-101 3D Refinery Sim."""
+
+from __future__ import annotations
+
+import argparse
+from functools import partial
+from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
+import json
+import os
+from pathlib import Path
+import secrets
+import socket
+import sys
+import threading
+import time
+import webbrowser
+
+PLAYER_COLORS = ["#facc15", "#fb923c", "#38bdf8", "#e879f9", "#34d399", "#f87171"]
+PLAYER_TIMEOUT_SEC = 10.0
+ROOM_TTL_SEC = 1800.0
+MAX_POST_BYTES = 262144
+
+COOP_LOCK = threading.Lock()
+COOP_ROOMS: dict[str, dict] = {}
+
+
+def _detect_lan_ip() -> str:
+    try:
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+            s.connect(("8.8.8.8", 80))
+            return s.getsockname()[0]
+    except OSError:
+        return "127.0.0.1"
+
+
+def _make_room_code() -> str:
+    alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
+    for _ in range(32):
+        code = "".join(secrets.choice(alphabet) for _ in range(4))
+        if code not in COOP_ROOMS:
+            return code
+    return secrets.token_hex(2).upper()
+
+
+def _prune_rooms_locked(now: float) -> None:
+    empty_codes = []
+    for code, room in COOP_ROOMS.items():
+        stale_ids = [
+            pid for pid, p in room["players"].items()
+            if now - p["lastSeen"] > PLAYER_TIMEOUT_SEC
+        ]
+        for pid in stale_ids:
+            left = room["players"].pop(pid)
+            room["chat"].append({
+                "time": now,
+                "from": "SYSTEM",
+                "callsign": "SYS",
+                "text": f"{left['callsign']} ({left['name']}) disconnected.",
+            })
+        if room["hostId"] not in room["players"]:
+            room["hostId"] = next(iter(room["players"]), None)
+        if not room["players"] and now - room["lastActivity"] > ROOM_TTL_SEC:
+            empty_codes.append(code)
+    for code in empty_codes:
+        COOP_ROOMS.pop(code, None)
+
+
+def _public_players(room: dict) -> list[dict]:
+    return [
+        {
+            "playerId": p["playerId"],
+            "callsign": p["callsign"],
+            "name": p["name"],
+            "role": p["role"],
+            "color": p["color"],
+            "isHost": p["playerId"] == room["hostId"],
+            "pose": p["pose"],
+        }
+        for p in room["players"].values()
+    ]
+
+
+def coop_join(payload: dict) -> tuple[int, dict]:
+    now = time.time()
+    raw_code = str(payload.get("room") or "").strip().upper()
+    code = "".join(ch for ch in raw_code if ch.isalnum())[:8]
+    name = str(payload.get("name") or "Operator").strip()[:24] or "Operator"
+    role = str(payload.get("role") or "Field Operator").strip()[:32] or "Field Operator"
+
+    with COOP_LOCK:
+        _prune_rooms_locked(now)
+        if not code:
+            code = _make_room_code()
+        room = COOP_ROOMS.get(code)
+        if room is None:
+            room = {
+                "code": code,
+                "hostId": None,
+                "nextSeat": 1,
+                "rev": 0,
+                "simSnapshot": None,
+                "pendingActions": [],
+                "players": {},
+                "chat": [
+                    {
+                        "time": now,
+                        "from": "SYSTEM",
+                        "callsign": "SYS",
+                        "text": f"Co-op Shift Room {code} opened.",
+                    }
+                ],
+                "lastActivity": now,
+            }
+            COOP_ROOMS[code] = room
+
+        seat = room["nextSeat"]
+        room["nextSeat"] += 1
+        player_id = secrets.token_hex(8)
+        callsign = f"OP-{seat:02d}"
+        color = PLAYER_COLORS[(seat - 1) % len(PLAYER_COLORS)]
+        if room["hostId"] is None:
+            room["hostId"] = player_id
+
+        room["players"][player_id] = {
+            "playerId": player_id,
+            "callsign": callsign,
+            "name": name,
+            "role": role,
+            "color": color,
+            "lastSeen": now,
+            "pose": {"x": 7.5, "z": 10.5, "rotY": 3.14, "moving": False, "activeRoom": None},
+        }
+        room["lastActivity"] = now
+        room["chat"].append({
+            "time": now,
+            "from": "SYSTEM",
+            "callsign": "SYS",
+            "text": f"{callsign} ({name} · {role}) joined the shift.",
+        })
+        room["chat"] = room["chat"][-40:]
+
+        return 200, {
+            "room": code,
+            "playerId": player_id,
+            "callsign": callsign,
+            "color": color,
+            "hostId": room["hostId"],
+            "isHost": player_id == room["hostId"],
+            "rev": room["rev"],
+            "simSnapshot": room["simSnapshot"],
+            "players": _public_players(room),
+            "chat": room["chat"],
+        }
+
+
+def coop_sync(payload: dict) -> tuple[int, dict]:
+    now = time.time()
+    code = str(payload.get("room") or "").strip().upper()
+    player_id = str(payload.get("playerId") or "").strip()
+
+    with COOP_LOCK:
+        _prune_rooms_locked(now)
+        room = COOP_ROOMS.get(code)
+        if room is None or player_id not in room["players"]:
+            return 404, {"error": "Room or player session not found"}
+
+        player = room["players"][player_id]
+        player["lastSeen"] = now
+        room["lastActivity"] = now
+
+        pose = payload.get("pose")
+        if isinstance(pose, dict):
+            player["pose"] = {
+                "x": float(pose.get("x", 7.5)),
+                "z": float(pose.get("z", 10.5)),
+                "rotY": float(pose.get("rotY", 0.0)),
+                "moving": bool(pose.get("moving", False)),
+                "activeRoom": pose.get("activeRoom"),
+            }
+
+        chat_out = payload.get("chatOut")
+        if isinstance(chat_out, list):
+            for msg in chat_out[:5]:
+                txt = str(msg or "").strip()[:180]
+                if txt:
+                    room["chat"].append({
+                        "time": now,
+                        "from": player["name"],
+                        "callsign": player["callsign"],
+                        "text": txt,
+                    })
+            room["chat"] = room["chat"][-40:]
+
+        is_host = player_id == room["hostId"]
+        pending_for_host = []
+        if is_host:
+            snap = payload.get("simSnapshot")
+            if isinstance(snap, dict):
+                room["simSnapshot"] = snap
+                room["rev"] += 1
+            if room["pendingActions"]:
+                pending_for_host = room["pendingActions"]
+                room["pendingActions"] = []
+        else:
+            actions = payload.get("actions")
+            if isinstance(actions, list):
+                for act in actions[:20]:
+                    if isinstance(act, dict) and "type" in act:
+                        room["pendingActions"].append({
+                            "from": player["callsign"],
+                            "type": act["type"],
+                            "payload": act.get("payload"),
+                        })
+
+        return 200, {
+            "room": code,
+            "hostId": room["hostId"],
+            "isHost": is_host,
+            "rev": room["rev"],
+            "simSnapshot": None if is_host else room["simSnapshot"],
+            "pendingActions": pending_for_host,
+            "players": _public_players(room),
+            "chat": room["chat"],
+        }
+
+
+def coop_leave(payload: dict) -> tuple[int, dict]:
+    now = time.time()
+    code = str(payload.get("room") or "").strip().upper()
+    player_id = str(payload.get("playerId") or "").strip()
+
+    with COOP_LOCK:
+        room = COOP_ROOMS.get(code)
+        if room and player_id in room["players"]:
+            left = room["players"].pop(player_id)
+            room["chat"].append({
+                "time": now,
+                "from": "SYSTEM",
+                "callsign": "SYS",
+                "text": f"{left['callsign']} ({left['name']}) left the shift.",
+            })
+            room["chat"] = room["chat"][-40:]
+            if room["hostId"] == player_id:
+                room["hostId"] = next(iter(room["players"]), None)
+            room["lastActivity"] = now
+        return 200, {"ok": True}
+
+
+class ReusableThreadingHTTPServer(ThreadingHTTPServer):
+    allow_reuse_address = True
+    daemon_threads = True
+
+
+class SimHandler(SimpleHTTPRequestHandler):
+    """Static + Co-op API handler with explicit ES module MIME types."""
+
+    extensions_map = {
+        **SimpleHTTPRequestHandler.extensions_map,
+        ".html": "text/html; charset=utf-8",
+        ".css": "text/css; charset=utf-8",
+        ".js": "application/javascript; charset=utf-8",
+        ".mjs": "application/javascript; charset=utf-8",
+        ".json": "application/json; charset=utf-8",
+        ".svg": "image/svg+xml",
+    }
+
+    def end_headers(self) -> None:
+        self.send_header("Cache-Control", "no-store")
+        super().end_headers()
+
+    def log_message(self, format: str, *args) -> None:
+        # Quiet periodic /api/coop/sync and /healthz polling logs
+        if args and isinstance(args[0], str) and ("/api/coop/sync" in args[0] or "/healthz" in args[0]):
+            return
+        super().log_message(format, *args)
+
+    def do_GET(self) -> None:
+        path = self.path.split("?", 1)[0]
+        if path == "/healthz":
+            with COOP_LOCK:
+                room_count = len(COOP_ROOMS)
+            self._send_json(200, {"ok": True, "rooms": room_count})
+            return
+        super().do_GET()
+
+    def _send_json(self, status: int, data: dict) -> None:
+        body = json.dumps(data).encode("utf-8")
+        self.send_response(status)
+        self.send_header("Content-Type", "application/json; charset=utf-8")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def do_POST(self) -> None:
+        path = self.path.split("?", 1)[0]
+        if not path.startswith("/api/coop/"):
+            self._send_json(404, {"error": "Unknown API endpoint"})
+            return
+        try:
+            length = int(self.headers.get("Content-Length", "0"))
+        except ValueError:
+            self._send_json(400, {"error": "Invalid Content-Length"})
+            return
+        if length < 0 or length > MAX_POST_BYTES:
+            self._send_json(413, {"error": "Payload too large"})
+            return
+        raw = self.rfile.read(length) if length else b"{}"
+        try:
+            payload = json.loads(raw.decode("utf-8")) if raw else {}
+        except json.JSONDecodeError:
+            self._send_json(400, {"error": "Invalid JSON"})
+            return
+        if not isinstance(payload, dict):
+            self._send_json(400, {"error": "Expected JSON object"})
+            return
+
+        if path == "/api/coop/join":
+            status, res = coop_join(payload)
+        elif path == "/api/coop/sync":
+            status, res = coop_sync(payload)
+        elif path == "/api/coop/leave":
+            status, res = coop_leave(payload)
+        else:
+            status, res = 404, {"error": "Unknown Co-op route"}
+        self._send_json(status, res)
+
+
+def main() -> int:
+    default_port = int(os.environ.get("PORT", "8780"))
+    default_host = os.environ.get("HOST", "127.0.0.1")
+    parser = argparse.ArgumentParser(description="Serve CDU-101 3D Refinery Simulator locally, on LAN, or in cloud.")
+    parser.add_argument("--port", type=int, default=default_port, help="Port to listen on (default: $PORT or 8780)")
+    parser.add_argument("--host", default=default_host, help="Bind address (default: $HOST or 127.0.0.1)")
+    parser.add_argument("--lan", action="store_true", help="Bind 0.0.0.0 so friends on LAN or cloud can join Co-op")
+    parser.add_argument("--no-browser", action="store_true", help="Do not open a browser window automatically")
+    args = parser.parse_args()
+
+    bind_host = "0.0.0.0" if args.lan else args.host
+    web_dir = Path(__file__).resolve().parent / "web"
+    if not web_dir.is_dir():
+        print(f"ERROR: Missing web directory at {web_dir}", file=sys.stderr)
+        return 1
+
+    handler = partial(SimHandler, directory=str(web_dir))
+    server = ReusableThreadingHTTPServer((bind_host, args.port), handler)
+    local_url = f"http://127.0.0.1:{server.server_port}/"
+    print(f"CDU-101 3D Refinery Simulator running at {local_url} (Ctrl+C to stop)")
+    if bind_host == "0.0.0.0":
+        lan_ip = _detect_lan_ip()
+        print(f"LAN Co-op URL for teammates: http://{lan_ip}:{server.server_port}/")
+
+    if not args.no_browser:
+        webbrowser.open(local_url)
+
+    try:
+        server.serve_forever()
+    except KeyboardInterrupt:
+        print("\nShutting down simulator server.")
+    finally:
+        server.server_close()
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

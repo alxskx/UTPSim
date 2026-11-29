@@ -1,0 +1,8 @@
+services:
+  - type: web
+    name: cdu-101-refinery-sim
+    runtime: python
+    plan: free
+    buildCommand: python --version
+    startCommand: python run_sim.py --lan --no-browser
+    healthCheckPath: /healthz

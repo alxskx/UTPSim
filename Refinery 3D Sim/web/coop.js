@@ -1,0 +1,173 @@
+/**
+ * Cooperative Multiplayer Client for CDU-101 3D Refinery Simulator.
+ * Communicates with /api/coop/join, /api/coop/sync, and /api/coop/leave on run_sim.py.
+ */
+
+export function createCoopClient({
+  getPose,
+  getSimSnapshot,
+  onStateSync,
+  onRemotePlayers,
+  onHostActions,
+  onChatUpdate,
+  onStatusChange,
+} = {}) {
+  let session = null; // { room, playerId, callsign, color, isHost, players, chat }
+  let syncTimer = null;
+  let syncInFlight = false;
+  let syncTick = 0;
+  let lastRevApplied = -1;
+  const actionQueue = [];
+  const chatQueue = [];
+
+  async function postJson(url, body) {
+    const resp = await fetch(url, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+    });
+    if (!resp.ok) {
+      throw new Error(`HTTP ${resp.status}`);
+    }
+    return resp.json();
+  }
+
+  function emitStatus() {
+    onStatusChange?.(
+      session
+        ? {
+            connected: true,
+            room: session.room,
+            playerId: session.playerId,
+            callsign: session.callsign,
+            color: session.color,
+            isHost: session.isHost,
+            players: session.players || [],
+          }
+        : { connected: false, players: [] }
+    );
+  }
+
+  async function doSync() {
+    if (!session || syncInFlight) return;
+    syncInFlight = true;
+    syncTick += 1;
+    try {
+      const payload = {
+        room: session.room,
+        playerId: session.playerId,
+        pose: getPose ? getPose() : { x: 7.5, z: 10.5, rotY: 3.14, moving: false },
+      };
+      if (session.isHost && syncTick % 2 === 1 && getSimSnapshot) {
+        payload.simSnapshot = getSimSnapshot();
+      }
+      if (!session.isHost && actionQueue.length > 0) {
+        payload.actions = actionQueue.splice(0, actionQueue.length);
+      }
+      if (chatQueue.length > 0) {
+        payload.chatOut = chatQueue.splice(0, chatQueue.length);
+      }
+
+      const data = await postJson('/api/coop/sync', payload);
+      session.isHost = Boolean(data.isHost);
+      session.players = data.players || [];
+      session.chat = data.chat || [];
+
+      if (session.isHost && Array.isArray(data.pendingActions) && data.pendingActions.length > 0) {
+        onHostActions?.(data.pendingActions);
+      }
+      if (!session.isHost && data.simSnapshot && data.rev !== lastRevApplied) {
+        lastRevApplied = data.rev;
+        onStateSync?.(data.simSnapshot);
+      }
+
+      onRemotePlayers?.(session.players, session.playerId);
+      onChatUpdate?.(session.chat);
+      emitStatus();
+    } catch (err) {
+      console.warn('Co-op sync error:', err);
+    } finally {
+      syncInFlight = false;
+    }
+  }
+
+  async function join({ room = '', name = 'Operator', role = 'Field Operator' } = {}) {
+    if (session) await leave();
+    const data = await postJson('/api/coop/join', { room, name, role });
+    lastRevApplied = -1;
+    session = {
+      room: data.room,
+      playerId: data.playerId,
+      callsign: data.callsign,
+      color: data.color,
+      isHost: Boolean(data.isHost),
+      players: data.players || [],
+      chat: data.chat || [],
+    };
+    if (!session.isHost && data.simSnapshot) {
+      lastRevApplied = data.rev;
+      onStateSync?.(data.simSnapshot);
+    }
+    onRemotePlayers?.(session.players, session.playerId);
+    onChatUpdate?.(session.chat);
+    emitStatus();
+
+    if (syncTimer) clearInterval(syncTimer);
+    syncTimer = setInterval(doSync, 160);
+    return session;
+  }
+
+  async function leave() {
+    if (syncTimer) {
+      clearInterval(syncTimer);
+      syncTimer = null;
+    }
+    if (!session) return;
+    const old = session;
+    session = null;
+    actionQueue.length = 0;
+    chatQueue.length = 0;
+    onRemotePlayers?.([], null);
+    emitStatus();
+    try {
+      await postJson('/api/coop/leave', { room: old.room, playerId: old.playerId });
+    } catch {
+      // Ignore disconnect errors
+    }
+  }
+
+  function sendAction(type, payload) {
+    if (!session || session.isHost) return false;
+    actionQueue.push({ type, payload });
+    void doSync();
+    return true;
+  }
+
+  function sendChat(text) {
+    if (!session) return false;
+    const clean = String(text || '').trim();
+    if (!clean) return false;
+    chatQueue.push(clean);
+    void doSync();
+    return true;
+  }
+
+  window.addEventListener('beforeunload', () => {
+    if (!session) return;
+    const blob = new Blob(
+      [JSON.stringify({ room: session.room, playerId: session.playerId })],
+      { type: 'application/json' }
+    );
+    navigator.sendBeacon?.('/api/coop/leave', blob);
+  });
+
+  return {
+    join,
+    leave,
+    sendAction,
+    sendChat,
+    isConnected: () => Boolean(session),
+    isHost: () => Boolean(session?.isHost),
+    getSession: () => session,
+  };
+}

@@ -1,0 +1,247 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>CDU-101 // 3D Refinery Plant &amp; DCS Simulator</title>
+  <link rel="stylesheet" href="./styles.css" />
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "https://unpkg.com/three@0.170.0/build/three.module.js",
+        "three/addons/": "https://unpkg.com/three@0.170.0/examples/jsm/"
+      }
+    }
+  </script>
+</head>
+<body>
+  <div id="viewport"></div>
+  <div id="labels-layer"></div>
+
+  <div id="cdn-banner" class="banner hidden">
+    <strong>3D Engine Warning:</strong> Failed to load Three.js from CDN (unpkg.com). Open the DCS Computer [Tab] to operate the process model.
+  </div>
+
+  <!-- Slim Top Status Bar -->
+  <header class="topbar">
+    <div class="brand">
+      <span class="badge-live" id="sim-status-dot"></span>
+      <div>
+        <div class="brand-title">CDU-101 // REFINERY PLANT SIM</div>
+        <div class="brand-sub" id="scenario-subtitle">Steady-state CDU operation</div>
+      </div>
+    </div>
+
+    <div class="top-controls">
+      <select id="scenario-select" aria-label="Scenario"></select>
+      <div class="timer-pill" id="shift-timer">T+ 00:00</div>
+      <div class="btn-group">
+        <button class="btn" id="btn-pause" title="Pause / Resume (Space)">Run</button>
+        <button class="btn" id="btn-speed" title="Toggle 1x / 2x Speed">1×</button>
+      </div>
+      <button class="btn alarm-pill" id="btn-alarm-pill" title="Open DCS Alarms">Alarms: <span id="top-alarm-count">0</span></button>
+      <div class="score-pill" title="Shift Score">Score: <strong id="top-score-val">100</strong></div>
+      <button class="btn btn-primary" id="btn-open-dcs" title="Open Control Room DCS Computer (Tab)">🖥 DCS Computer [Tab]</button>
+      <button class="btn" id="btn-coop" title="Cooperative Multiplayer &amp; Radio">🤝 Co-op</button>
+      <button class="btn" id="btn-time" title="Plant 24h Clock (24h in 20m — Click to advance +4h)">☀ 08:00</button>
+      <button class="btn" id="btn-labels" title="Toggle 3D Equipment Tags">Tags</button>
+      <button class="btn" id="btn-sound" title="Toggle Alarm Audio (Muted by default)">Sound: Off</button>
+      <button class="btn" id="btn-briefing" title="View Shift Briefing">Briefing</button>
+      <button class="btn" id="btn-reset" title="Reset Scenario">Reset</button>
+    </div>
+  </header>
+
+  <!-- Compact Floating Unit Inspector Toast (only when clicking 3D asset) -->
+  <div class="inspector-toast hidden" id="inspector-toast">
+    <div class="insp-toast-head">
+      <span id="insp-title">Unit Inspector</span>
+      <button class="btn-mini" id="insp-close">✕</button>
+    </div>
+    <div class="insp-desc" id="insp-desc"></div>
+    <div class="insp-tags" id="insp-tags"></div>
+    <div class="insp-actions hidden" id="insp-actions"></div>
+  </div>
+
+  <!-- Context Proximity Prompt & Engineer Controls Hint -->
+  <button id="proximity-hint" class="proximity-hint hidden"></button>
+  <div id="walk-hint" class="walk-hint">
+    Engineer <strong>OP-01</strong>: <strong>WASD</strong> walk · <strong>Drag</strong> look · <strong>Scroll</strong> zoom · <strong>Click ground</strong> walk to · <strong>Click unit / E</strong> interact · <strong>Tab</strong> DCS Computer
+  </div>
+
+  <!-- Bottom Camera Quick Bar -->
+  <nav class="cam-bar" id="cam-bar">
+    <button class="cam-btn active" id="btn-walk">V Engineer (WASD)</button>
+    <button class="cam-btn" data-cam="overview">1 Overview</button>
+    <button class="cam-btn" data-cam="pumps">2 Pumps</button>
+    <button class="cam-btn" data-cam="furnace">3 Furnace</button>
+    <button class="cam-btn" data-cam="column">4 Tower</button>
+    <button class="cam-btn" data-cam="condenser">5 Condenser</button>
+    <button class="cam-btn" data-cam="flare">6 Flare</button>
+    <button class="cam-btn" data-cam="controlroom">7 Control Room</button>
+  </nav>
+
+  <!-- Control Room DCS Computer Monitor Modal (ALL Controls Live Here) -->
+  <div id="dcs-computer-overlay" class="dcs-overlay hidden">
+    <div class="dcs-bezel">
+      <div class="dcs-monitor-bar">
+        <div class="dcs-title-group">
+          <span class="dcs-led"></span>
+          <span class="dcs-title">CR-101 // DCS WORKSTATION 01 — CDU-101 PROCESS CONTROL</span>
+        </div>
+        <div class="dcs-bar-right">
+          <button class="btn" id="btn-random-faults" title="Toggle Unexpected Real-Life Plant Upsets">Upsets: ON</button>
+          <span class="dcs-score-badge">SHIFT SCORE: <strong id="score-val">100</strong> <small id="score-sub"></small></span>
+          <button class="btn btn-esd" id="btn-esd" title="Emergency Shutdown (Arm then Confirm)">ESD</button>
+          <button class="btn btn-primary" id="btn-close-dcs">Return to 3D Plant [Esc]</button>
+        </div>
+      </div>
+
+      <div class="dcs-screen">
+        <!-- Top KPI Instrument Strip -->
+        <div class="kpi-grid" id="kpi-grid"></div>
+
+        <div class="dcs-columns">
+          <!-- Left Column: Live P&ID Schematic + Control Valves + Field Motors -->
+          <div class="dcs-col">
+            <div class="section-title">LIVE UNIT SCHEMATIC (CDU-101)</div>
+            <div class="pid-strip" id="pid-strip">
+              <div class="pid-node"><span class="pid-tag">T-101</span><span class="pid-val" id="pid-tank">Feed Ready</span></div>
+              <span class="pid-arrow">→</span>
+              <div class="pid-node" id="pid-node-pump"><span class="pid-tag">P-101</span><span class="pid-val" id="pid-pump">120 m³/h</span></div>
+              <span class="pid-arrow">→</span>
+              <div class="pid-node"><span class="pid-tag">E-101</span><span class="pid-val" id="pid-preheat">220 °C</span></div>
+              <span class="pid-arrow">→</span>
+              <div class="pid-node" id="pid-node-furnace"><span class="pid-tag">F-101</span><span class="pid-val" id="pid-cot">360 °C</span></div>
+              <span class="pid-arrow">→</span>
+              <div class="pid-node" id="pid-node-col"><span class="pid-tag">C-101</span><span class="pid-val" id="pid-col">1.20 barg</span></div>
+              <span class="pid-arrow">→</span>
+              <div class="pid-node" id="pid-node-cond"><span class="pid-tag">E-102</span><span class="pid-val" id="pid-fan">70%</span></div>
+              <span class="pid-arrow">→</span>
+              <div class="pid-node"><span class="pid-tag">V-101</span><span class="pid-val" id="pid-drum">50%</span></div>
+              <span class="pid-arrow">/</span>
+              <div class="pid-node" id="pid-node-flare"><span class="pid-tag">FL-101</span><span class="pid-val" id="pid-flare">0.2 t/h</span></div>
+            </div>
+
+            <div class="section-title">CONTROL VALVES &amp; AIR COOLER SETPOINTS</div>
+            <div class="sliders-list" id="sliders-list"></div>
+
+            <div class="section-title">MOTOR &amp; BREAKER SWITCHES</div>
+            <div class="action-grid">
+              <button class="btn btn-action" id="btn-standby-pump">Start Standby P-101B</button>
+              <button class="btn btn-action" id="btn-backup-fan">Engage Backup E-102 Fan</button>
+            </div>
+
+            <div id="sandbox-faults-block">
+              <div class="section-title">MANUAL FAULT INJECTION</div>
+              <div class="action-grid-3">
+                <button class="btn btn-warn" data-fault="trip_pump">Trip P-101A</button>
+                <button class="btn btn-warn" data-fault="trip_condenser">Trip E-102 Fan</button>
+                <button class="btn btn-warn" data-fault="heavy_crude">Heavy Crude</button>
+                <button class="btn btn-warn" data-fault="fuel_regulator_surge">Fuel Surge</button>
+                <button class="btn btn-warn" data-fault="exchanger_fouling">E-101 Fouling</button>
+              </div>
+            </div>
+          </div>
+
+          <!-- Right Column: Trends + ISA Alarms + Event Log -->
+          <div class="dcs-col">
+            <div class="section-title">REAL-TIME PROCESS TREND RECORDER</div>
+            <canvas id="trend-canvas" width="440" height="165"></canvas>
+            <div class="trend-legend">
+              <span><i style="background:#fb923c"></i>COT (TI-101)</span>
+              <span><i style="background:#38bdf8"></i>Press (PI-101)</span>
+              <span><i style="background:#a78bfa"></i>Top T (TI-102)</span>
+              <span><i style="background:#34d399"></i>Btm Lvl (LI-101)</span>
+            </div>
+
+            <div class="section-header-row">
+              <span class="section-title">ACTIVE ALARMS (<span id="alarm-count">0</span>)</span>
+              <button class="btn-mini" id="btn-ack">ACK ALL [A]</button>
+            </div>
+            <div class="alarm-list" id="alarm-list">
+              <div class="empty-msg">No active process alarms</div>
+            </div>
+
+            <div class="section-title">PLANT EVENT LOG</div>
+            <div class="event-log" id="event-log"></div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Radio Toast for incoming Co-op teammate messages -->
+  <div id="radio-toast" class="radio-toast hidden"></div>
+
+  <!-- Cooperative Multiplayer & Walkie-Talkie Modal -->
+  <div id="coop-overlay" class="modal-overlay hidden">
+    <div class="modal-card coop-card">
+      <div class="coop-head">
+        <div>
+          <div class="modal-tag">CO-OP SHIFT NETWORK</div>
+          <h2 id="coop-title">Cooperative Refinery Crew</h2>
+        </div>
+        <button class="btn-mini" id="coop-close">✕</button>
+      </div>
+
+      <div id="coop-setup-view">
+        <div class="coop-form-grid">
+          <label>Operator Name
+            <input type="text" id="coop-name" value="Engineer" maxlength="24" />
+          </label>
+          <label>Shift Role
+            <select id="coop-role">
+              <option value="Board Operator (CR-101)">Board Operator (CR-101)</option>
+              <option value="Field Operator (Plant)" selected>Field Operator (Plant)</option>
+              <option value="HSE / Lab Engineer">HSE / Lab Engineer</option>
+            </select>
+          </label>
+        </div>
+        <div class="coop-join-row">
+          <button class="btn btn-primary" id="btn-coop-host">Host New Shift Room</button>
+          <span class="coop-or">or</span>
+          <input type="text" id="coop-room-input" placeholder="Room Code (e.g. CDU7)" maxlength="8" />
+          <button class="btn" id="btn-coop-join">Join Room</button>
+        </div>
+      </div>
+
+      <div id="coop-active-view" class="hidden">
+        <div class="coop-status-bar">
+          <span>Room: <strong id="coop-room-badge">----</strong> (<span id="coop-role-badge">Host</span>)</span>
+          <div class="coop-status-btns">
+            <button class="btn-mini" id="btn-coop-copy">Copy Join Link</button>
+            <button class="btn-mini btn-warn" id="btn-coop-leave">Leave</button>
+          </div>
+        </div>
+        <div class="section-title">ACTIVE CREW ROSTER</div>
+        <div class="coop-roster" id="coop-roster"></div>
+        <div class="section-title">SHIFT WALKIE-TALKIE RADIO</div>
+        <div class="coop-chat-log" id="coop-chat-log"></div>
+        <div class="coop-chat-row">
+          <input type="text" id="coop-chat-input" placeholder="Send radio call to crew..." maxlength="160" />
+          <button class="btn btn-primary" id="btn-coop-send">Send</button>
+        </div>
+      </div>
+
+      <div class="modal-note">Local &amp; LAN Co-op runs via <code>run_sim.py --lan</code>. The Host runs the live CDU physics &amp; 24h clock; teammates walk freely in 3D and operate any valve or breaker together.</div>
+    </div>
+  </div>
+
+  <!-- Briefing / Outcome Modal -->
+  <div id="modal-overlay" class="modal-overlay">
+    <div class="modal-card">
+      <div class="modal-tag" id="modal-tag">SHIFT BRIEFING</div>
+      <h2 id="modal-title">CDU-101 Operations</h2>
+      <p id="modal-body"></p>
+      <ul id="modal-list"></ul>
+      <div class="modal-note">Educational lumped-parameter process model (representative atmospheric CDU operating bands, not a rigorous Aspen/HYSYS solver). Walk around with WASD + mouse or open the CR-101 DCS Computer [Tab] to control the plant.</div>
+      <div class="modal-actions">
+        <button class="btn btn-primary" id="modal-start">Begin Watch</button>
+        <button class="btn hidden" id="modal-retry">Restart Scenario</button>
+      </div>
+    </div>
+  </div>
+
+  <script type="module" src="./main.js"></script>
+</body>
+</html>
