@@ -357,6 +357,14 @@ export function buildPlant(scene) {
   const proximity = [];
   const fieldStations = [];
   const hotSurfaces = [];
+  /** Same pattern as the heater transfer line: every segment of a hot, uninsulated line can burn on contact. */
+  const markHot = (pts, r, name) => {
+    for (let i = 1; i < pts.length; i++) {
+      const a = pts[i - 1];
+      const b = pts[i];
+      hotSurfaces.push({ name, x: a.x, z: a.z, endX: b.x, endZ: b.z, radius: r, minY: Math.min(a.y, b.y) - r, maxY: Math.max(a.y, b.y) + r });
+    }
+  };
   const roomFloors = new Set();
   const lampMaterials = [];
   const floodLights = [];
@@ -1521,7 +1529,9 @@ export function buildPlant(scene) {
   proximity.push({ id: 'D-1101', pos: V(-21.5, 0, 9.4), radius: 3.5 });
   proximity.push({ id: 'P-1101', pos: V(-15.2, 0, 6.2), radius: 2.0 });
   // Desalted crude: D-02 → P-1101 suction → discharge up to the hot train (level 1)
-  pipe([[-17.85, 1.95, 7.0], [-16.8, 1.95, 7.0], [-16.8, 0.73, 7.0], [-16.8, 0.73, 5.2], [-16.5, 0.73, 5.2]], 0.15, { label: 'DESALTED CRUDE', style: 'hc', noSupports: true });
+  markHot(pipe([[-17.85, 1.95, 7.0], [-16.8, 1.95, 7.0], [-16.8, 0.73, 7.0], [-16.8, 0.73, 5.2], [-16.5, 0.73, 5.2]], 0.15,
+    { label: 'DESALTED CRUDE 140°C', style: 'hc', noSupports: true, material: M.steel, collisionPadding: 0 }), 0.15, 'Desalted crude line to P-1101 (≈140 °C)');
+  signBoard(-17.9, 9.0, 0, ['CAUTION', 'HOT SURFACE'], { bg: '#eab308', fg: '#161616', w: 1.35, h: 0.48 });
   pipe([[-16.0, 1.3, 5.2], [-16.0, 6.2, 5.2], [-16.0, 6.2, 2.6], [-16.9, 6.2, 2.6], [-16.9, 6.2, -4.2], [-16.9, 5.35, -4.2], [-16.0, 5.35, -4.2]], 0.15, { label: 'TO HOT TRAIN', style: 'hc', maxLabels: 2 });
   // hot train → L2 → heater convection inlet
   pipe([[-8.7, 5.35, -2.4], [-8.2, 5.35, -2.4], [-8.2, 9.4, -2.4], [-8.2, 9.4, -2.6], [-8.7, 9.4, -2.6]], 0.15, { flanges: false });
@@ -1783,7 +1793,8 @@ export function buildPlant(scene) {
   addCollider(7.8, 14.9, 2.1, 4.3);
   proximity.push({ id: 'E-1110', pos: V(11.5, 0, 5.4), radius: 2.8 });
 
-  pipe([[CX, 3.8, CZ + 1.9], [CX, 3.8, 0.4], [CX, 1.3, 0.4], [CX, 1.3, 2.25]], 0.2, { label: 'REBOILER FEED', style: 'hc', noCollide: true });
+  markHot(pipe([[CX, 3.8, CZ + 1.9], [CX, 3.8, 0.4], [CX, 1.3, 0.4], [CX, 1.3, 2.25]], 0.2,
+    { label: 'REBOILER FEED 350°C', style: 'hc', material: M.steel, collisionPadding: 0 }), 0.2, 'T-1101 bottoms to E-1110 (≈350 °C)');
   pipe([[12.8, 2.65, 3.2], [12.8, 6.4, 3.2], [12.8, 6.4, 0.2], [CX, 6.4, 0.2], [CX, 6.4, CZ + 1.9]], 0.24, { label: 'REBOILER RETURN', style: 'hc' });
 
   const coolGroup = new THREE.Group();
@@ -1792,7 +1803,9 @@ export function buildPlant(scene) {
   finishEquip(coolGroup, 'E-1120', V(18.7, 2.6, 5.6));
   addCollider(16.0, 21.5, 5.0, 6.2);
   proximity.push({ id: 'E-1120', pos: V(18.7, 0, 7.2), radius: 2.4 });
-  pipe([[14.75, 1.2, 3.2], [17.5, 1.2, 3.2], [17.5, 1.2, 5.15]], 0.15, { label: 'ATM RESIDUE', style: 'hc' });
+  markHot(pipe([[14.75, 1.2, 3.2], [17.5, 1.2, 3.2], [17.5, 1.2, 5.15]], 0.15,
+    { label: 'ATM RESIDUE 340°C', style: 'hc', material: M.steel, collisionPadding: 0 }), 0.15, 'Atmospheric residue to E-1120 (≈340 °C)');
+  signBoard(19.4, 4.25, 0, ['CAUTION', 'HOT SURFACE'], { bg: '#eab308', fg: '#161616', w: 1.35, h: 0.48 });
   controlValve(pipeGroup, [16.1, 1.2, 3.2], V(1, 0, 0), V(0, 1, 0), 0.15, 'FV-027');
   pipe([[21.35, 1.25, 5.6], [27.5, 1.25, 5.6], [27.5, 5.5, 5.6], [27.5, 5.5, -12.5], [-50, 5.5, -12.5]], 0.16, { label: 'ATM RESIDUE TO STORAGE', style: 'hc', maxLabels: 4 });
 
