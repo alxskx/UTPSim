@@ -30,6 +30,9 @@ ROLE_LABELS = {"board": "Board Operator", "field": "Field Operator", "engineer":
 MAX_PLAYERS = sum(ROLE_LIMITS.values())  # 7
 
 COOP_LOCK = threading.Lock()
+# Long-poll: a sync request may wait (up to MAX_WAIT_MS) until something it needs changes
+COOP_COND = threading.Condition(COOP_LOCK)
+MAX_WAIT_MS = 300
 
 # Static files: gzip text assets (cached in memory by mtime) and let browsers revalidate with ETags
 GZIP_TYPES = {".js", ".mjs", ".css", ".html", ".json", ".svg", ".webmanifest", ".txt", ".md"}
@@ -268,23 +271,22 @@ def coop_sync(payload: dict) -> tuple[int, dict]:
                     player["role"] = ROLE_LABELS[new_role]
                     _add_chat_locked(room, now, "SYSTEM", "SYS", f"{player['callsign']} ({player['name']}) is now {ROLE_LABELS[new_role]}.")
 
+        changed = False
         chat_out = payload.get("chatOut")
         if isinstance(chat_out, list):
             for msg in chat_out[:5]:
                 txt = str(msg or "").strip()[:180]
                 if txt:
                     _add_chat_locked(room, now, player["name"], player["callsign"], txt, player_id)
+                    changed = True
 
         is_host = player_id == room["hostId"]
-        pending_for_host = []
         if is_host:
             snap = payload.get("simSnapshot")
             if isinstance(snap, dict):
                 room["simSnapshot"] = snap
                 room["rev"] += 1
-            if room["pendingActions"]:
-                pending_for_host = room["pendingActions"]
-                room["pendingActions"] = []
+                changed = True
         else:
             actions = payload.get("actions")
             if isinstance(actions, list):
@@ -299,20 +301,14 @@ def coop_sync(payload: dict) -> tuple[int, dict]:
                             "type": act["type"],
                             "payload": act.get("payload"),
                         })
+                        changed = True
+        if changed:
+            COOP_COND.notify_all()
 
-        # Walkie-talkie clips newer than what this client already heard (never echo own clips)
         try:
             voice_since = int(payload.get("voiceSince") or 0)
         except (TypeError, ValueError):
             voice_since = 0
-        room["voice"] = [v for v in room.get("voice", []) if now - v["time"] <= VOICE_KEEP_SEC]
-        voice_out = [
-            {k: v[k] for k in ("id", "playerId", "callsign", "name", "mime", "audio", "durationMs")}
-            for v in room["voice"]
-            if v["id"] > voice_since and v["playerId"] != player_id
-        ]
-
-        # Only send what changed since the client's last sync (keeps polling light)
         try:
             known_rev = int(payload.get("knownRev", -1))
         except (TypeError, ValueError):
@@ -321,6 +317,43 @@ def coop_sync(payload: dict) -> tuple[int, dict]:
             chat_latest = int(payload.get("chatLatest", -1))
         except (TypeError, ValueError):
             chat_latest = -1
+        try:
+            wait_ms = max(0, min(MAX_WAIT_MS, int(payload.get("waitMs") or 0)))
+        except (TypeError, ValueError):
+            wait_ms = 0
+
+        # Long-poll: hold the request until there is news for this player (or the timeout)
+        if wait_ms:
+            def has_news() -> bool:
+                r = COOP_ROOMS.get(code)
+                if r is None or player_id not in r["players"]:
+                    return True
+                if r.get("nextMsgId", 0) != chat_latest or r.get("nextVoiceId", 0) > voice_since:
+                    return True
+                if r["hostId"] == player_id:
+                    return bool(r["pendingActions"])
+                return r["rev"] != known_rev
+            COOP_COND.wait_for(has_news, timeout=wait_ms / 1000.0)
+            now = time.time()
+            room = COOP_ROOMS.get(code)
+            if room is None or player_id not in room["players"]:
+                return 404, {"error": "Room or player session not found"}
+            is_host = player_id == room["hostId"]
+
+        pending_for_host = []
+        if is_host and room["pendingActions"]:
+            pending_for_host = room["pendingActions"]
+            room["pendingActions"] = []
+
+        # Walkie-talkie clips newer than what this client already heard (never echo own clips)
+        room["voice"] = [v for v in room.get("voice", []) if now - v["time"] <= VOICE_KEEP_SEC]
+        voice_out = [
+            {k: v[k] for k in ("id", "playerId", "callsign", "name", "mime", "audio", "durationMs")}
+            for v in room["voice"]
+            if v["id"] > voice_since and v["playerId"] != player_id
+        ]
+
+        # Only send what changed since the client's last sync (keeps polling light)
         latest_msg = room.get("nextMsgId", 0)
         send_snapshot = (not is_host) and room["rev"] != known_rev
 
@@ -354,6 +387,7 @@ def coop_leave(payload: dict) -> tuple[int, dict]:
             if room["hostId"] == player_id:
                 room["hostId"] = next(iter(room["players"]), None)
             room["lastActivity"] = now
+            COOP_COND.notify_all()
         return 200, {"ok": True}
 
 
@@ -395,6 +429,7 @@ def coop_voice(payload: dict) -> tuple[int, dict]:
         room["voice"] = room["voice"][-8:]
         secs = max(1, round(duration_ms / 1000))
         _add_chat_locked(room, now, player["name"], player["callsign"], f"📻 voice message ({secs}s)", player_id)
+        COOP_COND.notify_all()
         return 200, {"ok": True, "id": clip["id"]}
 
 
@@ -484,9 +519,16 @@ class SimHandler(SimpleHTTPRequestHandler):
         super().do_GET()
 
     def _send_json(self, status: int, data: dict) -> None:
-        body = json.dumps(data).encode("utf-8")
+        body = json.dumps(data, separators=(",", ":")).encode("utf-8")
+        gz = len(body) > 1400 and "gzip" in (self.headers.get("Accept-Encoding") or "")
+        if gz:
+            body = gzip.compress(body, compresslevel=5)
         self.send_response(status)
         self.send_header("Content-Type", "application/json; charset=utf-8")
+        self.send_header("Cache-Control", "no-store")
+        if gz:
+            self.send_header("Content-Encoding", "gzip")
+            self.send_header("Vary", "Accept-Encoding")
         self.send_header("Content-Length", str(len(body)))
         self.end_headers()
         self.wfile.write(body)

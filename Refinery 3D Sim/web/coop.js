@@ -16,8 +16,6 @@ export function createCoopClient({
   onConnectionNotice,
 } = {}) {
   let session = null; // { room, playerId, callsign, color, isHost, players, chat }
-  let syncTimer = null;
-  let syncInFlight = false;
   let syncTick = 0;
   let lastRevApplied = -1;
   let lastVoiceId = 0;
@@ -54,9 +52,26 @@ export function createCoopClient({
     );
   }
 
-  async function doSync() {
-    if (!session || syncInFlight) return;
-    syncInFlight = true;
+  // Host: send the plant snapshot when the DCS state changed (or at least once a second)
+  let lastSnapCdu = null;
+  let lastSnapAt = 0;
+  function hostSnapshot(force) {
+    if (!getSimSnapshot) return null;
+    const snap = getSimSnapshot();
+    if (!snap) return null;
+    const now = performance.now();
+    if (!force && snap.cdu === lastSnapCdu && now - lastSnapAt < 1000) return null;
+    lastSnapCdu = snap.cdu;
+    lastSnapAt = now;
+    return snap;
+  }
+
+  /**
+   * One sync round trip. `waitMs` > 0 is a long-poll: the server answers as soon as there is
+   * news for us (an operator action for the host, a new plant state for operators, chat, radio).
+   */
+  async function doSync(waitMs = 0) {
+    if (!session) return;
     syncTick += 1;
     const current = session;
     try {
@@ -67,9 +82,11 @@ export function createCoopClient({
         voiceSince: lastVoiceId,
         knownRev: lastRevApplied,
         chatLatest: lastChatId,
+        waitMs,
       };
-      if (session.isHost && syncTick % 2 === 1 && getSimSnapshot) {
-        payload.simSnapshot = getSimSnapshot();
+      if (session.isHost) {
+        const snap = hostSnapshot(false);
+        if (snap) payload.simSnapshot = snap;
       }
       if (!session.isHost && actionQueue.length > 0) {
         payload.actions = actionQueue.splice(0, actionQueue.length);
@@ -89,7 +106,8 @@ export function createCoopClient({
       session.players = data.players || [];
       session.slots = data.slots || session.slots;
       if (data.profileError) onProfileError?.(data.profileError);
-      const chatChanged = Array.isArray(data.chat);
+      // Two requests can overlap (long-poll + push), so never step back to an older chat list
+      const chatChanged = Array.isArray(data.chat) && Number(data.chatLatest ?? -1) > lastChatId;
       if (chatChanged) {
         session.chat = data.chat;
         lastChatId = Number(data.chatLatest ?? -1);
@@ -98,7 +116,7 @@ export function createCoopClient({
       if (session.isHost && Array.isArray(data.pendingActions) && data.pendingActions.length > 0) {
         onHostActions?.(data.pendingActions);
       }
-      if (!session.isHost && data.simSnapshot && data.rev !== lastRevApplied) {
+      if (!session.isHost && data.simSnapshot && data.rev > lastRevApplied) {
         lastRevApplied = data.rev;
         onStateSync?.(data.simSnapshot);
       }
@@ -121,8 +139,38 @@ export function createCoopClient({
       } else {
         onConnectionNotice?.('Crew connection interrupted · Reconnecting…');
       }
+      throw err;
+    }
+  }
+
+  // Long-poll loop: one request always open; the next starts right after the reply
+  let loopId = 0;
+  async function pollLoop(id) {
+    while (session && id === loopId) {
+      const t0 = performance.now();
+      let failed = false;
+      try { await doSync(250); } catch { failed = true; }
+      if (!session || id !== loopId) return;
+      // keep poses flowing at least ~8x/s, back off after errors
+      const gap = failed ? 1000 : Math.max(40, 120 - (performance.now() - t0));
+      await new Promise((r) => setTimeout(r, gap));
+    }
+  }
+
+  // Immediate push (actions, chat, new host state) alongside the open long-poll
+  let pushInFlight = false;
+  let pushAgain = false;
+  async function pushNow() {
+    if (!session) return;
+    if (pushInFlight) { pushAgain = true; return; }
+    pushInFlight = true;
+    try {
+      do {
+        pushAgain = false;
+        try { await doSync(0); } catch { /* the poll loop reports and retries */ }
+      } while (pushAgain && session);
     } finally {
-      syncInFlight = false;
+      pushInFlight = false;
     }
   }
 
@@ -157,16 +205,14 @@ export function createCoopClient({
     onChatUpdate?.(session.chat);
     emitStatus();
 
-    if (syncTimer) clearInterval(syncTimer);
-    syncTimer = setInterval(doSync, 250);
+    lastSnapCdu = null;
+    loopId += 1;
+    void pollLoop(loopId);
     return session;
   }
 
   async function leave() {
-    if (syncTimer) {
-      clearInterval(syncTimer);
-      syncTimer = null;
-    }
+    loopId += 1;
     if (!session) return;
     const old = session;
     session = null;
@@ -184,7 +230,7 @@ export function createCoopClient({
   function sendAction(type, payload) {
     if (!session || session.isHost) return false;
     actionQueue.push({ type, payload });
-    void doSync();
+    void pushNow();
     return true;
   }
 
@@ -193,7 +239,7 @@ export function createCoopClient({
     const clean = String(text || '').trim();
     if (!clean) return false;
     chatQueue.push(clean);
-    void doSync();
+    void pushNow();
     return true;
   }
 
@@ -213,7 +259,7 @@ export function createCoopClient({
         audio: btoa(bin),
         durationMs: Math.round(durationMs),
       });
-      void doSync();
+      void pushNow();
       return true;
     } catch (err) {
       console.warn('Voice upload failed:', err);
@@ -236,7 +282,9 @@ export function createCoopClient({
     sendAction,
     sendChat,
     sendVoice,
-    updateProfile: (p) => { if (session) { pendingProfile = p; void doSync(); } },
+    /** Host: a fresh plant state is ready — send it now instead of waiting for the poll. */
+    pushState: () => { if (session?.isHost) void pushNow(); },
+    updateProfile: (p) => { if (session) { pendingProfile = p; void pushNow(); } },
     isConnected: () => Boolean(session),
     isHost: () => Boolean(session?.isHost),
     getSession: () => session,

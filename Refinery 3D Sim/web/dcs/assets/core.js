@@ -637,6 +637,7 @@ async function onCmd(m) {
   if (INSTR.has(c.type) && !m.isMe) { CDU.log(S, 'OPERATOR ' + who, 'Instructor-only command refused: ' + c.type); return; }
   const cc = Object.assign({}, c, { src: 'OPERATOR ' + who }); delete cc.level;
   runCmd(cc); saveState(); CDU.render();
+  hostTx();   // send the result to the crew now (do not wait for the next state tick)
 }
 function roomSend(c) {
   if (!LR.room) return;
@@ -656,7 +657,7 @@ CDU.roomHost = function (on) {
     if (LR.state === 'op') roomLeave('hosting');
     LR.left = false; LR.state = 'host'; try { sessionStorage.setItem('cdusim.host', '1'); } catch (e) { }
     LR.room.presence({ role: 'host' }).catch(() => { });
-    if (!LR.tx) LR.tx = setInterval(hostTx, 1000);
+    if (!LR.tx) LR.tx = setInterval(hostTx, 500);
     if (rt.S) CDU.log(rt.S, 'INSTRUCTOR', 'Live room: this window is now the HOST — everyone else who opens the simulator follows this plant');
   } else {
     LR.state = 'solo'; try { sessionStorage.removeItem('cdusim.host'); } catch (e) { }

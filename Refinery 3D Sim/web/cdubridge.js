@@ -45,6 +45,7 @@ export async function createCduBridge() {
   let sendCmd = null;            // set by attachCoop: (cmd) => coop.sendAction('cdu', cmd)
   let names = {};                // callsign -> display name
   let hostJson = null;           // latest assembled host state (JSON string)
+  let onHostState = null;        // set by attachCoop: host has a new state to send
   let rxAsm = { q: -1, parts: [], got: 0, n: 0 };
   let deliverSeq = 0;
   const room = {
@@ -55,7 +56,10 @@ export async function createCduBridge() {
       if (type === 'st') {
         if (data.q !== rxAsm.q) rxAsm = { q: data.q, parts: [], got: 0, n: data.n };
         if (rxAsm.parts[data.i] == null) { rxAsm.parts[data.i] = data.d; rxAsm.got++; }
-        if (rxAsm.got >= rxAsm.n) hostJson = rxAsm.parts.join('');
+        if (rxAsm.got >= rxAsm.n) {
+          hostJson = rxAsm.parts.join('');
+          onHostState?.();       // push the fresh plant state to the crew right away
+        }
       } else if (type === 'cmd' && sendCmd) {
         sendCmd(data);
       }
@@ -220,6 +224,7 @@ export async function createCduBridge() {
 
   function attachCoop(coop) {
     sendCmd = (cmd) => coop.sendAction('cdu', cmd);
+    onHostState = () => coop.pushState?.();
   }
 
   // ---- derived values for the 3D plant ----
