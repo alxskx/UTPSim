@@ -358,11 +358,11 @@ export function buildPlant(scene) {
   const fieldStations = [];
   const hotSurfaces = [];
   /** Same pattern as the heater transfer line: every segment of a hot, uninsulated line can burn on contact. */
-  const markHot = (pts, r, name) => {
+  const markHot = (pts, r, name, temperaturePoint) => {
     for (let i = 1; i < pts.length; i++) {
       const a = pts[i - 1];
       const b = pts[i];
-      hotSurfaces.push({ name, x: a.x, z: a.z, endX: b.x, endZ: b.z, radius: r, minY: Math.min(a.y, b.y) - r, maxY: Math.max(a.y, b.y) + r });
+      hotSurfaces.push({ name, temperaturePoint, x: a.x, z: a.z, endX: b.x, endZ: b.z, radius: r, minY: Math.min(a.y, b.y) - r, maxY: Math.max(a.y, b.y) + r });
     }
   };
   const roomFloors = new Set();
@@ -608,7 +608,7 @@ export function buildPlant(scene) {
   }
   signBoard(-8, 9.6, 0, ['CDU-101 PROCESS AREA', 'Hard hat · FR clothing · H2S monitor required']);
   signBoard(41.5, 4.0, 0, ['UTILITY AREA', 'Cooling water · Steam · Boiler'], { bg: '#14532d' });
-  signBoard(6, 22.6, 0, ['ADMIN & CONTROL', 'CR-101 · LAB-101 · MCC-101'], { bg: '#334155' });
+  signBoard(6, 22.6, 0, ['ADMIN & CONTROL', 'CR-101 · LAB-101 · CL-101'], { bg: '#334155' });
   signBoard(-44, -23.5, 0, ['FLARE ZONE', 'Authorised entry only'], { bg: '#991b1b' });
   scene.add(signs);
 
@@ -722,9 +722,64 @@ export function buildPlant(scene) {
    * automatic supports for low pipes and walking colliders for knee-height pipes.
    */
   const pipeRuns = [];
+  const pipeTemperaturePoints = {
+    'CRUDE TO DESALTERS': 'Tcold',
+    'D-01 → D-02': 'Tdes',
+    'DESALTED CRUDE': 'Tdes',
+    'TO HOT TRAIN': 'Tdes',
+    'PREHEATED CRUDE': 'Tin',
+    'HEATED CRUDE · TIC-066': 'COT',
+    'OVERHEAD VAPOUR': 'Ttop',
+    'TOP PA DRAW': 'Ttop',
+    'CONDENSED OVERHEAD': 'T1103',
+    'STABILIZER FEED': 'T1103',
+    'REBOILER FEED': 'Tbot',
+    'T-1101 BOTTOMS': 'Tbot',
+    'ATM RESIDUE TO COOLER': 'TresB',
+    'ATM RESIDUE TO STORAGE': 'TresSto',
+    'NAPHTHA FROM STABILIZER': 'Tst',
+    'NAPHTHA PRODUCT': 'Tnap',
+    'COOLING WATER SUPPLY': 'cwS',
+    'STABILIZER OVHD': 'Ttst',
+    'KERO DRAW': 'Tk',
+    'LGO DRAW': 'Tl',
+    'HGO DRAW': 'Th',
+    'KERO PA DRAW': 'Tk',
+    'LGO PA DRAW': 'Tl',
+    'HGO PA DRAW': 'Th',
+    'KERO EX T-1102': 'TkP',
+    'KERO TO E-1114': 'TkP',
+    'LGO EX T-1103': 'TlP',
+    'LGO TO T-1105': 'TlP',
+    'HGO EX T-1104': 'ThP',
+    'HGO TO T-1106': 'ThP',
+  };
+  const nearestOnPipe = new THREE.Vector3();
+  const pipeSegment = new THREE.Line3();
+
+  function pipeAt(point) {
+    let nearest = null;
+    let best = Infinity;
+    for (const run of pipeRuns) {
+      for (let i = 1; i < run.pts.length; i++) {
+        pipeSegment.set(run.pts[i - 1], run.pts[i]);
+        const distance = pipeSegment.closestPointToPoint(point, true, nearestOnPipe).distanceTo(point);
+        if (distance <= run.r * 1.8 && distance < best) {
+          best = distance;
+          nearest = run;
+        }
+      }
+    }
+    return nearest;
+  }
+
   function pipe(points, r, opts = {}) {
-    const pts = points.map(toV);
-    pipeRuns.push({ pts, r, label: opts.label || '' });
+    const pts = points.map(toV).filter((point, i, all) => !i || point.distanceToSquared(all[i - 1]) > 1e-8);
+    if (pts.length < 2) return pts;
+    pipeRuns.push({
+      pts, r, label: opts.label || '', name: opts.label ?? opts.streamName ?? 'Process pipe',
+      temperaturePoint: opts.temperaturePoint ?? pipeTemperaturePoints[opts.label] ?? null,
+    });
     const group = opts.group ?? pipeGroup;
     const material = opts.material ?? M.pipe;
     for (let i = 0; i < pts.length - 1; i++) {
@@ -1524,7 +1579,7 @@ export function buildPlant(scene) {
   controlValve(pipeGroup, [-17.4, 3.75, 1.6], V(0, 0, 1), V(1, 0, 0), 0.17, 'PDV-503');
   pipe([[-24.9, 1.95, 4.6], [-24.9, 1.95, 5.6]], 0.15, { label: 'D-01 → D-02', style: 'hc', flanges: true, noSupports: true });
   // Boosters P-1101A/B, recycle water P-1118, wash water P-1119
-  procPump(dsGroup, { x: -15.2, z: 5.2, s: 0.65, tag: 'P-1101A', eqKey: 'P1101' });
+  const p1101a = procPump(dsGroup, { x: -15.2, z: 5.2, s: 0.65, tag: 'P-1101A', eqKey: 'P1101' });
   const p1101b = procPump(dsGroup, { x: -15.2, z: 7.2, s: 0.65, tag: 'P-1101B', eqKey: '__standby' });
   // P-1101A block valves sit on the desalted-crude suction and the "to hot train" riser (below)
   gateValve(pipeGroup, [-16.8, 0.73, 6.15], V(0, 0, -1), V(0, 1, 0), 0.15, { id: 'P1101S', tag: 'HV-1101S', label: 'P-1101A suction', stand: [-17.05, 4.35] });
@@ -1532,9 +1587,9 @@ export function buildPlant(scene) {
   // P-1101B: suction tee off the desalted-crude line, discharge into the A riser
   {
     const s = p1101b.suction, d = p1101b.discharge;
-    pipe([[-16.8, 0.73, 7.0], [-16.8, 0.73, 7.2], [s.x, s.y, 7.2]], 0.15, { flanges: false, noSupports: true, material: M.steel, collisionPadding: 0 });
+    pipe([[-16.8, 0.73, 7.0], [-16.8, 0.73, 7.2], [s.x, s.y, 7.2]], 0.15, { flanges: false, noSupports: true, material: M.steel, collisionPadding: 0, temperaturePoint: 'Tdes', streamName: 'P-1101B suction' });
     gateValve(pipeGroup, [-16.64, s.y, 7.2], V(1, 0, 0), V(0, 1, 0), 0.11, { id: 'P1101BS', tag: 'HV-1101BS', label: 'P-1101B suction', stand: [-17.05, 8.2] });
-    pipe([[d.x, d.y, 7.2], [d.x, 3.0, 7.2], [d.x, 3.0, 5.2]], 0.15, { noSupports: true });
+    pipe([[d.x, d.y, 7.2], [d.x, 3.0, 7.2], [d.x, 3.0, 5.2]], 0.15, { noSupports: true, temperaturePoint: 'Tdes', streamName: 'P-1101B discharge' });
     gateValve(pipeGroup, [d.x, 2.1, 7.2], V(0, 1, 0), V(0, 0, 1), 0.15, { id: 'P1101BD', tag: 'HV-1101BD', label: 'P-1101B discharge', stand: [-16.0, 8.3] });
   }
   // P-1118 recycle water / P-1119 wash water: buried water lines rise to the pumps
@@ -1552,13 +1607,13 @@ export function buildPlant(scene) {
   proximity.push({ id: 'D-1101', pos: V(-21.5, 0, 9.4), radius: 3.5 });
   proximity.push({ id: 'P-1101', pos: V(-15.2, 0, 6.2), radius: 2.0 });
   // Desalted crude: D-02 → P-1101 suction → discharge up to the hot train (level 1)
-  markHot(pipe([[-17.85, 1.95, 7.0], [-16.8, 1.95, 7.0], [-16.8, 0.73, 7.0], [-16.8, 0.73, 5.2], [-16.5, 0.73, 5.2]], 0.15,
-    { label: 'DESALTED CRUDE 140°C', style: 'hc', noSupports: true, material: M.steel, collisionPadding: 0 }), 0.15, 'Desalted crude line to P-1101 (≈140 °C)');
+  markHot(pipe([[-17.85, 1.95, 7.0], [-16.8, 1.95, 7.0], [-16.8, 0.73, 7.0], [-16.8, 0.73, 5.2], [p1101a.suction.x, p1101a.suction.y, p1101a.suction.z]], 0.15,
+    { label: 'DESALTED CRUDE', style: 'hc', noSupports: true, material: M.steel, collisionPadding: 0 }), 0.15, 'Desalted crude line to P-1101', 'Tdes');
   signBoard(-17.9, 9.0, 0, ['CAUTION', 'HOT SURFACE'], { bg: '#eab308', fg: '#161616', w: 1.35, h: 0.48 });
-  pipe([[-16.0, 1.3, 5.2], [-16.0, 6.2, 5.2], [-16.0, 6.2, 2.6], [-16.9, 6.2, 2.6], [-16.9, 6.2, -4.2], [-16.9, 5.35, -4.2], [-16.0, 5.35, -4.2]], 0.15, { label: 'TO HOT TRAIN', style: 'hc', maxLabels: 2 });
+  pipe([p1101a.discharge, [-16.0, p1101a.discharge.y, 5.2], [-16.0, 6.2, 5.2], [-16.0, 6.2, 2.6], [-16.9, 6.2, 2.6], [-16.9, 6.2, -4.2], [-16.9, 5.35, -4.2], [-16.0, 5.35, -4.2]], 0.15, { label: 'TO HOT TRAIN', style: 'hc', maxLabels: 2 });
   // hot train → L2 → heater convection inlet
   pipe([[-8.7, 5.35, -2.4], [-8.2, 5.35, -2.4], [-8.2, 9.4, -2.4], [-8.2, 9.4, -2.6], [-8.7, 9.4, -2.6]], 0.15, { flanges: false });
-  pipe([[-8.7, 9.4, -5.4], [-7.2, 9.4, -5.4], [-7.2, 9.4, -3.2], [-2.05, 9.4, -3.2]], 0.18, { label: 'PREHEATED CRUDE 283°C', style: 'hc' });
+  pipe([[-8.7, 9.4, -5.4], [-7.2, 9.4, -5.4], [-7.2, 9.4, -3.2], [-2.05, 9.4, -3.2]], 0.18, { label: 'PREHEATED CRUDE', style: 'hc' });
 
   // =========================================================================
   // F-101 FIRED HEATER
@@ -1642,15 +1697,7 @@ export function buildPlant(scene) {
   ], transferRadius, {
     group: heaterTransfer, material: M.steel, label: 'HEATED CRUDE · TIC-066', style: 'hc', collisionPadding: 0,
   });
-  for (let i = 1; i < transferRoute.length; i++) {
-    const a = transferRoute[i - 1];
-    const b = transferRoute[i];
-    hotSurfaces.push({
-      name: 'H-1101 heated crude transfer pipe',
-      x: a.x, z: a.z, endX: b.x, endZ: b.z, radius: transferRadius,
-      minY: Math.min(a.y, b.y) - transferRadius, maxY: Math.max(a.y, b.y) + transferRadius,
-    });
-  }
+  markHot(transferRoute, transferRadius, 'H-1101 heated crude transfer pipe', 'COT');
   pipeSupport(6.4, transferElevation, transferZ, transferRadius);
   finishEquip(heaterTransfer, HEATER_TRANSFER, V(5.1, 2.2, transferZ));
   proximity.push({ id: HEATER_TRANSFER, kind: 'instrument', pos: V(5.1, 0, transferZ), radius: 3 });
@@ -1798,6 +1845,10 @@ export function buildPlant(scene) {
     { bx: 25, tag: 'P-1112', key: 'P1112', ys: 3.1, src: 'str', x: 13.4, draw: 8.45, lbl: 'LGO EX T-1103', dis: 'rd', ya: 4.5, xt: 35.0, yb: 4.0, dest: [[23.4, 4.0, 9.8], [23.4, 4.0, 8.28]], plbl: 'LGO TO T-1105' },
     { bx: 31, tag: 'P-1113', key: 'P1113', ys: 3.4, src: 'str', x: 13.8, draw: 3.4, lbl: 'HGO EX T-1104', dis: 'rd', ya: 4.2, xt: 34.6, yb: 4.4, dest: [[25.4, 4.4, 9.8], [25.4, 4.4, 8.28]], plbl: 'HGO TO T-1106' },
   ];
+  const pumpStreamPoints = {
+    P1102: 'Ttop', P1103: 'Tk', P1104: 'Tl', P1105: 'Th',
+    P1106: 'Tbot', P1107: 'TkP', P1112: 'TlP', P1113: 'ThP',
+  };
   const lane = { noSupports: true, style: 'hc', maxLabels: 1 };
   for (const b of alleyPumps) {
     const { bx, tag, key, ys } = b;
@@ -1820,8 +1871,11 @@ export function buildPlant(scene) {
     const [da, db] = pms.map((p) => p.discharge);
     const ZD = da.z;
     // common suction header (A/B) and common discharge header
-    pipe([sa, [sa.x, sa.y, ZS], [sa.x, ys, ZS], [sb.x, ys, ZS], [sb.x, sb.y, ZS], sb], 0.08, { noSupports: true });
-    pipe([da, [da.x, YD, ZD], [db.x, YD, ZD], db], 0.07, { noSupports: true });
+    const pumpStream = { noSupports: true, temperaturePoint: pumpStreamPoints[key] };
+    pipe([sa, [sa.x, sa.y, ZS], [sa.x, ys, ZS], [sb.x, ys, ZS], [sb.x, sb.y, ZS], sb],
+      0.08, { ...pumpStream, streamName: `${tag} common suction` });
+    pipe([da, [da.x, YD, ZD], [db.x, YD, ZD], db],
+      0.07, { ...pumpStream, streamName: `${tag} common discharge` });
     // suction line from the draw nozzle
     if (b.src === 'col' || b.src === 'str') {
       const face = b.src === 'col' ? colFace : strFace;
@@ -1833,12 +1887,12 @@ export function buildPlant(scene) {
     }
     // discharge
     if (b.dis === 'residue') {
-      pipe([[bx, YD, ZD], [bx, YD, -12.5], [bx, 5.34, -12.5]], 0.07, { ...lane, flanges: false });
+      pipe([[bx, YD, ZD], [bx, YD, -12.5], [bx, 5.34, -12.5]], 0.07, { ...lane, flanges: false, temperaturePoint: 'Tbot', streamName: 'P-1106 residue discharge' });
     } else if (b.dis === 'pa') {
       pipe([[bx, YD, ZD], [bx, YD, LR], [bx, b.yr, LR], [b.x, b.yr, LR], [b.x, b.yr, -6.25], [b.x, b.ret, -6.25], colFace(b.x, b.ret)], 0.07,
         { ...lane, label: b.rlbl, flanges: false });
     } else if (b.dis === 'e1112') {
-      pipe([[bx, YD, ZD], [bx, YD, -13.45], [bx, 9.15, -13.45], [8.0, 9.15, -13.45]], 0.09, { ...lane, label: 'TOP PA TO E-1112' });
+      pipe([[bx, YD, ZD], [bx, YD, -13.45], [bx, 9.15, -13.45], [8.0, 9.15, -13.45]], 0.09, { ...lane, label: 'TOP PA TO E-1112', temperaturePoint: 'Ttop' });
     } else if (b.dis === 'rd') {
       pipe([[bx, YD, ZD], [bx, YD, LP], [bx, b.ya, LP], [b.xt, b.ya, LP], [b.xt, b.ya, 9.8], [b.xt, b.yb, 9.8], ...b.dest], 0.07,
         { ...lane, label: b.plbl, maxLabels: 2 });
@@ -1890,7 +1944,7 @@ export function buildPlant(scene) {
   proximity.push({ id: 'E-1110', pos: V(11.5, 0, 5.4), radius: 2.8 });
 
   markHot(pipe([[CX, 3.8, CZ + 1.9], [CX, 3.8, 0.4], [CX, 1.3, 0.4], [CX, 1.3, 2.25]], 0.2,
-    { label: 'REBOILER FEED 350°C', style: 'hc', material: M.steel, collisionPadding: 0 }), 0.2, 'T-1101 bottoms to E-1110 (≈350 °C)');
+    { label: 'REBOILER FEED', style: 'hc', material: M.steel, collisionPadding: 0 }), 0.2, 'T-1101 bottoms to E-1110', 'Tbot');
   pipe([[12.8, 2.65, 3.2], [12.8, 6.4, 3.2], [12.8, 6.4, 0.2], [CX, 6.4, 0.2], [CX, 6.4, CZ + 1.87]], 0.24, { label: 'REBOILER RETURN', style: 'hc' });
 
   const coolGroup = new THREE.Group();
@@ -1900,7 +1954,7 @@ export function buildPlant(scene) {
   addCollider(16.0, 21.5, 5.0, 6.2);
   proximity.push({ id: 'E-1120', pos: V(18.7, 0, 7.2), radius: 2.4 });
   markHot(pipe([[14.75, 1.2, 3.2], [17.5, 1.2, 3.2], [17.5, 1.2, 5.15]], 0.15,
-    { label: 'ATM RESIDUE 340°C', style: 'hc', material: M.steel, collisionPadding: 0 }), 0.15, 'Atmospheric residue to E-1120 (≈340 °C)');
+    { label: 'ATM RESIDUE TO COOLER', style: 'hc', material: M.steel, collisionPadding: 0 }), 0.15, 'Atmospheric residue to E-1120', 'TresB');
   signBoard(19.4, 4.25, 0, ['CAUTION', 'HOT SURFACE'], { bg: '#eab308', fg: '#161616', w: 1.35, h: 0.48 });
   controlValve(pipeGroup, [16.1, 1.2, 3.2], V(1, 0, 0), V(0, 1, 0), 0.15, 'FV-027');
   pipe([[21.35, 1.25, 5.6], [27.5, 1.25, 5.6], [27.5, 5.5, 5.6], [27.5, 5.5, -12.5], [-50, 5.5, -12.5]], 0.16, { label: 'ATM RESIDUE TO STORAGE', style: 'hc', maxLabels: 4 });
@@ -2004,13 +2058,13 @@ export function buildPlant(scene) {
   addCollider(21.6, 24.8, 1.2, 2.4);
   dyn.p102 = { fan: p102.fan, spin: 1 };
   proximity.push({ id: 'P-1110', pos: V(23.2, 0, 3.2), radius: 2.0 });
-  pipe([[20.2, 5.0, CZ], [20.2, p102.suction.y, CZ], [20.2, p102.suction.y, 1.8], [p102.suction.x, p102.suction.y, 1.8]], 0.13, { label: 'NAPHTHA', style: 'hc', noSupports: true });
+  pipe([[20.2, 5.0, CZ], [20.2, p102.suction.y, CZ], [20.2, p102.suction.y, 1.8], [p102.suction.x, p102.suction.y, 1.8]], 0.13, { label: 'STABILIZER FEED', style: 'hc', noSupports: true });
   const pd = p102.discharge;
-  pipe([[pd.x, pd.y, 1.8], [pd.x, 4.6, 1.8], [14.2, 4.6, 1.8], [14.2, 23.0, 1.8], [14.2, 23.0, CZ], [12.4, 23.0, CZ]], 0.13, { label: 'TOP REFLUX', style: 'hc', maxLabels: 3 });
-  controlValve(pipeGroup, [18.0, 4.6, 1.8], V(-1, 0, 0), V(0, 1, 0), 0.13, 'FV-032');
+  pipe([[pd.x, pd.y, 1.8], [pd.x, 4.6, 1.8], [28.45, 4.6, 1.8], [28.45, 4.6, -6.0],
+    [28.45, 10.5, -6.0], [29.98, 10.5, -6.0]], 0.13, { label: 'STABILIZER FEED', style: 'hc', maxLabels: 3 });
+  controlValve(pipeGroup, [26.15, 4.6, 1.8], V(1, 0, 0), V(0, 1, 0), 0.13, 'FV-032');
   gateValve(pipeGroup, [21.15, p102.suction.y, 1.8], V(1, 0, 0), V(0, 1, 0), 0.13, { id: 'P1110S', tag: 'HV-1110S', label: 'P-1110 suction', stand: [21.15, 3.1] });
   gateValve(pipeGroup, [pd.x, 2.35, 1.8], V(0, 1, 0), V(0, 0, 1), 0.13, { id: 'P1110D', tag: 'HV-1110D', label: 'P-1110 discharge', stand: [pd.x, 3.1] });
-  pipe([[pd.x, 3.6, 1.8], [28.5, 3.6, 1.8], [28.5, 5.5, 1.8], [28.5, 5.5, -13.1], [-50, 5.5, -13.1]], 0.13, { label: 'NAPHTHA PRODUCT', style: 'hc', maxLabels: 4 });
 
   // Steam & condensate for reboiler, cooling water for E-104
   pipe([[49.5, 3.8, -6], [49.5, 7.0, -6], [49.5, 7.0, -13.9], [7.4, 7.0, -13.9], [7.4, 7.0, 3.2], [7.4, 1.95, 3.2], [8.0, 1.95, 3.2]], 0.18, { label: 'LP STEAM', style: 'steam', maxLabels: 4 });
@@ -2115,6 +2169,12 @@ export function buildPlant(scene) {
   pipe([[31.375, 1.0, 2.4], [31.375, 6.2, 2.4], [34.0, 6.2, 2.4], [34.0, 6.2, -6.0], [34.0, 19.0, -6.0], [TX + TR - 0.03, 19.0, -6.0]], 0.08,
     { label: 'STABILIZER REFLUX', style: 'hc', maxLabels: 1, noSupports: true });
   pipe([[31.4, 0.9, 4.0], [31.4, 5.8, 4.0], [33.0, 5.8, 4.0], [33.0, 5.8, -12.0]], 0.1, { label: 'LPG TO STORAGE', style: 'gas', maxLabels: 2 });
+  shellTube(stbGroup, 27.2, 29.35, 1.5, -5.0, 0.29);
+  addCollider(27.2, 29.35, -5.4, -4.6, 0, 1.9);
+  pipe([[TX - 1.02, 2.65, TZ], [29.65, 2.65, TZ], [29.65, 1.5, TZ], [29.65, 1.5, -5.0], [29.32, 1.5, -5.0]],
+    0.12, { label: 'NAPHTHA FROM STABILIZER', style: 'hc', noSupports: true });
+  pipe([[27.22, 1.5, -5.0], [26.9, 1.5, -5.0], [26.9, 5.5, -5.0], [26.9, 5.5, -13.1], [-50, 5.5, -13.1]],
+    0.13, { label: 'NAPHTHA PRODUCT', style: 'hc', maxLabels: 3 });
   finishEquip(stbGroup, 'T-1107', V(TX, 22.5, TZ));
   proximity.push({ id: 'T-1107', pos: V(TX - 1.6, 0, TZ + 2.2), radius: 3.0 });
 
@@ -2183,7 +2243,8 @@ export function buildPlant(scene) {
   flareLight.position.y = 2.0;
   flareTip.add(flareLight);
   flareGroup.add(flareTip);
-  pipe([[-48, 2.7, -33.9], [-48, 2.7, -37.9]], 0.28, { label: 'TO FLARE', style: 'flare' });
+  pipe([[-48, 1.7, -29.5], [-48, 2.7, -29.5]], 0.28, { streamName: 'Flare knock-out drum inlet', flanges: false });
+  pipe([[-48, 1.7, -33.55], [-48, 2.7, -33.55], [-48, 2.7, -38.08]], 0.28, { label: 'TO FLARE', style: 'flare' });
   finishEquip(flareGroup, 'FL-901', V(-48, 35, -38.5));
   addCollider(-50.2, -45.8, -40.6, -29.0);
   dyn.flareTip = flareTip;
@@ -2267,14 +2328,17 @@ export function buildPlant(scene) {
     const pmp = buildPump(cwGroup, { x: px, z: -18.6, rotY: -Math.PI / 2, s: 0.8, tag: px === 46 ? 'P-401A' : 'P-401B' });
     cwPumps.push(pmp);
     addCollider(px - 0.7, px + 0.7, -20.5, -16.8);
-    pipe([[px, pmp.suction.y, cz1 + 0.1], [px, pmp.suction.y, pmp.suction.z]], 0.16, { flanges: false, noSupports: true });
     const u = px === 46 ? 'A' : 'B';
+    pipe([[px, pmp.suction.y, cz1 + 0.1], [px, pmp.suction.y, pmp.suction.z]],
+      0.16, { flanges: false, noSupports: true, temperaturePoint: 'cwS', streamName: `P-401${u} suction` });
     gateValve(cwGroup, [px, pmp.suction.y, -21.6], V(0, 0, 1), V(0, 1, 0), 0.16,
       { id: `P401${u}S`, tag: `HV-401${u}S`, label: `P-401${u} suction`, stand: [px + 1.25, -21.5] });
-    pipe([[px, pmp.discharge.y, pmp.discharge.z], [px, 3.9, pmp.discharge.z]], 0.14, { flanges: false });
+    pipe([[px, pmp.discharge.y, pmp.discharge.z], [px, 3.9, pmp.discharge.z], [px, 3.9, -19.6]],
+      0.14, { flanges: false, temperaturePoint: 'cwS', streamName: `P-401${u} discharge` });
     gateValve(cwGroup, [px, 3.0, pmp.discharge.z], V(0, 1, 0), V(1, 0, 0), 0.14,
       { id: `P401${u}D`, tag: `HV-401${u}D`, label: `P-401${u} discharge`, stand: [px + 1.25, pmp.discharge.z] });
   }
+  pipe([[46, 3.9, -19.6], [50, 3.9, -19.6]], 0.18, { temperaturePoint: 'cwS', streamName: 'P-401 common discharge', flanges: false });
   optimize(cwGroup);
   scene.add(cwGroup);
   dyn.cwFans = cwPumps.map((p) => p.fan);
@@ -2468,6 +2532,11 @@ export function buildPlant(scene) {
   cyl(crGroup, 0.075, 0.12, M.white, 18.75, 1.01, 31.94, 'y', 12);
   box(crGroup, 0.82, 1.72, 0.52, M.struct, 19.0, 0.86, 33.7);
   tagPlate(crGroup, 'FALL PROTECTION', 19.0, 1.42, 33.97, 0, 0.74, 0.20);
+  box(crGroup, 0.72, 0.48, 0.12, M.struct, 20.5, 1.46, 34.77);
+  tagPlate(crGroup, 'HEARING PROTECTION', 20.5, 1.58, 34.70, Math.PI, 0.66, 0.14);
+  for (const x of [20.35, 20.65]) {
+    cyl(crGroup, 0.065, 0.055, M.guard, x, 1.41, 34.67, 'z', 12);
+  }
   box(crGroup, 0.38, 0.34, 0.17, M.white, 18.15, 1.41, 29.6);
   tagPlate(crGroup, 'FIRST AID', 18.15, 1.43, 29.70, 0, 0.34, 0.12);
   addCollider(18.22, 19.78, 31.36, 32.04);
@@ -2475,6 +2544,7 @@ export function buildPlant(scene) {
   fieldStations.push(
     { id: 'coffee', room: 'CR-101', x: 19, z: 31.7, y: 0, radius: 1.3 },
     { id: 'harness', room: 'CR-101', x: 19, z: 33.7, y: 0, radius: 1.35 },
+    { id: 'earmuffs', room: 'CR-101', x: 20.5, z: 34.66, y: 0, radius: 1.22 },
     { id: 'first-aid', room: 'CR-101', x: 18.25, z: 29.6, y: 0, radius: 1.3 },
   );
   const dcsTex = canvasTex(dcsScreenCanvas());
@@ -2511,7 +2581,8 @@ export function buildPlant(scene) {
     box(dcsGroup, 0.08, 0.32, 0.08, M.black, mx, 0.98, 31.8);
     box(dcsGroup, 0.5, 0.02, 0.18, M.black, mx, 0.84, 31.2);
   }
-  for (const chx of [23.2, 25, 26.8]) {
+  for (const [index, chx] of [23.2, 25, 26.8].entries()) {
+    fieldStations.push({ id: `chair-control-${index + 1}`, room: 'CR-101', x: chx, z: 30.3, y: 0, yaw: 0, radius: 0.82 });
     cyl(dcsGroup, 0.3, 0.1, M.black, chx, 0.5, 30.3, 'y', 14);
     box(dcsGroup, 0.5, 0.6, 0.08, M.black, chx, 0.9, 30.0);
     cyl(dcsGroup, 0.04, 0.45, M.steel, chx, 0.25, 30.3, 'y', 6);
@@ -2602,6 +2673,35 @@ export function buildPlant(scene) {
     bounds: { minX: 36, maxX: 46, minZ: 25, maxZ: 33 },
     approachPoint: V(39, 0, 23.2), entryTarget: V(38.6, 0, 27.6), roof: lab.roof,
   });
+  // Administration clinic, on the clear side of the parking area.
+  const clinic = buildBuilding({
+    x0: -18, x1: -7, z0: 25, z1: 34, h: 3.9, doorX: -12.5,
+    sign: ['ADMINISTRATION CLINIC', 'CL-101 · Treatment'], accent: '#9f2636', floorColor: '#b7c9c3',
+    windows: [{ side: 'n', from: -10.6, to: -7.5, sill: 1.05, top: 2.65 }],
+  });
+  const clinicGroup = clinic.group;
+  box(clinicGroup, 0.94, 0.58, 2.15, M.frame, -10.05, 0.31, 30.8);
+  box(clinicGroup, 0.91, 0.15, 2.12, M.white, -10.05, 0.67, 30.8);
+  box(clinicGroup, 0.73, 0.13, 0.44, M.white, -10.05, 0.8, 31.54);
+  addCollider(-10.52, -9.58, 29.72, 31.88);
+  box(clinicGroup, 1.55, 1.95, 0.46, M.frame, -8.1, 0.98, 33.55);
+  addCollider(-8.89, -7.31, 33.31, 33.79);
+  tagPlate(clinicGroup, 'TREATMENT', -10.1, 1.65, 33.76, Math.PI, 1.25, 0.23);
+  for (const [index, z] of [27.8, 29.25].entries()) {
+    const x = -17.2;
+    box(clinicGroup, 0.58, 0.10, 0.6, M.frame, x, 0.49, z);
+    box(clinicGroup, 0.09, 0.56, 0.6, M.frame, x - 0.25, 0.78, z);
+    for (const offset of [-0.23, 0.23]) box(clinicGroup, 0.45, 0.43, 0.045, M.steel, x, 0.22, z + offset);
+    fieldStations.push({ id: `chair-clinic-${index + 1}`, room: 'CL-101', x, z, y: 0, yaw: Math.PI / 2, radius: 0.9 });
+  }
+  fieldStations.push({ id: 'clinic-bed', room: 'CL-101', x: -11.5, z: 30.8, y: 0, radius: 1.5 });
+  finishEquip(clinicGroup, 'CL-101', V(-12.5, 5.1, 29.5));
+  enterableRooms.push({
+    id: 'CL-101', name: 'Administration Clinic (CL-101)',
+    bounds: { minX: -18, maxX: -7, minZ: 25, maxZ: 34 },
+    approachPoint: V(-12.5, 0, 23.2), entryTarget: V(-12.5, 0, 27.6), roof: clinic.roof,
+  });
+
   // Safety shower & eyewash outside the lab
   const shower = new THREE.Group();
   cyl(shower, 0.05, 2.6, M.green, 36.8, 1.3, 23.6, 'y', 8);
@@ -2881,6 +2981,8 @@ export function buildPlant(scene) {
     proximity,
     fieldStations,
     hotSurfaces,
+    pipeGroup,
+    pipeAt,
     signalSample: () => { sampleFlashUntil = performance.now() / 1000 + 1.25; },
     roomFloors,
     lampMaterials,

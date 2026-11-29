@@ -24,6 +24,56 @@ def post(path: str, payload: dict) -> dict:
         return json.loads(resp.read().decode("utf-8"))
 
 
+def test_rescue():
+    rescuer = post("/api/coop/join", {"name": "Rescuer", "roleKey": "field"})
+    code = rescuer["room"]
+    injured = post("/api/coop/join", {"name": "Injured", "room": code, "roleKey": "engineer"})
+    helper = post("/api/coop/join", {"name": "Helper", "room": code, "roleKey": "hse"})
+
+    def sync(who, **pose):
+        result = post("/api/coop/sync", {"room": code, "playerId": who["playerId"], "pose": pose})
+        return {p["playerId"]: p for p in result["players"]}
+
+    def rescue(who, action, expected=200):
+        try:
+            result = post("/api/coop/rescue", {
+                "room": code, "playerId": who["playerId"], "rtcKey": who["rtcKey"],
+                "target": injured["playerId"], "action": action,
+            })
+            assert expected == 200 and result["ok"]
+        except urllib.error.HTTPError as exc:
+            assert exc.code == expected
+
+    iid = injured["playerId"]
+    sync(injured, x=1, y=4.3, z=2, health=0)
+    denied = sync(injured, x=38, y=0, z=28, health=100)[iid]
+    assert denied["downed"] and denied["pose"]["x"] == 1 and denied["pose"]["health"] == 0
+    sync(rescuer, x=1.5, z=2, health=100)
+    rescue(rescuer, "pickup", 409)
+    sync(rescuer, x=1.5, y=4.3, z=2, health=100)
+    rescue(rescuer, "pickup")
+    sync(helper, x=1.5, y=4.3, z=2, health=100)
+    rescue(helper, "pickup", 409)
+    rescue(rescuer, "treat", 409)
+    carry = sync(rescuer, x=1, y=0, z=5, health=100)[iid]
+    assert carry["carrier"] == rescuer["playerId"] and carry["pose"]["z"] == 5
+    sync(rescuer, x=1, y=2.5, z=5, health=100, climbing=True)
+    post("/api/coop/leave", {"room": code, "playerId": rescuer["playerId"]})
+    released = sync(helper, x=1, y=0, z=5, activeRoom="CL-101")[iid]
+    assert released["carrier"] is None and released["pose"]["y"] == 0
+    rescue(helper, "pickup", 409)
+    sync(helper, x=1, y=0, z=5)
+    rescue(helper, "pickup")
+    sync(helper, x=-11.5, y=0, z=30.8, health=100, activeRoom="CL-101")
+    rescue(helper, "treat")
+    recovered = sync(injured, x=1, y=0, z=5, health=0, recovery=0)[iid]
+    assert recovered["recovery"] == 1 and recovered["pose"]["health"] == 100 and not recovered["downed"]
+    assert recovered["pose"]["activeRoom"] == "CL-101" and recovered["pose"]["x"] == -11.5
+    sync(injured, x=-11.5, y=0, z=30.8, health=100, recovery=1)
+    for who in [helper, injured]:
+        post("/api/coop/leave", {"room": code, "playerId": who["playerId"]})
+
+
 def main() -> int:
     # 1. Host creates room
     h = post("/api/coop/join", {"name": "HostEng", "role": "Board Operator"})
@@ -117,6 +167,15 @@ def main() -> int:
     assert field["interaction"] == {"name": "clip", "progress": 0.4}
     officer_pose = next(p["pose"] for p in safety["players"] if p["playerId"] == officer["playerId"])
     assert officer_pose["interaction"] is None
+
+    punch = post("/api/coop/sync", {
+        "room": code,
+        "playerId": c["playerId"],
+        "pose": {"crouched": True, "interaction": {"name": "punch", "progress": 0.48}},
+    })
+    crouched_pose = next(p["pose"] for p in punch["players"] if p["playerId"] == c["playerId"])
+    assert crouched_pose["crouched"] is True
+    assert crouched_pose["interaction"] == {"name": "punch", "progress": 0.48}
     post("/api/coop/leave", {"room": code, "playerId": officer["playerId"]})
 
     # 6. Host leaves -> client promotes to host cleanly
@@ -128,7 +187,8 @@ def main() -> int:
     })
     assert cs2["isHost"] is True
     post("/api/coop/leave", {"room": code, "playerId": c["playerId"]})
-    print("PASS: Co-op multiplayer API join, sync, action relay, chat, and host migration")
+    test_rescue()
+    print("PASS: Co-op sync, WebRTC signaling, host migration, and clinic rescue")
     return 0
 
 

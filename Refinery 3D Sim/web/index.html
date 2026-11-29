@@ -116,7 +116,7 @@
   <!-- Proximity prompt & controls hint -->
   <button id="proximity-hint" class="proximity-hint hidden"></button>
   <div id="walk-hint" class="walk-hint">
-    <strong>WASD</strong> walk · <strong>Shift</strong> sprint · <strong>Click</strong> look · <strong>E</strong> interact
+    <strong>WASD</strong> walk · <strong>Shift</strong> sprint · <strong>C</strong> crouch · <strong>F</strong> punch · <strong>Click</strong> look · <strong>E</strong> interact
   </div>
 
   <!-- Alert banner (SIS trips, PSV lifts …) -->
@@ -136,6 +136,7 @@
     <button class="cam-btn" data-cam="flare">6 Flare</button>
     <button class="cam-btn" data-cam="controlroom">7 Control Room</button>
     <button class="cam-btn" data-cam="utility">8 Utilities</button>
+    <button class="cam-btn" data-cam="clinic">9 Clinic</button>
     </nav>
   </details>
 
@@ -172,6 +173,8 @@
       <button class="tbtn" id="tb-use">E<small>Use</small></button>
       <button class="tbtn" id="tb-dcs">Q<small>DCS</small></button>
       <button class="tbtn" id="tb-run">🏃<small>Run</small></button>
+      <button class="tbtn" id="tb-crouch" aria-label="Crouch" aria-pressed="false">C<small>Crouch</small></button>
+      <button class="tbtn" id="tb-punch" aria-label="Punch">F<small>Punch</small></button>
       <button class="tbtn coop-only" id="tb-chat">💬<small>Chat</small></button>
       <button class="tbtn tbtn-talk coop-only" id="tb-talk">🎙<small>Hold</small></button>
     </div>

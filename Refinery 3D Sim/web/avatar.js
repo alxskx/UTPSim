@@ -133,9 +133,9 @@ function buildArm(side, extra, suit, glove) {
 }
 
 /**
- * @param {{ helmetHex?: string, ringHex?: string, withTablet?: boolean }} opts
+ * @param {{ helmetHex?: string, withTablet?: boolean }} opts
  */
-export function buildEngineerAvatar({ helmetHex = null, ringHex = '#0284c7', withTablet = true, role = 'field', look = null } = {}) {
+export function buildEngineerAvatar({ helmetHex = null, withTablet = true, role = 'field', look = null } = {}) {
   const base = materials();
   const lk = sanitizeLook(look);
   const outfit = (ROLES[role] || ROLES.field).outfit;
@@ -146,12 +146,6 @@ export function buildEngineerAvatar({ helmetHex = null, ringHex = '#0284c7', wit
   helmetHex = helmetHex || outfit.helmet;
   const slim = lk.build === 'f';
   const group = new THREE.Group();
-
-  const ringMat = new THREE.MeshBasicMaterial({ color: ringHex, transparent: true, opacity: 0.7, side: THREE.DoubleSide, depthWrite: false });
-  const ring = new THREE.Mesh(new THREE.RingGeometry(0.5, 0.64, 32), ringMat);
-  ring.rotation.x = -Math.PI / 2;
-  ring.position.y = 0.04;
-  group.add(ring);
 
   const body = new THREE.Group();
   group.add(body);
@@ -275,6 +269,25 @@ export function buildEngineerAvatar({ helmetHex = null, ringHex = '#0284c7', wit
   const lamp = mesh(new THREE.CircleGeometry(0.015, 10), m.lamp, 0, 0.175, 0.141);
   head.add(lamp);
 
+  const earmuffs = new THREE.Group();
+  earmuffs.name = 'earmuffs';
+  earmuffs.visible = false;
+  earmuffs.userData.dynamic = true;
+  const cupMat = tinted('earmuff-shell', '#f1ad26');
+  for (const side of [-1, 1]) {
+    const shell = sphere(0.049, cupMat, side * 0.133, 0.071, -0.009, 12);
+    shell.scale.set(0.57, 1.09, 0.82);
+    earmuffs.add(shell);
+    const seal = sphere(0.048, m.radio, side * 0.112, 0.071, -0.009, 12);
+    seal.scale.set(0.29, 1.12, 0.85);
+    earmuffs.add(seal);
+    const mount = mesh(new THREE.BoxGeometry(0.018, 0.054, 0.032), m.radio, side * 0.142, 0.118, -0.012);
+    mount.rotation.z = side * -0.16;
+    earmuffs.add(mount);
+  }
+  head.add(earmuffs);
+  optimize(earmuffs);
+
   // Arms (right hand carries a tablet, left hand gets a radio while talking)
   const handRadio = mesh(new THREE.BoxGeometry(0.045, 0.1, 0.03), m.radio, 0.0, -0.06, 0.04);
   handRadio.visible = false;
@@ -326,13 +339,13 @@ export function buildEngineerAvatar({ helmetHex = null, ringHex = '#0284c7', wit
     body,
     joints,
     lookKey: `${role}|${JSON.stringify(lk)}|${helmetHex}`,
-    ringMat,
     helmetMat,
     handRadio,
     chestRadio,
     tablet,
     props,
     harness,
+    earmuffs,
     phase: Math.random() * Math.PI * 2,
     idleT: Math.random() * 10,
   };
@@ -359,6 +372,8 @@ const INTERACTIONS = Object.freeze({
     [0.85, { shoulderR: -0.75, elbowR: -1.14 }]]],
   harness: [1.40, [[0.28, { shoulderL: -0.6, shoulderR: -0.6, elbowL: -2, elbowR: -2, headX: 0.2 }],
     [0.65, { shoulderL: -0.9, shoulderR: -0.87, elbowL: -1.45, elbowR: -1.42, headX: 0.34 }]]],
+  earmuffs: [0.9, [[0.36, { shoulderL: -1.42, shoulderR: -1.42, elbowL: -2.45, elbowR: -2.45, shoulderLZ: 0.25, shoulderRZ: -0.25 }],
+    [0.68, { shoulderL: -1.55, shoulderR: -1.55, elbowL: -2.53, elbowR: -2.53, shoulderLZ: 0.29, shoulderRZ: -0.29 }]]],
   clip: [0.94, [[0.32, { shoulderR: -0.65, elbowR: -1.65, headX: 0.22 }],
     [0.63, { shoulderR: -1.65, elbowR: -0.46, spineX: 0.12 }]]],
   firstAid: [1.68, [[0.28, { shoulderL: -1.2, elbowL: -1.3, shoulderR: -1, elbowR: -1.7, shoulderRZ: -0.44, headX: 0.3 }],
@@ -372,6 +387,10 @@ const INTERACTIONS = Object.freeze({
     [0.53, { shoulderL: -0.62, shoulderR: -0.7, elbowL: -1.55, elbowR: -1.5, spineX: -0.17 }]]],
   safety: [1.10, [[0.35, { shoulderR: -1.45, elbowR: -0.77, headY: 0.17 }],
     [0.69, { shoulderR: -1.5, elbowR: -0.35, headY: 0.17 }]]],
+  punch: [0.58, [[0.28, { shoulderR: 0.28, elbowR: -1.95, shoulderL: -0.65, elbowL: -1.5, spineY: 0.24 }],
+    [0.48, { shoulderR: -1.42, elbowR: -0.07, shoulderL: -0.65, elbowL: -1.5, spineY: -0.24, shoulderRZ: -0.12 }],
+    [0.60, { shoulderR: -1.38, elbowR: -0.12, shoulderL: -0.62, elbowL: -1.4, spineY: -0.22, shoulderRZ: -0.12 }],
+    [0.83, { shoulderR: -0.68, elbowR: -1.48, shoulderL: -0.46, elbowL: -1.2, spineY: -0.05 }]]],
 });
 
 const NEUTRAL = {};
@@ -402,11 +421,11 @@ function applyInteraction(pose, name, progress) {
  * @param {*} av avatar from buildEngineerAvatar
  * @param {{ moving: boolean, running?: boolean, talking?: boolean, dt: number }} st
  */
-export function animateAvatar(av, { moving, running = false, talking = false, climbing = false, interaction = null, dt }) {
+export function animateAvatar(av, { moving, running = false, talking = false, climbing = false, interaction = null, downed = false, carried = false, carrying = false, seated = false, crouched = false, dt }) {
   const j = av.joints;
   const k = Math.min(1, dt * 12);
   av.idleT += dt;
-  if (moving) av.phase += dt * (running ? 10.5 : 7.2);
+  if (moving) av.phase += dt * (crouched ? 5.6 : running ? 10.5 : 7.2);
   const s = Math.sin(av.phase);
   const c = Math.cos(av.phase);
   const amp = moving ? (running ? 0.75 : 0.5) : 0;
@@ -422,26 +441,51 @@ export function animateAvatar(av, { moving, running = false, talking = false, cl
     spineY: moving ? s * 0.09 : 0.04 * Math.sin(av.idleT * 0.4),
     headY: moving ? -s * 0.05 : 0.25 * Math.sin(av.idleT * 0.35),
     bob: moving ? Math.abs(c) * (running ? 0.06 : 0.035) - 0.015 : 0.006 * Math.sin(av.idleT * 1.7),
-    shoulderLZ: -0.08, shoulderRZ: 0.08, headX: 0,
+    shoulderLZ: -0.08, shoulderRZ: 0.08, headX: 0, bodyRoll: 0, bodyZ: 0,
   };
-  const action = !climbing && interaction && interactionDuration(interaction.name) ? interaction.name : '';
-  if (climbing) {
+  const action = !climbing && !downed && !seated && !carrying && interaction && interactionDuration(interaction.name) ? interaction.name : '';
+  if (downed) {
+    t.bodyRoll = -Math.PI / 2;
+    t.bob = carried ? 1.42 : 0.22;
+    t.bodyZ = carried ? -0.24 : 0;
+    t.shoulderLZ = -0.22; t.shoulderRZ = 0.22;
+    t.elbowL = -0.32; t.elbowR = -0.32;
+  } else if (seated) {
+    t.hipL = t.hipR = -Math.PI / 2;
+    t.kneeL = t.kneeR = Math.PI / 2;
+    t.elbowL = t.elbowR = -0.7;
+    t.bob = -0.48;
+    t.spineX = 0;
+  } else if (climbing) {
     // Hands and feet alternate on the ladder rungs
-    av.phase += dt * 4.5;
+    if (moving) av.phase += dt * 4.5;
     const cl = Math.sin(av.phase);
     t.shoulderL = -2.5 + cl * 0.35; t.shoulderR = -2.5 - cl * 0.35;
     t.elbowL = -0.5; t.elbowR = -0.5; t.shoulderLZ = -0.08;
     t.hipL = -0.55 - Math.max(0, cl) * 0.6; t.hipR = -0.55 - Math.max(0, -cl) * 0.6;
     t.kneeL = 0.9 + Math.max(0, cl) * 0.6; t.kneeR = 0.9 + Math.max(0, -cl) * 0.6;
     t.spineX = 0.08; t.spineY = 0; t.headY = 0; t.bob = 0;
-  } else if (action) {
-    applyInteraction(t, action, THREE.MathUtils.clamp(interaction.progress, 0, 1));
-  } else if (talking) {
-    // Bring the radio up to the mouth with the left hand
-    t.shoulderL = -0.55;
-    t.shoulderLZ = 0.35;
-    t.elbowL = -2.25;
-    t.headY = 0.12;
+  } else if (carrying) {
+    t.shoulderL = -1.12; t.shoulderR = -1.25;
+    t.elbowL = -1.32; t.elbowR = -1.19;
+    t.spineX = 0.1;
+  } else {
+    if (crouched) {
+      const stride = moving ? s * 0.22 : 0;
+      t.hipL = -1.05 + stride; t.hipR = -1.05 - stride;
+      t.kneeL = 2.1 - stride; t.kneeR = 2.1 + stride;
+      t.spineX = 0.38;
+      t.bob = -0.42 + (moving ? Math.abs(c) * 0.018 : 0);
+    }
+    if (action) {
+      applyInteraction(t, action, THREE.MathUtils.clamp(interaction.progress, 0, 1));
+    } else if (talking) {
+      // Bring the radio up to the mouth with the left hand
+      t.shoulderL = -0.55;
+      t.shoulderLZ = 0.35;
+      t.elbowL = -2.25;
+      t.headY = 0.12;
+    }
   }
 
   j.hipL.rotation.x = damp(j.hipL.rotation.x, t.hipL, k);
@@ -452,19 +496,22 @@ export function animateAvatar(av, { moving, running = false, talking = false, cl
   j.ankleR.rotation.x = -(j.hipR.rotation.x * 0.25) - j.kneeR.rotation.x * 0.3;
   j.shoulderL.rotation.x = damp(j.shoulderL.rotation.x, t.shoulderL, k);
   j.shoulderL.rotation.z = damp(j.shoulderL.rotation.z, t.shoulderLZ, k);
-  j.shoulderR.rotation.x = damp(j.shoulderR.rotation.x, t.shoulderR, k);
-  j.shoulderR.rotation.z = damp(j.shoulderR.rotation.z, t.shoulderRZ, k);
+  const punchBlend = action === 'punch' ? Math.min(1, dt * 30) : k;
+  j.shoulderR.rotation.x = damp(j.shoulderR.rotation.x, t.shoulderR, punchBlend);
+  j.shoulderR.rotation.z = damp(j.shoulderR.rotation.z, t.shoulderRZ, punchBlend);
   j.elbowL.rotation.x = damp(j.elbowL.rotation.x, t.elbowL, k);
-  j.elbowR.rotation.x = damp(j.elbowR.rotation.x, t.elbowR, k);
+  j.elbowR.rotation.x = damp(j.elbowR.rotation.x, t.elbowR, punchBlend);
   j.spine.rotation.x = damp(j.spine.rotation.x, t.spineX, k);
   j.spine.rotation.y = damp(j.spine.rotation.y, t.spineY, k);
   j.head.rotation.y = damp(j.head.rotation.y, t.headY, k * 0.5);
   j.head.rotation.x = damp(j.head.rotation.x, t.headX, k);
   av.body.position.y = damp(av.body.position.y, t.bob, k);
-  const holdsRadio = talking && !action && !climbing;
+  av.body.position.z = damp(av.body.position.z, t.bodyZ, k);
+  av.body.rotation.z = damp(av.body.rotation.z, t.bodyRoll, k);
+  const holdsRadio = talking && !action && !climbing && !downed && !carrying;
   av.handRadio.visible = holdsRadio;
   av.chestRadio.visible = !holdsRadio;
-  av.tablet.visible = !climbing && (!action || action === 'inspect');
+  av.tablet.visible = !climbing && !downed && !carrying && !seated && (!action || action === 'inspect');
   for (const [name, prop] of Object.entries(av.props)) {
     prop.visible = action === name && interaction.progress >= 0.22 && interaction.progress <= 0.85;
   }

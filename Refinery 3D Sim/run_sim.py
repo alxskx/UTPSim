@@ -8,6 +8,7 @@ import gzip
 from functools import partial
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 import json
+import math
 import os
 from pathlib import Path
 import secrets
@@ -25,6 +26,9 @@ MAX_VOICE_B64 = 240000  # ~15 s of Opus audio
 VOICE_KEEP_SEC = 60.0
 RTC_SIGNAL_KEEP_SEC = 30.0
 MAX_RTC_SDP = 16000
+# Treatment position in CL-101 (matches the 3D treatment station).
+CLINIC_TREAT_X, CLINIC_TREAT_Z = -11.5, 30.8
+RESCUE_REACH = 1.8
 VOICE_MIME_PREFIXES = ("audio/webm", "audio/ogg", "audio/mp4", "audio/mpeg", "audio/aac")
 
 ROLE_LIMITS = {"board": 2, "field": 2, "engineer": 2, "hse": 1}
@@ -69,6 +73,7 @@ def _prune_rooms_locked(now: float) -> None:
             if now - p["lastSeen"] > PLAYER_TIMEOUT_SEC
         ]
         for pid in stale_ids:
+            _release_rescue(room, pid, at_landing=True)
             left = room["players"].pop(pid)
             _add_chat_locked(room, now, "SYSTEM", "SYS", f"{left['callsign']} ({left['name']}) disconnected.")
         if room["hostId"] not in room["players"]:
@@ -127,6 +132,10 @@ def _public_players(room: dict) -> list[dict]:
             "color": p["color"],
             "isHost": p["playerId"] == room["hostId"],
             "pose": p["pose"],
+            "carry": p.get("carry"),
+            "carrier": p.get("carrier"),
+            "downed": p.get("downed", False),
+            "recovery": p.get("recovery", 0),
         }
         for p in room["players"].values()
     ]
@@ -222,7 +231,7 @@ def _pose_health(value: object) -> int:
 
 def _pose_interaction(value: object) -> dict | None:
     names = ("button", "breaker", "valve", "sample", "coffee", "harness", "clip",
-             "firstAid", "inspect", "terminal", "recoil", "safety")
+             "firstAid", "inspect", "terminal", "recoil", "safety", "punch", "earmuffs")
     if not isinstance(value, dict) or value.get("name") not in names:
         return None
     progress = value.get("progress")
@@ -262,6 +271,75 @@ def coop_rtc(payload: dict) -> tuple[int, dict]:
         return 200, {"ok": True}
 
 
+def _release_rescue(room: dict, player_id: str, *, at_landing: bool = False) -> None:
+    people = room["players"]
+    person = people[player_id]
+    if person.get("carry") in people:
+        patient = people[person["carry"]]
+        if at_landing and person["pose"].get("climbing") and person.get("lastStablePose"):
+            _move_patient(person["lastStablePose"], patient)
+        patient["carrier"] = None
+    if person.get("carrier") in people:
+        people[person["carrier"]]["carry"] = None
+    person["carry"] = None
+    person["carrier"] = None
+
+
+def _move_patient(position: dict, patient: dict) -> None:
+    patient["pose"].update({k: position.get(k) for k in ("x", "y", "z", "rotY", "activeRoom")})
+    patient["pose"].update(moving=False, climbing=False, crouched=False, health=0, seat=None, interaction=None)
+
+
+def coop_rescue(payload: dict) -> tuple[int, dict]:
+    code = str(payload.get("room") or "").strip().upper()
+    player_id, target, action = payload.get("playerId"), payload.get("target"), payload.get("action")
+    if not isinstance(player_id, str) or not isinstance(target, str):
+        return 400, {"error": "Invalid rescue request"}
+    with COOP_LOCK:
+        now = time.time()
+        _prune_rooms_locked(now)
+        room = COOP_ROOMS.get(code)
+        if room is None or player_id not in room["players"]:
+            return 404, {"error": "Room or player session not found"}
+        carrier = room["players"][player_id]
+        if not _rtc_authorized(carrier, payload.get("rtcKey")):
+            return 403, {"error": "Invalid co-op session key"}
+        if carrier.get("downed") or carrier["pose"].get("climbing") or carrier["pose"].get("seat"):
+            return 409, {"error": "Stand on a stable surface to help"}
+        patient = room["players"].get(target)
+        if not patient or not patient.get("downed") or player_id == target:
+            return 409, {"error": "Teammate is unavailable for rescue"}
+        before = carrier["pose"]
+        if action == "pickup":
+            after = patient["pose"]
+            if carrier.get("carry") or patient.get("carrier"):
+                return 409, {"error": "A rescue is already in progress"}
+            distance = math.hypot(before["x"] - after["x"], before["z"] - after["z"])
+            if (not distance <= RESCUE_REACH or not abs(before.get("y", 0) - after.get("y", 0)) <= 0.65
+                    or before.get("activeRoom") != after.get("activeRoom")):
+                return 409, {"error": "Move closer on the same level and side of the door as the patient"}
+            carrier["carry"] = target
+            patient["carrier"] = player_id
+            _move_patient(carrier["pose"], patient)
+        elif action in ("drop", "treat") and carrier.get("carry") == target:
+            if action == "treat" and (
+                not before.get("y", 0) < 0.6 or
+                not math.hypot(before["x"] - CLINIC_TREAT_X, before["z"] - CLINIC_TREAT_Z) <= 1.6
+            ):
+                return 409, {"error": "Bring the patient to the treatment bed in CL-101"}
+            _move_patient(carrier["pose"], patient)
+            _release_rescue(room, player_id)
+            if action == "treat":
+                patient["downed"] = False
+                patient["pose"].update(x=CLINIC_TREAT_X, y=0, z=CLINIC_TREAT_Z - 0.7, health=100)
+                patient["recovery"] = patient.get("recovery", 0) + 1
+        else:
+            return 409, {"error": "You are not carrying that patient"}
+        _add_chat_locked(room, now, "SYSTEM", "SYS", f"{carrier['callsign']} · {action} · {patient['callsign']}")
+        COOP_COND.notify_all()
+        return 200, {"ok": True}
+
+
 def coop_sync(payload: dict) -> tuple[int, dict]:
     now = time.time()
     code = str(payload.get("room") or "").strip().upper()
@@ -278,7 +356,8 @@ def coop_sync(payload: dict) -> tuple[int, dict]:
         room["lastActivity"] = now
 
         pose = payload.get("pose")
-        if isinstance(pose, dict):
+        if (isinstance(pose, dict) and not player.get("downed") and
+                pose.get("recovery", 0) == player.get("recovery", 0)):
             player["pose"] = {
                 "x": float(pose.get("x", 7.5)),
                 "z": float(pose.get("z", 10.5)),
@@ -287,12 +366,24 @@ def coop_sync(payload: dict) -> tuple[int, dict]:
                 "talking": bool(pose.get("talking", False)),
                 "y": max(0.0, min(40.0, float(pose.get("y", 0.0) or 0.0))),
                 "climbing": bool(pose.get("climbing", False)),
+                "crouched": pose.get("crouched") is True,
                 "activeRoom": pose.get("activeRoom"),
                 "health": _pose_health(pose.get("health")),
                 "interaction": _pose_interaction(pose.get("interaction")),
                 "harness": pose.get("harness") is True,
+                "earmuffs": pose.get("earmuffs") is True,
                 "attached": pose.get("harness") is True and pose.get("attached") is True,
+                "seat": pose["seat"] if isinstance(pose.get("seat"), str) and pose["seat"].startswith("chair-") else None,
             }
+            if not player["pose"]["climbing"] and player["pose"]["health"] > 0:
+                player["lastStablePose"] = player["pose"].copy()
+            carried = room["players"].get(player.get("carry"))
+            if carried:
+                _move_patient(player["pose"], carried)
+            if player["pose"]["health"] == 0:
+                player["downed"] = True
+                player["pose"].update(moving=False, climbing=False, crouched=False, seat=None, interaction=None)
+                _release_rescue(room, player_id)
 
         # Role / look change while in the room (role seats still limited)
         profile = payload.get("profile")
@@ -322,6 +413,13 @@ def coop_sync(payload: dict) -> tuple[int, dict]:
         if is_host:
             snap = payload.get("simSnapshot")
             if isinstance(snap, dict):
+                previous = room["simSnapshot"] or {}
+                if snap.get("shiftId") and previous.get("shiftId") != snap["shiftId"]:
+                    for crew in room["players"].values():
+                        crew.update(carry=None, carrier=None, downed=False)
+                        crew["pose"].update(x=4, y=0, z=12, health=100, moving=False, climbing=False,
+                                            crouched=False, earmuffs=False, seat=None, interaction=None)
+                        crew["recovery"] = crew.get("recovery", 0) + 1
                 room["simSnapshot"] = snap
                 room["rev"] += 1
                 changed = True
@@ -437,6 +535,7 @@ def coop_leave(payload: dict) -> tuple[int, dict]:
     with COOP_LOCK:
         room = COOP_ROOMS.get(code)
         if room and player_id in room["players"]:
+            _release_rescue(room, player_id, at_landing=True)
             left = room["players"].pop(player_id)
             _add_chat_locked(room, now, "SYSTEM", "SYS", f"{left['callsign']} ({left['name']}) left the shift.")
             if room["hostId"] == player_id:
@@ -617,6 +716,8 @@ class SimHandler(SimpleHTTPRequestHandler):
             status, res = coop_sync(payload)
         elif path == "/api/coop/leave":
             status, res = coop_leave(payload)
+        elif path == "/api/coop/rescue":
+            status, res = coop_rescue(payload)
         elif path == "/api/coop/rtc":
             status, res = coop_rtc(payload)
         elif path == "/api/coop/voice":

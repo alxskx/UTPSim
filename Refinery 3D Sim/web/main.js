@@ -7,7 +7,7 @@
  */
 import { EQUIPMENT_META, FIELD_MOTORS } from './equipment.js';
 import { createRefineryScene } from './scene.js';
-import { HEATER_DRILL, DRILL_STEPS, HEATER_TRANSFER, heaterTransferTemperature } from './fieldwork.js';
+import { HEATER_DRILL, DRILL_STEPS, HEATER_TRANSFER, heaterTransferTemperature, streamTemperature } from './fieldwork.js';
 import { createCoopClient } from './coop.js';
 import { createCrewComms } from './crewchat.js';
 import { createCduBridge } from './cdubridge.js';
@@ -193,7 +193,7 @@ function noiseBurst(ctx, when, dur, vol, freq) {
   lp.frequency.value = freq;
   const g = ctx.createGain();
   g.gain.value = vol;
-  src.connect(lp).connect(g).connect(ctx.destination);
+  src.connect(lp).connect(g).connect(plantNoiseInput(ctx));
   src.start(when);
 }
 
@@ -207,7 +207,7 @@ function playPumpSound(starting, loudness = 1) {
   const lp = ctx.createBiquadFilter();
   lp.type = 'lowpass';
   lp.frequency.value = 900;
-  lp.connect(out).connect(ctx.destination);
+  lp.connect(out).connect(plantNoiseInput(ctx));
   const hum = ctx.createOscillator();
   hum.type = 'sawtooth';
   const whine = ctx.createOscillator();
@@ -251,6 +251,19 @@ function getNoise(ctx) {
   for (let i = 0; i < len; i++) { last = (last + 0.04 * (Math.random() * 2 - 1)) / 1.04; d[i] = last * 3.5; }   // brown-ish noise
   return noiseBuf;
 }
+let plantNoise = null;
+function plantNoiseInput(ctx) {
+  if (!plantNoise) {
+    const filter = ctx.createBiquadFilter();
+    filter.type = 'highshelf';
+    filter.frequency.value = 650;
+    const volume = ctx.createGain();
+    filter.connect(volume).connect(ctx.destination);
+    plantNoise = { filter, volume, protected: false };
+  }
+  return plantNoise.filter;
+}
+
 function loopNoise(ctx, type, freq, q) {
   const src = ctx.createBufferSource();
   src.buffer = getNoise(ctx);
@@ -261,7 +274,7 @@ function loopNoise(ctx, type, freq, q) {
   if (q) f.Q.value = q;
   const g = ctx.createGain();
   g.gain.value = 0;
-  src.connect(f).connect(g).connect(ctx.destination);
+  src.connect(f).connect(g).connect(plantNoiseInput(ctx));
   src.start();
   return { g, f };
 }
@@ -281,7 +294,7 @@ function playExplosion(dist) {
   g.gain.setValueAtTime(0.0001, t0);
   g.gain.exponentialRampToValueAtTime(1.4 * vol, t0 + 0.03);
   g.gain.exponentialRampToValueAtTime(0.0001, t0 + 4.2);
-  src.connect(lp).connect(g).connect(ctx.destination);
+  src.connect(lp).connect(g).connect(plantNoiseInput(ctx));
   src.start(t0);
   src.stop(t0 + 4.3);
   const thump = ctx.createOscillator();
@@ -292,7 +305,7 @@ function playExplosion(dist) {
   tg.gain.setValueAtTime(0.0001, t0);
   tg.gain.exponentialRampToValueAtTime(0.9 * vol, t0 + 0.02);
   tg.gain.exponentialRampToValueAtTime(0.0001, t0 + 1.6);
-  thump.connect(tg).connect(ctx.destination);
+  thump.connect(tg).connect(plantNoiseInput(ctx));
   thump.start(t0);
   thump.stop(t0 + 1.7);
 }
@@ -347,10 +360,17 @@ function updatePumpHum() {
     gain.gain.value = 0;
     osc.connect(lp);
     osc2.connect(g2).connect(lp);
-    lp.connect(gain).connect(audioCtx.destination);
+    lp.connect(gain).connect(plantNoiseInput(audioCtx));
     osc.start();
     osc2.start();
     pumpHum = { gain };
+  }
+  const wearingEarmuffs = sceneCtrl.getEngineerMode() && sceneCtrl.getFieldState().earmuffs;
+  if (wearingEarmuffs !== plantNoise.protected) {
+    plantNoise.protected = wearingEarmuffs;
+    const now = audioCtx.currentTime;
+    plantNoise.filter.gain.setTargetAtTime(wearingEarmuffs ? -18 : 0, now, 0.1);
+    plantNoise.volume.gain.setTargetAtTime(wearingEarmuffs ? 0.45 : 1, now, 0.1);
   }
   const ep = sceneCtrl.getEngineerPosition();
   let level = 0;
@@ -390,7 +410,8 @@ const coop = createCoopClient({
   getPose: () => {
     const pose = sceneCtrl?.getEngineerPose() ?? { x: 4, z: 12, rotY: 3.14, moving: false };
     const field = sceneCtrl?.getFieldState();
-    return { ...pose, health: field?.health ?? 100, harness: field?.harness ?? false, attached: Boolean(field?.attached) };
+    return { ...pose, health: field?.health ?? 100, harness: field?.harness ?? false,
+      earmuffs: field?.earmuffs ?? false, attached: Boolean(field?.attached) };
   },
   onPulse: () => bridge.pulse(),
   getSimSnapshot: () => {
@@ -410,13 +431,21 @@ const coop = createCoopClient({
   },
   onRemotePlayers: (players, selfId) => {
     sceneCtrl?.syncRemotePlayers(players, selfId);
+    const before = sceneCtrl?.getRescue().recovery ?? 0;
+    const self = (players ?? []).find((person) => person.playerId === selfId);
+    sceneCtrl?.syncRescue(self);
+    if (self?.recovery > before && self.pose?.activeRoom === 'CL-101') {
+      lastBurnLabel = '';
+      fieldToast('Treatment complete · Health restored');
+      logField('Recovered at CL-101');
+    }
     comms?.onPlayers(players, selfId);
-    const rosterKey = (players || []).map((p) => `${p.playerId}|${p.name}|${p.role}|${p.isHost}|${p.pose?.health}|${p.pose?.harness}|${p.pose?.attached}`).join(',');
+    const rosterKey = (players || []).map((p) => `${p.playerId}|${p.name}|${p.role}|${p.isHost}|${p.pose?.health}|${p.pose?.harness}|${p.pose?.attached}|${p.pose?.earmuffs}`).join(',');
     if (rosterKey === lastRosterKey) return;
     lastRosterKey = rosterKey;
     bridge.setNames(Object.fromEntries((players || []).map((p) => [p.callsign, p.name])));
     coopRosterEl.innerHTML = (players || [])
-      .map((p) => `<span class="crew-chip"><i class="crew-dot" style="background:${escapeHtml(p.color)}"></i>${escapeHtml(p.callsign)} · ${escapeHtml(p.name)}${p.isHost ? ' · Host' : ''}${p.pose?.attached ? ' · Clipped in' : p.pose?.harness ? ' · Harness' : ''}${p.pose?.health < 100 ? ` · Health ${p.pose.health}%` : ''}</span>`)
+      .map((p) => `<span class="crew-chip"><i class="crew-dot" style="background:${escapeHtml(p.color)}"></i>${escapeHtml(p.callsign)} · ${escapeHtml(p.name)}${p.isHost ? ' · Host' : ''}${p.pose?.attached ? ' · Clipped in' : p.pose?.harness ? ' · Harness' : ''}${p.pose?.earmuffs ? ' · Earmuffs' : ''}${p.pose?.health < 100 ? ` · Health ${p.pose.health}%` : ''}</span>`)
       .join('');
   },
   onHostActions: (actions) => {
@@ -495,6 +524,7 @@ function openDcsFromField(page, target) {
 }
 
 function openDcs(page = 'index') {
+  if (sceneCtrl?.getFieldState().health === 0) return;
   setShiftMenu(false);
   dcsOpen = true;
   sceneCtrl?.releaseMouseLook();
@@ -552,6 +582,7 @@ try {
       if (id !== 'DCS-01') sceneCtrl?.playInteraction('inspect', target);
       showInspector(id);
     },
+    onSelectPipe: (pipe) => showPipeInspector(pipe),
     onOpenComputer: (target) => openDcsFromField('index', target),
     onEngineerModeChange: (active) => updateCamButtons(active),
     onMouseLookChange: (on) => {
@@ -562,7 +593,8 @@ try {
     isWorkStopped: () => Boolean(workHold),
     reducedMotion: () => reducedMotionInput.checked,
     onBurn: (source, health) => {
-      lastBurnLabel = health ? `Burn · ${source}` : `Injured · Visit first aid · ${source}`;
+      lastBurnLabel = health ? `Burn · ${source}` : `Downed · ${source}`;
+      if (!health && dcsOpen) closeDcs();
       logField(`Burn · ${source} · Health ${health}%`);
     },
     mobile: IS_TOUCH,
@@ -756,12 +788,27 @@ function updateFieldHud() {
   const field = sceneCtrl?.getFieldState();
   if (!field) return;
   const walking = sceneCtrl.getEngineerMode();
-  $('field-status').classList.toggle('hidden', !walking);
+  const crouched = sceneCtrl.isCrouched();
+  if (IS_TOUCH) {
+    const crouchButton = $('tb-crouch');
+    const pressed = String(crouched);
+    if (crouchButton.getAttribute('aria-pressed') !== pressed) {
+      crouchButton.setAttribute('aria-pressed', pressed);
+      crouchButton.classList.toggle('active', crouched);
+    }
+  }
+  $('field-status').classList.toggle('hidden', !walking && field.health > 0);
   $('health-bar').value = Math.ceil(field.health);
   $('stamina-bar').value = Math.ceil(field.stamina);
-  const condition = field.heat === 2 ? `${lastBurnLabel ? lastBurnLabel + ' · ' : 'Hot surface · '}Step back` :
+  const rescue = sceneCtrl.getRescue();
+  const condition = field.health === 0
+    ? (rescue.carrier ? 'Being carried to CL-101' : isSolo() ? 'Downed · Restart the shift in solo play' : 'Downed · Wait for a teammate')
+    : rescue.carry ? 'Carrying teammate · Take them to CL-101' : field.heat === 2 ? `${lastBurnLabel ? lastBurnLabel + ' · ' : 'Hot surface · '}Step back` :
     field.heat === 1 ? 'Hot surface nearby' :
-      lastBurnLabel || (field.attached ? 'Lifeline attached' : field.harness ? 'Harness equipped' : '');
+      lastBurnLabel || [
+        field.attached ? 'Lifeline attached' : crouched ? 'Crouched' : field.harness ? 'Harness equipped' : '',
+        field.earmuffs ? 'Earmuffs equipped' : '',
+      ].filter(Boolean).join(' · ');
   if ($('field-condition').textContent !== condition) $('field-condition').textContent = condition;
   if (drill && field.step === 1) {
     const { x, y, z } = sceneCtrl.getEngineerPose();
@@ -782,7 +829,9 @@ function updateFieldHud() {
 
 function useFieldStation(id, target) {
   const field = sceneCtrl.getFieldState();
-  if (id === 'sample-bench') {
+  if (id.startsWith('chair-')) {
+    if (!sceneCtrl.sitAt(target)) fieldToast('This chair is occupied');
+  } else if (id === 'sample-bench') {
     if (selectedSample != null || sampleRequest) {
       const open = () => showFieldReport('sample');
       if (!sceneCtrl.playInteraction('inspect', target, open)) open();
@@ -800,8 +849,15 @@ function useFieldStation(id, target) {
     if (drill && field.step === 0) field.step = 1;
     logField('Harness checked and equipped');
     fieldToast('Harness equipped · Clip in at the ladder');
+  } else if (id === 'earmuffs') {
+    sceneCtrl.playInteraction('earmuffs', target, () => {
+      field.earmuffs = !field.earmuffs;
+      const message = field.earmuffs ? 'Earmuffs equipped' : 'Earmuffs removed';
+      logField(message);
+      fieldToast(message);
+    });
   } else if (id === 'first-aid') {
-    if (field.health === 100) return;
+    if (field.health <= 0 || field.health === 100) return;
     sceneCtrl.playInteraction('firstAid');
     field.health = 100;
     lastBurnLabel = '';
@@ -818,9 +874,28 @@ function useFieldStation(id, target) {
   }
 }
 
+let inspectedPipe = null;
+
+function pipeReading(pipe) {
+  const temperature = streamTemperature(S()?.p, pipe.temperaturePoint);
+  return temperature == null ? 'Stream temperature is not modeled for this run.' : `Stream temperature · ${fmt(temperature)} °C`;
+}
+
+function showPipeInspector(pipe) {
+  inspectedPipe = pipe;
+  delete inspLive.dataset.equip;
+  inspTitle.textContent = pipe.name;
+  inspDesc.textContent = '';
+  inspLive.textContent = pipeReading(pipe);
+  inspTags.replaceChildren();
+  inspActions.classList.add('hidden');
+  inspectorToast.classList.remove('hidden');
+}
+
 function showInspector(equipId) {
   const meta = EQUIPMENT_META[equipId];
   if (!meta) return;
+  inspectedPipe = null;
   inspTitle.textContent = meta.name;
   inspDesc.textContent = meta.role;
   inspLive.textContent = liveSummary(equipId);
@@ -834,7 +909,7 @@ function showInspector(equipId) {
     b.onclick = fn;
     inspActions.appendChild(b);
   };
-  if (['CR-101', 'MCC-101', 'LAB-101'].includes(equipId)) {
+  if (['CR-101', 'MCC-101', 'LAB-101', 'CL-101'].includes(equipId)) {
     addBtn(equipId === 'LAB-101' ? 'Walk to lab' : 'Walk inside', () => { sceneCtrl?.walkToRoom(equipId); updateCamButtons(true); }, true);
   }
   if (equipId === 'LAB-101' && selectedSample != null) addBtn('View spot sample', () => showFieldReport('sample'));
@@ -889,12 +964,61 @@ function trippedMotors() {
   return FIELD_MOTORS.filter((k) => !s.eq[k] && s.trip && s.trip[k]);
 }
 
+function showProximity(text, action = '') {
+  if (proximityHint.textContent !== text) proximityHint.textContent = text;
+  proximityHint.dataset.action = action;
+  proximityHint.classList.remove('hidden');
+}
+
+let rescuePending = false;
+async function requestRescue(action, target) {
+  if (rescuePending) return;
+  if (action === 'pickup' && sceneCtrl.isCrouched()) return;
+  rescuePending = true;
+  try {
+    if (await coop.rescue(action, target)) {
+      const message = { pickup: 'Teammate picked up · Head to CL-101', drop: 'Teammate set down', treat: 'Patient treated at CL-101' }[action];
+      fieldToast(message);
+      logField(message);
+    }
+  } catch (error) {
+    fieldToast(error.message);
+  } finally {
+    rescuePending = false;
+  }
+}
+
 function updateProximityPrompt() {
   if (dcsOpen || !sceneCtrl || !sceneCtrl.getEngineerMode()) {
     proximityHint.classList.add('hidden');
     return;
   }
   const near = sceneCtrl.getNearbyEquipment();
+  const field = sceneCtrl.getFieldState();
+  const rescue = sceneCtrl.getRescue();
+  if (field.health <= 0) {
+    showProximity(rescue.carrier ? 'Being carried to CL-101' : isSolo() ? 'Downed · Restart from the Shift menu' : 'Downed · Waiting for a teammate');
+    return;
+  }
+  if (sceneCtrl.getSeat()) {
+    showProximity('[E] Stand up', 'stand');
+    return;
+  }
+  if (rescue.carry && near?.kind !== 'ladder' && near?.kind !== 'climbing') {
+    const atBed = near?.id === 'clinic-bed';
+    showProximity(atBed ? '[E] Place patient on treatment bed' : '[E] Set patient down · Clinic CL-101',
+      `rescue:${atBed ? 'treat' : 'drop'}:${rescue.carry}`);
+    return;
+  }
+  const patient = !rescue.carry && near?.kind !== 'climbing' && sceneCtrl.nearbyPatient();
+  if (patient) {
+    if (sceneCtrl.isCrouched()) {
+      showProximity(IS_TOUCH ? 'Tap Crouch to stand before carrying' : '[C] Stand before carrying');
+    } else {
+      showProximity(`[E] Carry ${patient.callsign} to CL-101`, `rescue:pickup:${patient.playerId}`);
+    }
+    return;
+  }
   const s = S();
   if (!near || !s) {
     proximityHint.classList.add('hidden');
@@ -907,7 +1031,6 @@ function updateProximityPrompt() {
     text = `Climbing — ${near.name}`;
     action = '';
   } else if (near.kind === 'ladder') {
-    const field = sceneCtrl.getFieldState();
     const heaterLadder = near.name.startsWith('H-1101');
     if (near.dir > 0 && workHold && heaterLadder) text = 'Heater work stopped by HSE';
     else if (near.dir > 0 && field.health <= 0) text = 'First aid required before climbing';
@@ -918,17 +1041,19 @@ function updateProximityPrompt() {
       text = '[E] Clip into ladder lifeline';
       action = `clip:${near.id}`;
     } else {
-      text = near.dir > 0 ? `[E] Climb · ${near.name}` : '[E] Descend · Lifeline attached';
-      action = `ladder:${near.id}:${near.dir}`;
+      const movement = IS_TOUCH ? (near.dir > 0 ? 'Stick forward' : 'Stick back') : (near.dir > 0 ? 'W' : 'S');
+      text = near.dir > 0 ? `${movement} · Climb ${near.name} · [E] Unclip` : `${movement} · Descend · [E] Unclip`;
+      action = 'unclip';
     }
   } else if (near.kind === 'field-station') {
     const actions = {
       coffee: 'Use coffee machine', harness: 'Check and equip harness', 'first-aid': 'Use first aid',
+      earmuffs: field.earmuffs ? 'Remove earmuffs' : 'Equip earmuffs',
       'heater-platform': workHold ? 'Heater work stopped by HSE' : 'Inspect heater platform',
       'sample-bench': selectedSample != null || sampleRequest ? 'Review spot sample' : 'Take spot sample',
     };
-    text = `[E] ${actions[near.id]}`;
-    action = `station:${near.id}`;
+    text = near.id.startsWith('chair-') ? '[E] Sit down' : near.id === 'clinic-bed' ? 'Treatment bed · CL-101' : `[E] ${actions[near.id]}`;
+    action = near.id === 'clinic-bed' ? '' : `station:${near.id}`;
   } else if (near.id === 'CR-101' || near.id === 'DCS-01') {
     text = near.inside ? 'Inside CR-101 · [E] Open DCS-01' : 'CR-101 door · [E] Open DCS';
     action = 'dcs:index';
@@ -941,6 +1066,9 @@ function updateProximityPrompt() {
       text = `${near.inside ? 'Inside MCC-101' : 'MCC-101 door'} · all breakers normal · [E] Inspect`;
       action = 'inspect:MCC-101';
     }
+  } else if (near.id === 'CL-101') {
+    text = near.inside ? 'CL-101 · Treatment bed at the east side' : '[E] Walk to clinic';
+    action = near.inside ? '' : 'walk-clinic';
   } else if (near.id === 'LAB-101') {
     text = near.inside ? 'Spot sampling · Analyzer bench at the east wall' : '[E] Walk to lab';
     action = near.inside ? '' : 'walk-lab';
@@ -974,9 +1102,7 @@ function updateProximityPrompt() {
     action = `inspect:${near.id}`;
     void meta;
   }
-  proximityHint.textContent = text;
-  proximityHint.dataset.action = action;
-  proximityHint.classList.remove('hidden');
+  showProximity(text, action);
 }
 
 function triggerProximityAction() {
@@ -989,7 +1115,9 @@ function triggerProximityAction() {
   if (!kind) return;
   const s = S();
   const target = sceneCtrl.getNearbyEquipment()?.target;
-  if (kind === 'ladder') sceneCtrl?.startClimb(arg, Number(arg2));
+  if (kind === 'rescue') void requestRescue(arg, arg2);
+  else if (kind === 'stand') sceneCtrl.standUp();
+  else if (kind === 'unclip') sceneCtrl.clearLifeline();
   else if (kind === 'clip') {
     if (sceneCtrl.attachLifeline(arg)) {
       sceneCtrl.playInteraction('clip', target);
@@ -1001,6 +1129,7 @@ function triggerProximityAction() {
     logField('Climb blocked · Harness required');
   } else if (kind === 'station') useFieldStation(arg, target);
   else if (kind === 'walk-lab') sceneCtrl?.walkToRoom('LAB-101');
+  else if (kind === 'walk-clinic') sceneCtrl?.walkToRoom('CL-101');
   else if (kind === 'dcs') openDcsFromField(arg, arg === 'index' ? sceneCtrl.getDcsPosition() : target);
   else if (kind === 'inspect') {
     sceneCtrl.playInteraction('inspect', target);
@@ -1087,7 +1216,10 @@ function renderHud() {
   } else if (!alert && !plantAlertEl.classList.contains('field')) {
     plantAlertEl.classList.add('hidden');
   }
-  if (!inspectorToast.classList.contains('hidden') && inspLive.dataset.equip) inspLive.textContent = liveSummary(inspLive.dataset.equip);
+  if (!inspectorToast.classList.contains('hidden')) {
+    if (inspectedPipe) inspLive.textContent = pipeReading(inspectedPipe);
+    else if (inspLive.dataset.equip) inspLive.textContent = liveSummary(inspLive.dataset.equip);
+  }
   renderLineup(s);
   updateSample(s);
   updateFieldHud();
@@ -1310,11 +1442,15 @@ window.addEventListener('keydown', (e) => {
   // P pauses / resumes the plant in solo play (Space used to do this and froze the plant by accident)
   if (e.code === 'KeyP' && !e.repeat && isSolo()) cmd({ type: 'freeze', on: !S()?.frozen });
   if (e.code === 'KeyE' && !e.repeat) triggerProximityAction();
+  if (!e.repeat && !e.ctrlKey && !e.metaKey && !e.altKey) {
+    if (e.code === 'KeyC' && !rescuePending) sceneCtrl?.toggleCrouch();
+    if (e.code === 'KeyF') sceneCtrl?.punch();
+  }
   if (e.code === 'KeyV') {
     const on = sceneCtrl?.setEngineerMode(!sceneCtrl.getEngineerMode()) ?? true;
     updateCamButtons(on, on ? null : 'overview');
   }
-  const camKeys = { Digit1: 'overview', Digit2: 'pumps', Digit3: 'furnace', Digit4: 'column', Digit5: 'condenser', Digit6: 'flare', Digit7: 'controlroom', Digit8: 'utility' };
+  const camKeys = { Digit1: 'overview', Digit2: 'pumps', Digit3: 'furnace', Digit4: 'column', Digit5: 'condenser', Digit6: 'flare', Digit7: 'controlroom', Digit8: 'utility', Digit9: 'clinic' };
   if (camKeys[e.code]) document.querySelector(`[data-cam="${camKeys[e.code]}"]`)?.click();
 });
 window.addEventListener('keyup', (e) => {
@@ -1363,6 +1499,8 @@ if (IS_TOUCH) {
   $('tb-use').addEventListener('click', () => triggerProximityAction());
   $('tb-dcs').addEventListener('click', () => toggleDcs());
   $('tb-run').addEventListener('click', (e) => { runOn = !runOn; e.currentTarget.classList.toggle('active', runOn); });
+  $('tb-crouch').addEventListener('click', () => { if (!rescuePending) sceneCtrl?.toggleCrouch(); });
+  $('tb-punch').addEventListener('click', () => sceneCtrl?.punch());
   $('tb-chat').addEventListener('click', () => comms.startTyping());
   const talk = $('tb-talk');
   talk.addEventListener('pointerdown', (e) => { e.preventDefault(); talk.classList.add('active'); comms.startTalking(); });

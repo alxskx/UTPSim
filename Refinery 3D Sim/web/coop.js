@@ -34,7 +34,8 @@ export function createCoopClient({
       body: JSON.stringify(body),
     });
     if (!resp.ok) {
-      throw Object.assign(new Error(`HTTP ${resp.status}`), { status: resp.status });
+      const detail = await resp.json().catch(() => null);
+      throw Object.assign(new Error(detail?.error || `HTTP ${resp.status}`), { status: resp.status });
     }
     return resp.json();
   }
@@ -257,6 +258,16 @@ export function createCoopClient({
     return true;
   }
 
+  async function rescue(action, target) {
+    const current = session;
+    if (!current?.rtcKey) return false;
+    await postJson('/api/coop/rescue', {
+      room: current.room, playerId: current.playerId, rtcKey: current.rtcKey, action, target,
+    });
+    if (session === current) void pushNow();
+    return session === current;
+  }
+
   async function sendRtc(to, description) {
     const current = session;
     if (!current?.rtcKey) return false;
@@ -309,6 +320,7 @@ export function createCoopClient({
     sendChat,
     sendVoice,
     sendRtc,
+    rescue,
     /** Host: a fresh plant state is ready — send it now instead of waiting for the poll. */
     pushState: () => { if (session?.isHost) void pushNow(); },
     updateProfile: (p) => { if (session) { pendingProfile = p; void pushNow(); } },

@@ -136,6 +136,11 @@ export const EQUIPMENT_META = Object.freeze({
     role: 'Utility area: LP / MP / HP steam for stripping, ejectors, superheater and the stabilizer reboiler.',
     tags: ['PI-LPS', 'PI-MPS', 'PI-HPS'], dcsPage: 'utilities', alarmTags: ['PI-LPS', 'PI-MPS', 'PI-HPS'],
   },
+  'CL-101': {
+    id: 'CL-101', name: 'Administration Clinic (CL-101)',
+    role: 'Carry a downed teammate to the treatment bed. Waiting chairs are available by the west wall.',
+    tags: [], alarmTags: [],
+  },
   'CR-101': {
     id: 'CR-101', name: 'Control Room (CR-101)',
     role: 'Blast-resistant control room with the CDU Unit 11 DCS (DCS-01). Press Q anywhere to open the DCS.',

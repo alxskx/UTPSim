@@ -3,7 +3,7 @@ import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { buildPlant } from './plant.js';
 import { buildEngineerAvatar, animateAvatar, interactionDuration } from './avatar.js';
-import { createFieldState, heaterTransferTemperature, updateFieldState } from './fieldwork.js';
+import { createFieldState, updateFieldState } from './fieldwork.js';
 
 export const CAMERA_PRESETS = Object.freeze({
   overview:    { pos: [62, 52, 74], target: [0, 4, -4], label: 'Overview' },
@@ -13,6 +13,7 @@ export const CAMERA_PRESETS = Object.freeze({
   column:      { pos: [27, 19, 17], target: [12, 13, -2], label: 'Tower C-101' },
   condenser:   { pos: [34, 15, 11], target: [21.8, 7, -3.2], label: 'Condenser E-102' },
   flare:       { pos: [-22, 26, -8], target: [-48, 33, -38], label: 'Flare FL-901' },
+  clinic: { pos: [-5.5, 8, 16.5], target: [-12.5, 2, 27.0], label: 'Administration Clinic' },
   controlroom: { pos: [15, 7, 15], target: [22, 2, 25], label: 'Control Room' },
   utility:     { pos: [34, 20, 10], target: [50, 4, -16], label: 'Utilities' },
 });
@@ -86,7 +87,7 @@ function tagEquipment(group, equipId) {
 
 export function createRefineryScene(
   container,
-  { onSelectEquipment, onOpenComputer, onEngineerModeChange, onMouseLookChange, onBurn,
+  { onSelectEquipment, onOpenComputer, onEngineerModeChange, onMouseLookChange, onBurn, onSelectPipe,
     isWorkStopped = () => false, reducedMotion = () => false, mobile = false } = {}
 ) {
   const renderer = new THREE.WebGLRenderer({ antialias: !mobile, powerPreference: 'high-performance' });
@@ -205,16 +206,14 @@ export function createRefineryScene(
   const darkSteelMat = new THREE.MeshStandardMaterial({ color: '#374151', metalness: 0.52, roughness: 0.5 });
 
   // Local Field Engineer (OP-01)
-  let localAvatar = buildEngineerAvatar({ ringHex: '#0284c7', role: 'field' });
+  let localAvatar = buildEngineerAvatar({ role: 'field' });
   const engineerGroup = localAvatar.group;
-  let engRingMat = localAvatar.ringMat;
   function setLocalLook(role, look) {
-    const next = buildEngineerAvatar({ ringHex: '#0284c7', role, look });
+    const next = buildEngineerAvatar({ role, look });
     if (next.lookKey === localAvatar.lookKey) return;
     for (const ch of [...engineerGroup.children]) engineerGroup.remove(ch);
     for (const ch of [...next.group.children]) engineerGroup.add(ch);
     localAvatar = { ...next, group: engineerGroup };
-    engRingMat = localAvatar.ringMat;
     tagEquipment(engineerGroup, 'OP-01');
   }
   let localTalking = false;
@@ -243,7 +242,7 @@ export function createRefineryScene(
         entry = null;
       }
       if (!entry) {
-        const av = buildEngineerAvatar({ ringHex: p.color || '#fb923c', role: p.roleKey || 'field', look: p.look });
+        const av = buildEngineerAvatar({ role: p.roleKey || 'field', look: p.look });
         const pose = p.pose || { x: 7.5, z: 10.5, rotY: 3.14, moving: false };
         av.group.position.set(pose.x, 0, pose.z);
         av.group.rotation.y = pose.rotY || 0;
@@ -278,6 +277,13 @@ export function createRefineryScene(
         entry.targetPos.set(nx, Number(p.pose.y || 0), nz);
         entry.climbing = Boolean(p.pose.climbing);
         entry.hasHarness = p.pose.harness;
+        entry.hasEarmuffs = p.pose.earmuffs === true;
+        entry.downed = Boolean(p.downed);
+        entry.carried = Boolean(p.carrier);
+        entry.carrying = Boolean(p.carry);
+        entry.crouched = p.pose.crouched === true;
+        entry.seat = p.pose.seat ?? null;
+        entry.room = p.pose.activeRoom ?? null;
         const action = p.pose.interaction;
         const duration = interactionDuration(action?.name);
         entry.interaction = duration && Number.isFinite(action.progress) && action.progress >= 0 && action.progress < 1
@@ -461,15 +467,16 @@ export function createRefineryScene(
 
 
   const BODY_H = 1.75;
+  const CROUCH_H = 1.4;
   const STEP = 0.55;
-  /** Push `pos` out of every solid that overlaps the body height band [y, y + BODY_H]. */
-  function resolveCollisions(pos, y = 0) {
+  /** Push `pos` out of every solid that overlaps the player's current height. */
+  function resolveCollisions(pos, y = 0, bodyHeight = BODY_H) {
     const r = 0.35;
     pos.x = THREE.MathUtils.clamp(pos.x, NB.minX + 0.5, NB.maxX - 0.5);
     pos.z = THREE.MathUtils.clamp(pos.z, NB.minZ + 0.5, NB.maxZ - 0.5);
     const feet = y + 0.2;   // small objects under the feet can be stepped over
     for (const box of colliders) {
-      if ((box.maxY ?? Infinity) <= feet || (box.minY ?? 0) >= y + BODY_H) continue;
+      if ((box.maxY ?? Infinity) <= feet || (box.minY ?? 0) >= y + bodyHeight) continue;
       if (pos.x < box.minX - r || pos.x > box.maxX + r || pos.z < box.minZ - r || pos.z > box.maxZ + r) continue;
       if (box.r != null) {
         const dx = pos.x - box.cx;
@@ -562,26 +569,136 @@ export function createRefineryScene(
   /** Move horizontally with collisions and stairs; returns false if the move was blocked. */
   function stepMove(obj, dx, dz) {
     const p = obj.position;
-    const next = new THREE.Vector3(p.x + dx, 0, p.z + dz);
-    resolveCollisions(next, p.y);
-    const h = standHeight(next.x, next.z, p.y);
-    if (h == null) return false;
-    p.x = next.x;
-    p.z = next.z;
-    p.y += (h - p.y) * 0.6;
-    if (Math.abs(h - p.y) < 0.01) p.y = h;
+    const steps = Math.max(1, Math.ceil(Math.hypot(dx, dz) / 0.16));
+    const next = new THREE.Vector3();
+    for (let i = 0; i < steps; i++) {
+      next.set(p.x + dx / steps, p.y, p.z + dz / steps);
+      resolveCollisions(next, p.y, crouched ? CROUCH_H : BODY_H);
+      const height = standHeight(next.x, next.z, p.y);
+      if (height == null) return i > 0;
+      p.set(next.x, height, next.z);
+    }
     return true;
   }
 
-  // ---- Ladders: [E] climb up / down ----
-  let climb = null;   // { ld, dir: 1 | -1 }
+  // Ladders use movement after the player explicitly clips in.
+  let climb = null;
   let field = createFieldState();
   let previousClimb = null;
   let interaction = null;
+  let ladderIntent = 0;
+  let seat = null;
+  let crouched = false;
+  let localCrewId = null;
+  let rescue = { carry: null, carrier: null, recovery: 0 };
+
+  function stopWalking() {
+    moveTarget = null;
+    moveQueue = [];
+    waypointRing.visible = false;
+  }
+
+  function collapse() {
+    stopWalking();
+    keysDown.clear();
+    stick.x = 0;
+    stick.y = 0;
+    seat = null;
+    crouched = false;
+    field.attached = null;
+    interaction = null;
+    if (climb) {
+      // Finish the fall-arrest event at the last landing so a teammate can reach the player.
+      const { from } = climb;
+      engineerGroup.position.set(from.x, from.y, from.z);
+      climb = null;
+    }
+  }
+
+  function syncRescue(player) {
+    const id = player?.playerId ?? null;
+    if (localCrewId !== id) {
+      localCrewId = id;
+      rescue = { carry: null, carrier: null, recovery: 0 };
+    }
+    if (!player || player.recovery < rescue.recovery) return;
+    const recovered = player.recovery > rescue.recovery;
+    rescue = { carry: player.carry, carrier: player.carrier, recovery: player.recovery };
+    if (recovered) {
+      field.health = player.pose.health;
+      field.stamina = 100;
+      field.heat = 0;
+      field.lastBurn = -Infinity;
+      seat = null;
+      crouched = false;
+      climb = null;
+      stopWalking();
+    } else if (player.downed) {
+      field.health = 0;
+      collapse();
+    }
+    if (recovered || player.downed) {
+      const { x, y = 0, z, rotY = 0 } = player.pose;
+      engineerGroup.position.set(x, y, z);
+      engineerGroup.rotation.y = rotY;
+    }
+    if (seat && [...remoteAvatars.values()].some((p) => p.playerId < id && p.seat === seat.id)) standUp();
+  }
+
+  function nearbyPatient() {
+    const here = engineerGroup.position;
+    let best = null;
+    let distance = 1.75;
+    for (const person of remoteAvatars.values()) {
+      if (!person.downed || person.carried || person.room !== (activeRoom?.id ?? null) ||
+          Math.abs(person.targetPos.y - here.y) > 0.6) continue;
+      const d = Math.hypot(person.targetPos.x - here.x, person.targetPos.z - here.z);
+      if (d > distance) continue;
+      best = person;
+      distance = d;
+    }
+    return best;
+  }
+
+  function sitAt(station) {
+    if (field.health <= 0 || rescue.carry || climb || seat) return false;
+    if ([...remoteAvatars.values()].some((person) => person.seat === station.id)) return false;
+    if (crouched && !toggleCrouch()) return false;
+    seat = { id: station.id, approach: engineerGroup.position.clone() };
+    stopWalking();
+    interaction = null;
+    engineerGroup.position.set(station.x, station.y, station.z);
+    engineerGroup.rotation.y = station.yaw;
+    return true;
+  }
+
+  function standUp() {
+    if (!seat || field.health <= 0) return false;
+    engineerGroup.position.copy(seat.approach);
+    seat = null;
+    return true;
+  }
+
+  function toggleCrouch() {
+    if (!engineerMode || !movementEnabled || field.health <= 0 || climb || seat || rescue.carry) return false;
+    if (crouched) {
+      const position = engineerGroup.position;
+      const cleared = position.clone();
+      resolveCollisions(cleared, position.y);
+      if (cleared.distanceToSquared(position) > 0.0001) return false;
+    }
+    crouched = !crouched;
+    return true;
+  }
+
+  function punch() {
+    if (!movementEnabled || rescue.carry || interaction) return false;
+    return playInteraction('punch');
+  }
 
   function playInteraction(name, target = null, complete = null) {
     const duration = interactionDuration(name);
-    if (!duration || !engineerMode || climb) return false;
+    if (!duration || !engineerMode || climb || seat || field.health <= 0) return false;
     const position = engineerGroup.position;
     const facing = target && Math.hypot(target.x - position.x, target.z - position.z) > 0.12
       ? Math.atan2(target.x - position.x, target.z - position.z) : null;
@@ -602,13 +719,14 @@ export function createRefineryScene(
 
   function startClimb(id, dir) {
     const ld = ladders.find((l) => l.id === id);
-    const nearby = getNearbyEquipment();
-    if (!ld || climb || nearby?.id !== id || nearby.dir !== dir) return false;
-    if (dir > 0 && (field.health <= 0 || (ld.name.startsWith('H-1101') && isWorkStopped()))) return false;
+    const nearby = getNearbyEquipment(dir);
+    if (!ld || climb || seat || field.health <= 0 || nearby?.id !== id || nearby.dir !== dir) return false;
+    if (dir > 0 && ld.name.startsWith('H-1101') && isWorkStopped()) return false;
     if (ld.requiresHarness && (!field.harness || field.attached !== id)) return false;
+    if (crouched && !toggleCrouch()) return false;
     previousClimb = null;
     interaction = null;
-    climb = { ld, dir };
+    climb = { ld, dir, from: { ...(dir > 0 ? ld.bottom : ld.top), y: dir > 0 ? ld.y0 : ld.y1 } };
     moveTarget = null;
     moveQueue = [];
     waypointRing.visible = false;
@@ -616,15 +734,17 @@ export function createRefineryScene(
     engineerGroup.rotation.y = ld.yaw;
     return true;
   }
-  function updateClimb(dt) {
+  function updateClimb(dt, direction) {
     const { ld } = climb;
-    if (climb.dir > 0 && ld.name.startsWith('H-1101') && isWorkStopped()) climb.dir = -1;
+    if (ld.name.startsWith('H-1101') && isWorkStopped()) direction = -1;
+    if (!direction) return false;
+    climb.dir = direction;
     const { dir } = climb;
     const p = engineerGroup.position;
     p.x = ld.x;
     p.z = ld.z;
     engineerGroup.rotation.y = ld.yaw;
-    p.y += dir * 1.5 * dt;
+    p.y += dir * (rescue.carry ? 0.9 : 1.5) * dt;
     if ((dir > 0 && p.y >= ld.y1) || (dir < 0 && p.y <= ld.y0)) {
       const landing = dir > 0 ? ld.top : ld.bottom;
       p.set(landing.x, dir > 0 ? ld.y1 : ld.y0, landing.z);
@@ -632,6 +752,7 @@ export function createRefineryScene(
       field.attached = null;
       climb = null;
     }
+    return true;
   }
 
   // Continuous 24-hour Earth sky/lighting cycle
@@ -698,7 +819,6 @@ export function createRefineryScene(
   const selectBox = new THREE.BoxHelper(equipGroups['T-1101'], 0x38bdf8);
   selectBox.visible = false;
   scene.add(selectBox);
-  let selectedId = null;
 
   // Engineer & Camera Control State (Engineer Mode active by default)
   let engineerMode = true;
@@ -721,7 +841,8 @@ export function createRefineryScene(
   let lastMouse = { x: 0, y: 0 };
 
   function snapCameraToEngineer() {
-    const lookAt = new THREE.Vector3(engineerGroup.position.x, 1.5, engineerGroup.position.z);
+    const lookAt = engineerGroup.position.clone();
+    lookAt.y += crouched ? 1.1 : 1.45;
     const offset = new THREE.Vector3(
       Math.sin(engYaw) * Math.cos(engPitch) * engDist,
       Math.sin(engPitch) * engDist,
@@ -779,18 +900,19 @@ export function createRefineryScene(
   }
 
   function walkTo(target) {
-    if (climb) return;
+    if (climb || field.health <= 0 || seat) return;
     const pt = new THREE.Vector3(target.x, 0, target.z);
     if (engineerGroup.position.y > 0.4) {   // on a platform: walk straight (stairs / edges handled by stepMove)
       setPath([pt]);
       return;
     }
-    resolveCollisions(pt);
+    resolveCollisions(pt, 0, crouched ? CROUCH_H : BODY_H);
     const path = findPath(engineerGroup.position, pt);
     setPath(path && path.length ? path : [pt]);
   }
 
   function walkToRoom(roomId) {
+    if (climb || field.health <= 0 || seat) return false;
     const room = enterableRooms.find((r) => r.id === roomId);
     if (!room) return false;
     setEngineerMode(true);
@@ -802,6 +924,7 @@ export function createRefineryScene(
   function resetEngineerPosition() {
     interaction = null;
     climb = null;
+    crouched = false;
     engineerGroup.position.set(4, 0, 12);
     engineerGroup.rotation.y = Math.PI;
     moveTarget = null;
@@ -816,14 +939,14 @@ export function createRefineryScene(
   function focusEquipment(equipId) {
     const group = equipGroups[equipId];
     if (!group) return;
-    selectedId = equipId;
-    selectBox.setFromObject(group);
-    selectBox.visible = true;
-
     if (equipId === 'OP-01') {
+      selectBox.visible = false;
       setEngineerMode(true);
       return;
     }
+
+    selectBox.setFromObject(group);
+    selectBox.visible = true;
 
     if (!engineerMode) {
       const box = new THREE.Box3().setFromObject(group);
@@ -840,7 +963,7 @@ export function createRefineryScene(
     }
   }
 
-  function getNearbyEquipment() {
+  function getNearbyEquipment(direction = 0) {
     const ep = engineerGroup.position;
     if (!climb) {
       const station = plant.fieldStations.find((item) =>
@@ -857,9 +980,12 @@ export function createRefineryScene(
     // Ladders: prompt at the bottom and at the top
     for (const ld of ladders) {
       for (const [pt, y, dir] of [[ld.bottom, ld.y0, 1], [ld.top, ld.y1, -1]]) {
-        if (Math.abs(ep.y - y) > 0.6) continue;
+        if ((direction && dir !== direction) || Math.abs(ep.y - y) > 0.6) continue;
         const dist = Math.hypot(ep.x - pt.x, ep.z - pt.z);
-        if (dist <= 0.85) consider({ id: ld.id, kind: 'ladder', dir, name: ld.name, requiresHarness: ld.requiresHarness, target: ld, toY: dir > 0 ? ld.y1 : ld.y0 }, dist, dist - 30);
+        if (dist <= 0.85) {
+          const preference = dir === ladderIntent ? 0.9 : 0;
+          consider({ id: ld.id, kind: 'ladder', dir, name: ld.name, requiresHarness: ld.requiresHarness, target: ld, toY: dir > 0 ? ld.y1 : ld.y0 }, dist, dist - 30 - preference);
+        }
       }
     }
     const onGround = ep.y < 0.6;
@@ -982,7 +1108,7 @@ export function createRefineryScene(
     raycaster.setFromCamera(pointer, camera);
 
     const hits = raycaster
-      .intersectObjects(Object.values(equipGroups), true)
+      .intersectObjects([...Object.values(equipGroups), plant.pipeGroup], true)
       .filter((h) => isObjectActuallyVisible(h.object));
 
     if (hits.length > 0) {
@@ -1000,6 +1126,11 @@ export function createRefineryScene(
         if (id === 'DCS-01') {
           onOpenComputer?.(hits[0].point);
         }
+        return;
+      }
+      const pipe = plant.pipeAt(hits[0].point);
+      if (pipe) {
+        onSelectPipe?.(pipe);
         return;
       }
     }
@@ -1049,17 +1180,16 @@ export function createRefineryScene(
   let shadowAccum = 0;
   function updateVitals(view, dt, now, running = false, moving = false) {
     const { x, y, z } = engineerGroup.position;
-    const temperature = heaterTransferTemperature(view?.S?.p);
     const result = updateFieldState(field, {
       dt: Math.min(dt, 0.1), now,
-      pose: { x, y, z, climbing: Boolean(climb && movementEnabled), moving },
+      pose: { x, y, z, bodyHeight: crouched ? CROUCH_H : BODY_H, climbing: Boolean(climb && movementEnabled), moving },
       running,
       surfaces: plant.hotSurfaces,
-      // Use the process reading as the gameplay heat signal for the exposed transfer run.
-      heaterHot: temperature != null && temperature >= 90,
+      process: view?.S?.p,
     });
     if (result.burned) {
-      playInteraction('recoil');
+      if (field.health === 0) collapse();
+      else playInteraction('recoil');
       onBurn?.(result.surface.name, field.health);
     }
   }
@@ -1080,7 +1210,7 @@ export function createRefineryScene(
     // 8. Engineer WASD / waypoint movement
     let isMoving = false;
     const moveVec = new THREE.Vector3();
-    if (engineerMode && movementEnabled) {
+    if (engineerMode && movementEnabled && field.health > 0 && !seat) {
       const forward = new THREE.Vector3(-Math.sin(engYaw), 0, -Math.cos(engYaw));
       const right = new THREE.Vector3(Math.cos(engYaw), 0, -Math.sin(engYaw));
       if (keysDown.has('KeyW') || keysDown.has('ArrowUp')) moveVec.add(forward);
@@ -1092,13 +1222,27 @@ export function createRefineryScene(
       }
     }
 
-    const running = !field.exhausted && field.health > 0 &&
+    if (field.health <= 0) collapse();
+    const ascent = keysDown.has('KeyW') || keysDown.has('ArrowUp') || stick.y < -0.25;
+    const descent = keysDown.has('KeyS') || keysDown.has('ArrowDown') || stick.y > 0.25;
+    const direction = Number(ascent) - Number(descent);
+    if (!climb && engineerMode && movementEnabled && field.health > 0 && !seat) {
+      if (direction && moveVec.lengthSq() > 0.001) {
+        ladderIntent = direction;
+        if (field.attached) {
+          const near = getNearbyEquipment(direction);
+          if (near?.id === field.attached) startClimb(near.id, direction);
+        }
+      }
+    }
+
+    const running = !crouched && !rescue.carry && !field.exhausted && field.health > 0 &&
       (keysDown.has('ShiftLeft') || keysDown.has('ShiftRight') || stick.run);
     const stickMag = Math.min(1, Math.hypot(stick.x, stick.y));
-    const speed = (running ? 6.5 : field.health > 0 ? 3.3 : 1.8) * (stickMag > 0.05 && keysDown.size === 0 ? Math.max(0.35, stickMag) : 1);
+    const walkSpeed = crouched || rescue.carry ? 1.65 : 3.3;
+    const speed = (running ? 6.5 : walkSpeed) * (stickMag > 0.05 && keysDown.size === 0 ? Math.max(0.35, stickMag) : 1);
     if (climb) {
-      isMoving = true;
-      if (movementEnabled) updateClimb(dtReal);
+      isMoving = movementEnabled && updateClimb(dtReal, direction);
     } else if (moveVec.lengthSq() > 0.001) {
       isMoving = true;
       moveVec.normalize();
@@ -1108,7 +1252,7 @@ export function createRefineryScene(
       while (diff > Math.PI) diff -= Math.PI * 2;
       while (diff < -Math.PI) diff += Math.PI * 2;
       engineerGroup.rotation.y += diff * Math.min(1, dtReal * 12);
-    } else if (moveTarget && engineerMode && movementEnabled) {
+    } else if (moveTarget && engineerMode && movementEnabled && field.health > 0 && !seat) {
       const toTarget = new THREE.Vector3(
         moveTarget.x - engineerGroup.position.x,
         0,
@@ -1118,7 +1262,7 @@ export function createRefineryScene(
       if (dist > 0.3) {
         isMoving = true;
         toTarget.normalize();
-        const stepLen = Math.min(dist, (field.health > 0 ? 3.3 : 1.8) * dtReal);
+        const stepLen = Math.min(dist, walkSpeed * dtReal);
         if (!stepMove(engineerGroup, toTarget.x * stepLen, toTarget.z * stepLen)) { moveTarget = null; moveQueue = []; waypointRing.visible = false; }
         const targetYaw = Math.atan2(toTarget.x, toTarget.z);
         let diff = targetYaw - engineerGroup.rotation.y;
@@ -1133,7 +1277,7 @@ export function createRefineryScene(
 
     lastMoving = isMoving;
     const fieldNow = performance.now() / 1000;
-    if (isMoving && interaction && interaction.name !== 'recoil') interaction = null;
+    if (isMoving && interaction && interaction.name !== 'recoil' && interaction.name !== 'punch') interaction = null;
     updateVitals(view, dtReal, fieldNow, running && moveVec.lengthSq() > 0.001, isMoving);
     const frame = interactionFrame(fieldNow);
     if (frame && interaction.facing != null && !isMoving) {
@@ -1145,12 +1289,13 @@ export function createRefineryScene(
       complete?.();
     }
     localAvatar.harness.visible = field.harness;
+    localAvatar.earmuffs.visible = field.earmuffs;
     animateAvatar(localAvatar, {
       moving: isMoving, running: isMoving && !climb && speed > 6, talking: localTalking,
-      climbing: Boolean(climb), interaction: frame, dt: dtReal,
+      climbing: Boolean(climb), crouched, interaction: frame, dt: dtReal,
+      downed: field.health <= 0, carried: Boolean(rescue.carrier), carrying: Boolean(rescue.carry), seated: Boolean(seat),
     });
-    const nearLadder = field.attached && !climb ? getNearbyEquipment() : null;
-    if (field.attached && !climb && nearLadder?.id !== field.attached) field.attached = null;
+    if (field.attached && !climb && ![1, -1].some((dir) => getNearbyEquipment(dir)?.id === field.attached)) field.attached = null;
 
     // Update remote Co-op teammates' smooth movement & walk cycles
     const nowSec = performance.now() / 1000;
@@ -1164,11 +1309,14 @@ export function createRefineryScene(
       while (diff < -Math.PI) diff += Math.PI * 2;
       r.group.rotation.y += diff * Math.min(1, dtReal * 10);
       r.harness.visible = Boolean(r.hasHarness);
+      r.earmuffs.visible = r.hasEarmuffs === true;
       const remoteRunning = r.group.position.distanceTo(r.targetPos) > 1.2;
       const progress = r.interaction ? (nowSec - r.interaction.start) / r.interaction.duration : 1;
       animateAvatar(r, {
-        moving: r.moving, running: remoteRunning && !r.climbing, talking: Boolean(r.talking), climbing: Boolean(r.climbing),
+        moving: r.moving, running: remoteRunning && !r.climbing && !r.crouched, talking: Boolean(r.talking),
+        climbing: Boolean(r.climbing), crouched: r.crouched,
         interaction: progress < 1 ? { name: r.interaction.name, progress } : null, dt: dtReal,
+        downed: r.downed, carried: r.carried, carrying: r.carrying, seated: Boolean(r.seat),
       });
     }
 
@@ -1185,7 +1333,6 @@ export function createRefineryScene(
       if (inside) activeRoom = room;
     }
 
-    engRingMat.opacity = engineerMode ? 0.65 + 0.25 * Math.sin(elapsed * 4) : 0.3;
     labelAnchors['OP-01'].set(ep.x, ep.y + 2.35, ep.z);
     if (waypointRing.visible) {
       const pulse = 0.85 + 0.2 * Math.sin(elapsed * 7);
@@ -1196,7 +1343,7 @@ export function createRefineryScene(
     if (engineerMode) {
       const activeDist = activeRoom ? Math.min(engDist, 7.2) : engDist;
       const activePitch = activeRoom ? Math.max(engPitch, 0.52) : engPitch;
-      const lookAt = new THREE.Vector3(ep.x, ep.y + 1.45, ep.z);
+      const lookAt = new THREE.Vector3(ep.x, ep.y + (crouched ? 1.1 : 1.45), ep.z);
       const offset = new THREE.Vector3(
         Math.sin(engYaw) * Math.cos(activePitch) * activeDist,
         Math.sin(activePitch) * activeDist,
@@ -1217,10 +1364,6 @@ export function createRefineryScene(
       if (cameraAnim.progress >= 1) cameraAnim = null;
     } else {
       controls.update();
-    }
-
-    if (selectedId === 'OP-01') {
-      selectBox.update();
     }
 
     // Keep the sun's shadow frustum centred on what the player is looking at
@@ -1316,7 +1459,7 @@ export function createRefineryScene(
     interactWithBreaker: (id) => activeRoom?.id === 'MCC-101' ? plant.pressBreaker(id) : null,
     getFieldState: () => field,
     getLastClimb: () => previousClimb,
-    resetFieldState: () => { field = createFieldState(); previousClimb = null; climb = null; interaction = null; },
+    resetFieldState: () => { field = createFieldState(); previousClimb = null; climb = null; interaction = null; seat = null; crouched = false; },
     attachLifeline: (id) => {
       const near = getNearbyEquipment();
       if (!field.harness || near?.kind !== 'ladder' || near.id !== id || (near.dir > 0 && near.name.startsWith('H-1101') && isWorkStopped())) return false;
@@ -1342,7 +1485,10 @@ export function createRefineryScene(
       moving: lastMoving,
       y: Number(engineerGroup.position.y.toFixed(2)),
       climbing: !!climb,
+      crouched,
       talking: localTalking,
+      seat: seat?.id ?? null,
+      recovery: rescue.recovery,
       interaction: interactionFrame(performance.now() / 1000),
       activeRoom: activeRoom?.id || null,
     }),
@@ -1354,6 +1500,16 @@ export function createRefineryScene(
     startClimb,
     _nav: { plant, scene, camera, controls, findPath, navFree, navCell, standHeight, colliders, walkStraight: (x, z) => setPath([new THREE.Vector3(x, 0, z)]) },
     getEngineerHeight: () => engineerGroup.position.y,
+    syncRescue,
+    getRescue: () => rescue,
+    nearbyPatient,
+    sitAt,
+    standUp,
+    toggleCrouch,
+    punch,
+    isCrouched: () => crouched,
+    getSeat: () => seat,
+    clearLifeline: () => { if (!climb) field.attached = null; },
     setMoveInput: (x, y, run = false) => {
       stick.x = x; stick.y = y; stick.run = run;
       if (Math.abs(x) + Math.abs(y) > 0.05) {
