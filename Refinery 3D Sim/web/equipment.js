@@ -48,6 +48,16 @@ export const EQUIPMENT_META = Object.freeze({
     role: '48-tray atmospheric column with pumparounds and side strippers: naphtha, kerosene, LGO, HGO and atmospheric residue.',
     tags: ['TIC-076', 'LIC-007', 'PI-TOP'], dcsPage: 'fract', alarmTags: ['TIC-076', 'LIC-007', 'PI-TOP', 'FI-OF', 'P-1102', 'P-1106', 'PSV-161'],
   },
+  'T-1102': {
+    id: 'T-1102', name: 'Side Strippers (T-1102 / T-1103 / T-1104)',
+    role: 'Stacked side-stripper column: kerosene T-1102 (top, reboiled by E-1110), LGO T-1103 (middle) and HGO T-1104 (bottom, steam stripped). Draws from T-1101 trays 15 / 26 / 38, vapour returns above each draw.',
+    tags: ['LIC-011', 'LIC-013', 'LIC-016', 'FIC-052', 'FIC-053'], dcsPage: 'fract', alarmTags: ['LIC-011', 'LIC-013', 'LIC-016'],
+  },
+  'P-1102': {
+    id: 'P-1102', name: 'Pump Alley (under the pipe rack)',
+    role: 'Duty/standby pumps: P-1102 top PA, P-1103 kero PA, P-1104 LGO PA, P-1105 HGO PA, P-1106 residue, P-1107 kero product, P-1112 LGO, P-1113 HGO product, P-1122 tempered water. Duty pumps spin when running in the DCS.',
+    tags: ['P-1102', 'P-1106', 'UIC-029', 'UIC-032'], dcsPage: 'fract', alarmTags: ['P-1102', 'P-1106', 'UIC-032'],
+  },
   'E-1111': {
     id: 'E-1111', name: 'Overhead Air Condenser (E-1111)',
     role: 'Fin-fan condenser on the T-1101 overhead. Loss of fans sends off gas to flare through PIC-064.',

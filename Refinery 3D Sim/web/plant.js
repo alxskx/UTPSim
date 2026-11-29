@@ -1712,6 +1712,61 @@ export function buildPlant(scene) {
   controlValve(pipeGroup, [CX, 10.0, -5.6], V(0, -1, 0), V(0, 0, -1), 0.2, 'PV-064C');
 
   // =========================================================================
+  // 300 SIDE STRIPPERS: stacked column T-1102 (kero, top) / T-1103 (LGO) / T-1104 (HGO)
+  // =========================================================================
+  const strGroup = new THREE.Group();
+  const SXs = 13.6, SZs = -7.6, SR = 0.72;
+  cyl(strGroup, 1.0, 0.4, M.concrete, SXs, 0.2, SZs, 'y', 8);
+  cyl(strGroup, SR + 0.03, 2.4, M.struct, SXs, 1.6, SZs, 'y', 20);
+  cyl(strGroup, SR, 17.2, M.cladding, SXs, 2.8 + 8.6, SZs, 'y', 24);
+  const sTop = sphere(strGroup, SR, M.cladding, SXs, 20.0, SZs, 20);
+  sTop.scale.y = 0.5;
+  for (let y = 3.4; y < 19.8; y += 1.0) cyl(strGroup, SR + 0.012, 0.04, M.steel, SXs, y, SZs, 'y', 24);
+  // section heads (stacked strippers are separated by internal heads → visible flange belts)
+  for (const y of [8.3, 14.0]) cyl(strGroup, SR + 0.07, 0.16, M.flange, SXs, y, SZs, 'y', 24);
+  const sTag = (txt, y) => tagPlate(strGroup, txt, SXs, y, SZs + SR + 0.02, 0, 1.3, 0.24);
+  sTag('T-1102 KERO', 16.8);
+  sTag('T-1103 LGO', 11.2);
+  sTag('T-1104 HGO', 5.6);
+  platformArc(strGroup, SXs, SZs, 8.0, SR + 0.05, SR + 1.0, -Math.PI * 0.6, Math.PI * 1.4);
+  addRingFloor(SXs, SZs, SR + 0.05, SR + 1.0, -Math.PI * 0.6, Math.PI * 1.4, 8.0);
+  platformArc(strGroup, SXs, SZs, 14.5, SR + 0.05, SR + 1.0, -Math.PI * 0.6, Math.PI * 1.4);
+  addRingFloor(SXs, SZs, SR + 0.05, SR + 1.0, -Math.PI * 0.6, Math.PI * 1.4, 14.5);
+  ladder(strGroup, SXs, SZs + SR + 0.45, 0, 14.5, 0, true);
+  addLadder(SXs, SZs + SR + 0.45, 0, 0, 8.0, [SXs, SZs + SR + 1.25], [SXs + 0.95, SZs + 0.9], 'T-1102/3/4 platform 8 m');
+  addLadder(SXs, SZs + SR + 0.45, 0, 8.0, 14.5, [SXs - 0.3, SZs + 1.3], [SXs + 0.95, SZs + 0.9], 'T-1102 platform 14.5 m');
+  addCircle(SXs, SZs, SR + 0.05, 0, 20.4);
+  // side draws from T-1101 and vapour returns
+  const colNoz = (y, dz) => [CX + 1.0, y, CZ - 1.62 + dz];
+  for (const [yDraw, yIn, lbl] of [[19.4, 18.8, 'KERO DRAW'], [14.0, 13.4, 'LGO DRAW'], [8.6, 8.0, 'HGO DRAW']]) {
+    pipe([colNoz(yDraw, 0), [12.3, yDraw, -5.3], [12.3, yIn, -5.3], [SXs - 0.55, yIn, SZs + 0.5]], 0.09, { label: lbl, style: 'hc', maxLabels: 1, flanges: false });
+    pipe([[SXs - 0.62, yIn + 2.6, SZs + 0.38], [12.0, yIn + 2.6, -5.0], colNoz(yDraw + 1.2, 0.2)], 0.11, { flanges: false });
+  }
+  finishEquip(strGroup, 'T-1102', V(SXs, 22.0, SZs));
+  proximity.push({ id: 'T-1102', pos: V(SXs, 0, SZs + 2.0), radius: 2.4 });
+
+  // =========================================================================
+  // PUMP ALLEY under the main pipe rack (duty A runs with the CDU motor, B is standby)
+  // =========================================================================
+  const alley = new THREE.Group();
+  const alleyPumps = [
+    [-11, 'P-1106', 'P1106'], [-5, 'P-1105', 'P1105'], [1, 'P-1104', 'P1104'], [7, 'P-1103', 'P1103'],
+    [13, 'P-1102', 'P1102'], [19, 'P-1107', 'P1107'], [25, 'P-1112', 'P1112'], [31, 'P-1113', 'P1113'],
+  ];
+  for (const [bx, tag, key] of alleyPumps) {
+    for (const [dx, unit, eqKey] of [[-1.3, 'A', key], [1.3, 'B', '__standby']]) {
+      const px = bx + dx;
+      const pm = procPump(alley, { x: px, z: -14.0, rotY: Math.PI / 2, s: 0.55, tag: `${tag}${unit}`, eqKey });
+      pipe([[px, pm.discharge.y, pm.discharge.z], [px, 5.25, pm.discharge.z]], 0.07, { flanges: false, noSupports: true });
+      pipe([[px, pm.suction.y, pm.suction.z], [px, pm.suction.y, -15.75]], 0.08, { flanges: false, noSupports: true, noCollide: true });
+    }
+    tagPlate(alley, tag, bx, 0.95, -11.95, 0, 0.9, 0.24);
+  }
+  procPump(alley, { x: 37.0, z: -14.0, rotY: Math.PI / 2, s: 0.5, tag: 'P-1122', eqKey: 'P1122' });
+  finishEquip(alley, 'P-1102', V(9, 3.2, -14));
+  proximity.push({ id: 'P-1102', pos: V(9, 0, -11.2), radius: 3.0 });
+
+  // =========================================================================
   // E-103 KETTLE REBOILER + E-104 RESIDUE COOLER
   // =========================================================================
   const rebGroup = new THREE.Group();

@@ -533,6 +533,8 @@ function liveSummary(id) {
     case 'P-6001': return `P-6001 ${s.eq.P6001 ? 'RUNNING' : 'STOPPED'} · desalter PIC-011 ${fmt(p.Pd, 2)} kg/cm²g · charge FIC-069 ${fmt(p.F, 0)} t/h`;
     case 'D-1101': return `Desalter PIC-011 ${fmt(p.Pd, 2)} kg/cm²g · ${fmt(p.Tdes, 0)} °C · D-01 ${fmt(p.L1, 0)} % · D-02 ${fmt(p.L2, 0)} % · salt ${fmt(p.salt, 2)} ppm · TR ${s.eq.XFMR ? 'ON' : 'OFF'}`;
     case 'P-1101': return `P-1101 ${s.eq.P1101 ? 'RUNNING' : 'STOPPED'} · P-1118 ${s.eq.P1118 ? 'ON' : 'OFF'} · P-1119 ${s.eq.P1119 ? 'ON' : 'OFF'} · charge ${fmt(p.F, 0)} t/h`;
+    case 'T-1102': return `Kero T-1102 ${fmt(p.Lk, 0)} % · LGO T-1103 ${fmt(p.Ll, 0)} % · HGO T-1104 ${fmt(p.Lh, 0)} % · kero ${fmt(p.Fkero, 0)} t/h · LGO ${fmt(p.Flgo, 0)} t/h`;
+    case 'P-1102': return ['P1102', 'P1103', 'P1104', 'P1105', 'P1106', 'P1107', 'P1112', 'P1113', 'P1122'].map((k) => `${CDU.EQ[k].tag} ${s.eq[k] ? 'ON' : 'off'}`).join(' · ');
     case 'E-1101': return `Cold train out ${fmt(p.Tcold, 0)} °C · desalter ${fmt(p.Tdes, 0)} °C · hot train out ${fmt(p.Thot, 0)} °C`;
     case 'H-1101': return `COT TIC-066 ${fmt(heaterTransferTemperature(p))} °C (SP ${fmt(c('TIC-066').sp)}) · skin ${fmt(p.skinMax, 0)} °C · O₂ ${fmt(p.O2)} % · burners ${s.eq.BURN ? 'ON' : 'OFF'}`;
     case HEATER_TRANSFER: return `Stream TIC-066 ${fmt(heaterTransferTemperature(p))} °C · H-1101 outlet to T-1101 feed`;
