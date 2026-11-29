@@ -83,6 +83,16 @@ export const EQUIPMENT_META = Object.freeze({
     role: 'Tempered-water cooler for atmospheric residue to storage (TIC-111, keep < 95 °C).',
     tags: ['TIC-111', 'LIC-007'], dcsPage: 'rundown', alarmTags: ['TIC-111'],
   },
+  'E-1112': {
+    id: 'E-1112', name: 'Top Pumparound Air Cooler (E-1112)',
+    role: 'Fin-fan cooler on top of the pipe rack cooling the T-1101 top pumparound (P-1102, TIC-076). Ladder to the cooler deck at 8.6 m.',
+    tags: ['TIC-076', 'E-1112', 'P-1102'], dcsPage: 'fract', alarmTags: ['TIC-076', 'P-1102'],
+  },
+  'T-1107': {
+    id: 'T-1107', name: 'Naphtha Stabilizer (T-1107)',
+    role: '32-tray stabilizer at 7.9 kg/cm²g: HP-steam reboiler E-1121, overhead condenser E-1122, reflux drum D-1104, reflux pump P-1114 and LPG pump P-1115.',
+    tags: ['TIC-060', 'PIC-068', 'LIC-047', 'LIC-042', 'FQIC-037'], dcsPage: 'overhead', alarmTags: ['TIC-060', 'PIC-068', 'LIC-047', 'LIC-042', 'P-1114', 'PSV-237'],
+  },
   'FL-901': {
     id: 'FL-901', name: 'Flare Stack (FL-901) & KO Drum (D-901)',
     role: 'Elevated flare. Receives PSV reliefs and off gas from PIC-064 / PIC-068. Flame size follows the flare load.',

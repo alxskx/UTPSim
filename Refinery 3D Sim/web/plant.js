@@ -437,7 +437,7 @@ export function buildPlant(scene) {
     ground.add(m);
     return m;
   }
-  slab(-58, 32, -20, 9.5, '#9b9a94');           // process pad
+  slab(-58, 33.2, -20, 9.5, '#9b9a94');           // process pad
   slab(33.5, 62, -36, 3, '#8f9497');            // utility pad
   slab(-42, 50, 22, 37, '#a4a39d');             // admin pad
   slab(-56, -38, -44, -24, '#8e8c86');          // flare pad
@@ -500,7 +500,7 @@ export function buildPlant(scene) {
   walkway(-18.6, -17.0, -10.8, -4.8); // west lane (north part)
   walkway(-26.4, -16.4, 9.0, 10.5);    // desalter front aisle
   walkway(4.0, 5.6, -10.8, 10.5);     // furnace/column lane
-  walkway(29.2, 30.8, -10.8, 10.5);   // east lane
+  walkway(28.9, 30.5, 0.6, 10.5);     // east lane (south of the stabilizer)
   walkway(-28.2, -26.6, 5.5, 10.5);   // pump bay access
   walkway(39, 40.6, 3, 10.5);         // utility gate access
   // Zebra crossings over the road at each building
@@ -1237,7 +1237,7 @@ export function buildPlant(scene) {
     for (const zc of [-16, -12]) {
       box(rack, 0.3, 7.6, 0.3, M.struct, x, 3.8, zc);
       box(rack, 0.6, 0.3, 0.6, M.concrete, x, 0.15, zc);
-      addCollider(x - 0.25, x + 0.25, zc - 0.25, zc + 0.25);
+      addCollider(x - 0.25, x + 0.25, zc - 0.25, zc + 0.25, 0, 7.7);
     }
     for (const by of [5.2, 6.7]) box(rack, 0.25, 0.25, 4.3, M.struct, x, by, -14);
     box(rack, 0.25, 0.25, 4.3, M.struct, x, 7.6, -14);
@@ -1819,9 +1819,19 @@ export function buildPlant(scene) {
   // Maintenance deck at 7.5 m
   box(condGroup, ex1 - ex0 + 1.2, 0.08, 1.0, M.grating, (ex0 + ex1) / 2, 7.6, ez1 + 0.5);
   handrailBox(condGroup, ex0 - 0.6, ex1 + 0.6, ez1, ez1 + 1.0, 7.6, ['n']);
-  ladder(condGroup, ex1 + 0.9, ez1 + 0.5, 0, 7.6, Math.PI / 2, true);
+  // Level 1 floor (4.9 m) carries D-1103; stair tower on the east face; ladder L1 → fan deck (7.6 m)
+  const OH1 = 4.9;
+  box(condGroup, ex1 - ex0 + 0.3, 0.08, ez1 - ez0 + 0.3, M.grating, (ex0 + ex1) / 2, OH1, (ez0 + ez1) / 2);
+  addFloor(ex0 - 0.15, ex1 + 0.15, ez0 - 0.15, ez1 + 0.15, OH1);
+  handrailBox(condGroup, ex0 - 0.15, ex1 + 0.15, ez0 - 0.15, ez1 + 0.15, OH1, ['e']);
+  stairFlight(condGroup, ex1 + 0.4, ex1 + 1.5, -1.0, 2.8, 'z', 2.8, -1.0, 0, OH1);
+  box(condGroup, 1.6, 0.08, 1.3, M.grating, ex1 + 0.7, OH1, -1.65);
+  addFloor(ex1 - 0.1, ex1 + 1.5, -2.3, -1.0, OH1);
+  addCollider(ex1 + 1.5, ex1 + 1.6, -2.3, 2.8);                 // outer stair rail
+  addCollider(ex1 + 0.3, ex1 + 0.38, -0.9, 2.8, 0, OH1 + 1.2);  // inner stair rail
+  ladder(condGroup, 19.0, -0.8, OH1, 7.6, 0, true);
   addFloor(ex0 - 0.6, ex1 + 0.6, ez1, ez1 + 1.0, 7.6);
-  addLadder(ex1 + 0.9, ez1 + 0.5, Math.PI / 2, 0, 7.6, [ex1 + 1.75, ez1 + 0.5], [ex1 - 0.6, ez1 + 0.7], 'E-1111 maintenance deck 7.6 m');
+  addLadder(19.0, -0.8, 0, OH1, 7.6, [19.0, -1.6], [20.2, 0.0], 'E-1111 fan deck 7.6 m');
   // Plenum + fin-tube bundle + headers
   box(condGroup, ex1 - ex0, 0.8, ez1 - ez0, M.steel, (ex0 + ex1) / 2, 8.9, (ez0 + ez1) / 2);
   const finMat = new THREE.MeshStandardMaterial({ map: canvasTex(finTubeCanvas(), [6, 1]), metalness: 0.6, roughness: 0.45 });
@@ -1861,22 +1871,23 @@ export function buildPlant(scene) {
   proximity.push({ id: 'E-1111', pos: V(ex1 + 1.8, 0, -1.2), radius: 2.6 });
 
   const drumGroup = new THREE.Group();
-  hVessel(drumGroup, 21.8, 3.4, -3.2, 5.2, 1.05, 'x', M.cladding);
-  cyl(drumGroup, 0.35, 1.0, M.cladding, 22.8, 2.0, -3.2, 'y', 16);
-  const sgFrame = box(drumGroup, 0.18, 1.7, 0.12, M.frame, 19.0, 3.4, -2.0);
+  hVessel(drumGroup, 21.8, 6.05, -3.2, 5.2, 1.05, 'x', M.cladding, false);
+  for (const sx of [20.1, 23.5]) box(drumGroup, 0.4, 0.6, 1.7, M.struct, sx, 5.2, -3.2);
+  cyl(drumGroup, 0.35, 1.0, M.cladding, 22.8, 4.6, -3.2, 'y', 16);
+  const sgFrame = box(drumGroup, 0.18, 1.7, 0.12, M.frame, 19.0, 6.05, -2.0);
   void sgFrame;
   const sgFillMat = new THREE.MeshBasicMaterial({ color: '#38bdf8' });
   const sgFill = new THREE.Mesh(new THREE.BoxGeometry(0.1, 1.5, 0.1), sgFillMat);
-  sgFill.position.set(19.0, 3.4, -1.93);
+  sgFill.position.set(19.0, 6.05, -1.93);
   sgFill.userData.dynamic = true;
   drumGroup.add(sgFill);
-  tagPlate(drumGroup, 'D-1103', 21.8, 3.4, -2.12, 0, 0.8, 0.28);
+  tagPlate(drumGroup, 'D-1103', 21.8, 6.05, -2.12, 0, 0.8, 0.28);
   finishEquip(drumGroup, 'D-1103', V(21.8, 5.6, -3.2));
-  addCollider(18.4, 25.2, -4.4, -2.0);
+  addCollider(18.4, 25.2, -4.4, -2.0, OH1, 7.2);
   dyn.sgFill = sgFill;
   dyn.sgFillMat = sgFillMat;
   proximity.push({ id: 'D-1103', pos: V(21.8, 0, -0.8), radius: 2.4 });
-  pipe([[25.2, 9.3, CZ], [25.2, 5.3, CZ], [23.6, 5.3, CZ], [23.6, 4.45, CZ]], 0.18, { label: 'CONDENSED OVERHEAD', style: 'hc' });
+  pipe([[25.2, 9.3, CZ], [25.2, 7.6, CZ], [23.6, 7.6, CZ], [23.6, 7.1, CZ]], 0.18, { label: 'CONDENSED OVERHEAD', style: 'hc' });
 
   const p102Group = new THREE.Group();
   const p102 = buildPump(p102Group, { x: 23.2, z: 1.8, s: 0.7, tag: 'P-1110' });
@@ -1884,7 +1895,7 @@ export function buildPlant(scene) {
   addCollider(21.6, 24.8, 1.2, 2.4);
   dyn.p102 = { fan: p102.fan, spin: 1 };
   proximity.push({ id: 'P-1110', pos: V(23.2, 0, 3.2), radius: 2.0 });
-  pipe([[20.2, 2.35, CZ], [20.2, p102.suction.y, CZ], [20.2, p102.suction.y, 1.8], [p102.suction.x, p102.suction.y, 1.8]], 0.13, { label: 'NAPHTHA', style: 'hc', noSupports: true });
+  pipe([[20.2, 5.0, CZ], [20.2, p102.suction.y, CZ], [20.2, p102.suction.y, 1.8], [p102.suction.x, p102.suction.y, 1.8]], 0.13, { label: 'NAPHTHA', style: 'hc', noSupports: true });
   const pd = p102.discharge;
   pipe([[pd.x, pd.y, 1.8], [pd.x, 4.6, 1.8], [14.2, 4.6, 1.8], [14.2, 23.0, 1.8], [14.2, 23.0, CZ], [12.4, 23.0, CZ]], 0.13, { label: 'TOP REFLUX', style: 'hc', maxLabels: 3 });
   controlValve(pipeGroup, [18.0, 4.6, 1.8], V(-1, 0, 0), V(0, 1, 0), 0.13, 'FV-032');
@@ -1896,6 +1907,94 @@ export function buildPlant(scene) {
   pipe([[8.0, 1.3, 3.2], [6.6, 1.3, 3.2], [6.6, 6.6, 3.2], [6.6, 6.6, -13.2], [6.6, 7.0, -13.2], [55, 7.0, -13.2], [55, 7.6, -13.2], [55, 7.6, -8], [56.5, 7.6, -8], [56.5, 7.0, -8]], 0.1, { label: 'CONDENSATE RETURN', style: 'steam', maxLabels: 3, noCollide: true });
   pipe([[50, 3.9, -19.6], [44, 3.9, -19.6], [44, 3.9, -15.1], [44, 5.5, -15.1], [15.8, 5.5, -15.1], [15.8, 6.3, -15.1], [15.8, 6.3, 5.35], [15.8, 1.0, 5.35], [16.3, 1.0, 5.35]], 0.2, { label: 'COOLING WATER SUPPLY', style: 'water', maxLabels: 4 });
   pipe([[16.3, 1.5, 5.85], [15.2, 1.5, 5.85], [15.2, 6.0, 5.85], [15.2, 6.0, -14.4], [15.2, 5.5, -14.4], [41, 5.5, -14.4], [41, 5.5, -27], [41, 9.0, -27], [42.3, 9.0, -27]], 0.2, { label: 'COOLING WATER RETURN', style: 'water', maxLabels: 4 });
+
+  // =========================================================================
+  // E-1112 TOP PUMPAROUND AIR COOLER on top of the pipe rack (x 0…8)
+  // =========================================================================
+  const tpaGroup = new THREE.Group();
+  box(tpaGroup, 8.2, 0.2, 4.2, M.struct, 4, 8.45, -14);
+  const tpaFin = new THREE.MeshStandardMaterial({ map: canvasTex(finTubeCanvas(), [5, 1]), metalness: 0.6, roughness: 0.45 });
+  box(tpaGroup, 7.0, 0.6, 3.4, tpaFin, 4, 9.15, -14.1);
+  for (const hx of [0.3, 7.7]) box(tpaGroup, 0.6, 0.8, 3.4, M.cladding, hx, 9.15, -14.1);
+  const tpaFans = [];
+  for (const fxp of [2.0, 6.0]) {
+    cyl(tpaGroup, 1.35, 0.6, M.struct, fxp, 9.85, -14.1, 'y', 28, 1.35, true);
+    const rotor = new THREE.Group();
+    rotor.userData.dynamic = true;
+    rotor.position.set(fxp, 9.9, -14.1);
+    cyl(rotor, 0.2, 0.22, M.guard, 0, 0, 0, 'y', 12);
+    for (let b = 0; b < 4; b++) {
+      const bl = new THREE.Mesh(new THREE.BoxGeometry(1.15, 0.03, 0.2), M.cladding);
+      bl.position.x = 0.65;
+      bl.rotation.x = 0.25;
+      const h = new THREE.Group();
+      h.rotation.y = (b * Math.PI) / 2;
+      h.add(bl);
+      rotor.add(h);
+    }
+    tpaGroup.add(rotor);
+    tpaFans.push(rotor);
+  }
+  box(tpaGroup, 8.2, 0.08, 0.8, M.grating, 4, 8.6, -11.7);
+  handrailBox(tpaGroup, -0.1, 8.1, -12.1, -11.3, 8.6, ['n']);
+  addFloor(-0.1, 8.1, -12.1, -11.3, 8.6);
+  ladder(tpaGroup, 8.5, -11.7, 0, 8.6, Math.PI / 2, true);
+  addLadder(8.5, -11.7, Math.PI / 2, 0, 8.6, [9.35, -11.0], [7.4, -11.7], 'E-1112 cooler deck 8.6 m');
+  tagPlate(tpaGroup, 'E-1112 TOP PA AIR COOLER', 4, 8.45, -11.88, 0, 2.6, 0.32);
+  finishEquip(tpaGroup, 'E-1112', V(4, 11.3, -14));
+  dyn.tpaFans = tpaFans;
+  pipe([[12.3, 23.0, -3.9], [12.3, 23.0, -10.7], [12.3, 9.6, -10.7], [8.0, 9.6, -10.7], [8.0, 9.6, -13.0]], 0.14, { label: 'TOP PUMPAROUND', style: 'hc', maxLabels: 2 });
+
+  // =========================================================================
+  // 400 STABILIZER: T-1107 + E-1121 HP-steam reboiler, E-1122 condenser, D-1104, P-1114/P-1115
+  // =========================================================================
+  const stbGroup = new THREE.Group();
+  const TX = 31.0, TZ = -6.0, TR = 1.05;
+  cyl(stbGroup, TR + 0.4, 0.4, M.concrete, TX, 0.2, TZ, 'y', 8);
+  cyl(stbGroup, TR + 0.03, 2.6, M.struct, TX, 1.7, TZ, 'y', 24);
+  cyl(stbGroup, TR, 17.0, M.cladding, TX, 3.0 + 8.5, TZ, 'y', 28);
+  const stTop = sphere(stbGroup, TR, M.cladding, TX, 20.0, TZ, 22);
+  stTop.scale.y = 0.5;
+  for (let y = 3.6; y < 19.8; y += 1.0) cyl(stbGroup, TR + 0.012, 0.04, M.steel, TX, y, TZ, 'y', 28);
+  platformArc(stbGroup, TX, TZ, 8.0, TR + 0.05, TR + 1.0, Math.PI * 0.25, Math.PI * 1.5);
+  addRingFloor(TX, TZ, TR + 0.05, TR + 1.0, Math.PI * 0.25, Math.PI * 1.5, 8.0);
+  platformArc(stbGroup, TX, TZ, 16.0, TR + 0.05, TR + 1.0, Math.PI * 0.25, Math.PI * 1.5);
+  addRingFloor(TX, TZ, TR + 0.05, TR + 1.0, Math.PI * 0.25, Math.PI * 1.5, 16.0);
+  platformArc(stbGroup, TX, TZ, 20.6, 0, 1.4, 0, Math.PI * 2);
+  addRingFloor(TX, TZ, 0, 1.4, 0, Math.PI * 2, 20.6);
+  const LX = TX - TR - 0.45;
+  ladder(stbGroup, LX, TZ, 0, 20.6, -Math.PI / 2, true);
+  addLadder(LX, TZ, -Math.PI / 2, 0, 8.0, [LX - 0.95, TZ], [TX - 1.25, TZ - 0.9], 'T-1107 platform 8 m');
+  addLadder(LX, TZ, -Math.PI / 2, 8.0, 16.0, [TX - 1.3, TZ + 0.7], [TX - 1.25, TZ - 0.9], 'T-1107 platform 16 m');
+  addLadder(LX, TZ, -Math.PI / 2, 16.0, 20.6, [TX - 1.3, TZ + 0.7], [TX - 0.5, TZ - 0.3], 'T-1107 top 20.6 m');
+  addCircle(TX, TZ, TR + 0.05, 0, 20.4);
+  tagPlate(stbGroup, 'T-1107 STABILIZER', TX, 2.2, TZ + TR + 0.06, 0, 1.6, 0.36);
+  // E-1121 kettle reboiler (HP steam) at grade, north of the tower
+  cyl(stbGroup, 0.45, 0.8, M.cladding, 29.6, 1.3, -9.6, 'x', 20);
+  cyl(stbGroup, 0.75, 3.0, M.cladding, 31.6, 1.3, -9.6, 'x', 24);
+  const rbh = sphere(stbGroup, 0.75, M.cladding, 33.1, 1.3, -9.6, 18);
+  rbh.scale.set(0.4, 1, 1);
+  for (const sx of [30.6, 32.6]) box(stbGroup, 0.3, 0.6, 1.2, M.concrete, sx, 0.3, -9.6);
+  tagPlate(stbGroup, 'E-1121', 31.6, 2.1, -9.6, 0, 0.8, 0.24).rotation.x = -Math.PI / 2;
+  addCollider(29.1, 33.5, -10.4, -8.8, 0, 2.1);
+  pipe([[TX, 3.4, TZ - TR], [TX, 3.4, -8.3], [30.6, 3.4, -8.3], [30.6, 2.05, -8.9]], 0.12, { flanges: false });
+  // E-1122 overhead condenser on a frame + D-1104 reflux drum below
+  for (const fx of [29.2, 32.8]) for (const fz of [-3.9, -2.9]) box(stbGroup, 0.18, 4.6, 0.18, M.struct, fx, 2.3, fz);
+  shellTube(stbGroup, 29.0, 33.0, 4.9, -3.4, 0.42);
+  tagPlate(stbGroup, 'E-1122', 31.0, 5.45, -3.4, 0, 0.8, 0.24).rotation.x = -Math.PI / 2;
+  hVessel(stbGroup, 31.0, 1.6, -1.6, 3.4, 0.7, 'x', M.cladding);
+  tagPlate(stbGroup, 'D-1104', 31.0, 1.6, -0.89, 0, 0.8, 0.24);
+  for (const fx of [29.2, 32.8]) for (const fz of [-3.9, -2.9]) addCollider(fx - 0.15, fx + 0.15, fz - 0.15, fz + 0.15);
+  addCollider(28.9, 33.1, -2.35, -0.85, 0, 2.4);
+  pipe([[TX, 20.4, TZ], [TX, 21.2, TZ], [TX, 21.2, -3.4], [33.3, 21.2, -3.4], [33.3, 4.9, -3.4]], 0.14, { label: 'STABILIZER OVHD', style: 'hc', maxLabels: 2 });
+  pipe([[29.0, 4.6, -3.4], [29.0, 2.0, -3.4], [29.6, 2.0, -1.6]], 0.1, { flanges: false, noSupports: true });
+  // P-1114 reflux / P-1115 LPG pumps
+  procPump(stbGroup, { x: 32.0, z: 2.4, s: 0.5, tag: 'P-1114', eqKey: 'P1114' });
+  procPump(stbGroup, { x: 32.0, z: 4.0, s: 0.5, tag: 'P-1115', eqKey: 'P1115' });
+  pipe([[31.0, 0.9, -0.9], [31.0, 0.56, 1.2], [30.9, 0.56, 2.4]], 0.08, { flanges: false, noSupports: true, noCollide: true });
+  pipe([[31.4, 0.9, 4.0], [31.4, 5.8, 4.0], [33.0, 5.8, 4.0], [33.0, 5.8, -12.0]], 0.1, { label: 'LPG TO STORAGE', style: 'gas', maxLabels: 2 });
+  finishEquip(stbGroup, 'T-1107', V(TX, 22.5, TZ));
+  proximity.push({ id: 'T-1107', pos: V(TX - 1.6, 0, TZ + 2.2), radius: 3.0 });
 
   // =========================================================================
   // FL-101 FLARE + V-901 KNOCK-OUT DRUM
@@ -2429,6 +2528,7 @@ export function buildPlant(scene) {
     for (const f of dyn.ctFans) f.rotation.y += dt * 4.2 * cw;
     const fanSpeed = (v.fanPct / 100) * 14.0;
     for (const r of dyn.fanRotors) r.rotation.y += dt * fanSpeed;
+    if (dyn.tpaFans && v.S.eq.E1112) for (const r of dyn.tpaFans) r.rotation.y += dt * 13;
     for (const pl of dyn.plumes) {
       pl.t = (pl.t + dt * 0.08) % 1;
       pl.mesh.position.set(pl.base.x + pl.t * 3, pl.base.y + pl.t * 9, pl.base.z + Math.sin(pl.t * 6 + pl.base.x) * 0.6);
@@ -2457,7 +2557,7 @@ export function buildPlant(scene) {
     // D-1103 sight glass
     const drumFrac = THREE.MathUtils.clamp(v.drumLevel / 100, 0.03, 1.0);
     dyn.sgFill.scale.y = drumFrac;
-    dyn.sgFill.position.y = 2.65 + 0.75 * drumFrac;
+    dyn.sgFill.position.y = 5.3 + 0.75 * drumFrac;
     dyn.sgFillMat.color.set(v.drumLevel > 80 || v.drumLevel < 15 ? '#f59e0b' : '#38bdf8');
 
     // Flare FL-901 (pilot ~0.5 t/h)
