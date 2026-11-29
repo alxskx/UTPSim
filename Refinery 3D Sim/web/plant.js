@@ -497,10 +497,11 @@ export function buildPlant(scene) {
   walkway(-57, 61, 10.5, 13.5);       // main plant walkway
   walkway(-42, 50, 22, 24.2);         // admin front walkway
   walkway(-38, 30, -10.8, -9.0);      // north service walkway
-  walkway(-17.8, -16.2, -10.8, 10.5); // west lane
+  walkway(-18.6, -17.0, -10.8, -4.8); // west lane (north part)
+  walkway(-26.4, -16.4, 9.0, 10.5);    // desalter front aisle
   walkway(4.0, 5.6, -10.8, 10.5);     // furnace/column lane
   walkway(29.2, 30.8, -10.8, 10.5);   // east lane
-  walkway(-27, -25.4, 5.5, 10.5);     // pump bay access
+  walkway(-28.2, -26.6, 5.5, 10.5);   // pump bay access
   walkway(39, 40.6, 3, 10.5);         // utility gate access
   // Zebra crossings over the road at each building
   for (const zx of [-33, 21.5, 39]) {
@@ -1371,7 +1372,7 @@ export function buildPlant(scene) {
   // Common discharge header -> FCV station (block valves, FV-101, bypass) -> FT-101 -> E-101
   pipe([
     [-32.25, 3.9, 3.5], [-32.25, 3.9, -3.2], [-28.3, 3.9, -3.2], [-28.3, 1.3, -3.2],
-    [-18.6, 1.3, -3.2], [-18.6, 3.2, -3.2], [-15.0, 3.2, -3.2], [-15.0, 1.6, -3.2], [-14.55, 1.6, -3.2],
+    [-18.6, 1.3, -3.2], [-18.6, 3.2, -3.2], [-16.6, 3.2, -3.2],
   ], 0.18, { label: 'CRUDE CHARGE 16"-P-6001', style: 'hc', maxLabels: 3 });
   const fcvGroup = new THREE.Group();
   gateValve(fcvGroup, [-26.9, 1.3, -3.2], V(1, 0, 0), V(0, 1, 0), 0.18, { id: 'FVIN', tag: 'HV-092A', label: 'FV-092 upstream isolation valve', stand: [-26.9, -1.9] });
@@ -1395,20 +1396,136 @@ export function buildPlant(scene) {
   proximity.push({ id: 'FT-069', kind: 'instrument', pos: V(-20.2, 0, -1.6), radius: 1.8 });
 
   // =========================================================================
-  // E-101 PREHEAT EXCHANGER TRAIN
+  // Generic process pump: spins when its CDU motor (S.eq[eqKey]) is running
+  // =========================================================================
+  dyn.procPumps = [];
+  function procPump(parent, { x, z, rotY = 0, s = 0.6, tag, eqKey }) {
+    const pm = buildPump(parent, { x, z, rotY, s, tag });
+    const half = 2.2 * s;
+    const cr = Math.abs(Math.sin(rotY)) > 0.5;
+    addCollider(x - (cr ? 0.8 * s : half), x + (cr ? 0.8 * s : half), z - (cr ? half : 0.8 * s), z + (cr ? half : 0.8 * s), 0, 2.1 * s);
+    dyn.procPumps.push({ fan: pm.fan, eqKey, spin: 0 });
+    return pm;
+  }
+  function stairFlight(p, x0, x1, z0, z1, axis, a0, a1, y0, y1) {
+    // visual treads + walkable surface
+    const len = Math.abs(a1 - a0);
+    const n = Math.max(2, Math.round(Math.abs(y1 - y0) / 0.22));
+    for (let i = 0; i < n; i++) {
+      const t = (i + 0.5) / n;
+      const a = a0 + (a1 - a0) * t;
+      const y = y0 + (y1 - y0) * t;
+      if (axis === 'x') box(p, len / n + 0.02, 0.05, z1 - z0, M.grating, a, y, (z0 + z1) / 2);
+      else box(p, x1 - x0, 0.05, len / n + 0.02, M.grating, (x0 + x1) / 2, y, a);
+    }
+    const sides = axis === 'x' ? [[z0, z0], [z1, z1]] : [[x0, x0], [x1, x1]];
+    for (const [c] of sides) {
+      for (const hy of [0.55, 1.05]) {
+        if (axis === 'x') seg(p, [a0, y0 + hy, c], [a1, y1 + hy, c], 0.025, M.rail, 6);
+        else seg(p, [c, y0 + hy, a0], [c, y1 + hy, a1], 0.025, M.rail, 6);
+      }
+    }
+    seg(p, axis === 'x' ? [a0, Math.max(0, y0 - 0.1), (z0 + z1) / 2] : [(x0 + x1) / 2, Math.max(0, y0 - 0.1), a0], axis === 'x' ? [a1, y1 - 0.1, (z0 + z1) / 2] : [(x0 + x1) / 2, y1 - 0.1, a1], 0.07, M.struct, 6);
+    addStair(Math.min(x0, x1), Math.max(x0, x1), Math.min(z0, z1), Math.max(z0, z1), axis, a0, a1, y0, y1);
+  }
+
+  // =========================================================================
+  // 100 PREHEAT & DESALTING
+  // 3-level preheat structure: grade = cold train E-1101…E-1104 (2 branches),
+  // level 1 (4.5 m) = hot train E-1105…E-1108, level 2 (8.5 m) = E-1109 / E-1134.
+  // Desalters A-1101-D-01/D-02 + P-1101 boosters, P-1118 recycle, P-1119 wash water.
   // =========================================================================
   const exchGroup = new THREE.Group();
-  shellTube(exchGroup, -14.4, -8.0, 1.6, -3.2, 0.62);
-  shellTube(exchGroup, -14.4, -8.0, 3.0, -3.2, 0.62);
-  for (const sx of [-12.8, -9.2]) {
-    box(exchGroup, 0.35, 1.0, 1.4, M.concrete, sx, 0.5, -3.2);
-    box(exchGroup, 0.25, 0.8, 1.3, M.struct, sx, 2.3, -3.2);
+  const sx0 = -16.2, sx1 = -7.6, sz0 = -7.2, sz1 = 0.0;
+  const L1 = 4.5, L2 = 8.5;
+  for (const cx of [sx0, (sx0 + sx1) / 2, sx1]) {
+    for (const cz of [sz0, (sz0 + sz1) / 2, sz1]) {
+      box(exchGroup, 0.3, L2 + 1.2, 0.3, M.struct, cx, (L2 + 1.2) / 2, cz);
+      box(exchGroup, 0.6, 0.2, 0.6, M.concrete, cx, 0.1, cz);
+      addCollider(cx - 0.2, cx + 0.2, cz - 0.2, cz + 0.2);
+    }
   }
-  cyl(exchGroup, 0.2, 0.5, M.cladding, -8.9, 2.3, -3.2, 'y', 12);
-  pipe([[-8.9, 3.62, -3.2], [-8.9, 9.3, -3.2], [-2.05, 9.3, -3.2]], 0.18, { label: 'PREHEATED CRUDE', style: 'hc' });
-  finishEquip(exchGroup, 'E-1101', V(-11.2, 5.0, -3.2));
-  addCollider(-14.9, -7.5, -4.0, -2.4);
-  proximity.push({ id: 'E-1101', pos: V(-11.2, 0, -1.0), radius: 4.5 });
+  for (const y of [L1, L2]) {
+    box(exchGroup, sx1 - sx0 + 0.3, 0.08, sz1 - sz0 + 0.3, M.grating, (sx0 + sx1) / 2, y, (sz0 + sz1) / 2);
+    for (const cz of [sz0, sz1]) box(exchGroup, sx1 - sx0, 0.25, 0.22, M.struct, (sx0 + sx1) / 2, y - 0.16, cz);
+    for (const cx of [sx0, sx1]) box(exchGroup, 0.22, 0.25, sz1 - sz0, M.struct, cx, y - 0.16, (sz0 + sz1) / 2);
+    addFloor(sx0 - 0.15, sx1 + 0.15, sz0 - 0.15, sz1 + 0.15, y);
+  }
+  handrailBox(exchGroup, sx0 - 0.15, sx1 + 0.15, sz0 - 0.15, sz1 + 0.15, L1, ['s']);
+  handrailBox(exchGroup, sx0 - 0.15, sx1 + 0.15, sz0 - 0.15, sz1 + 0.15, L2, ['s']);
+  for (const cz of [sz0, sz1]) for (const y of [L2 + 1.2]) box(exchGroup, sx1 - sx0, 0.22, 0.22, M.struct, (sx0 + sx1) / 2, y, cz);
+  // Exchanger shells (x from west channel to east head)
+  const shell = (x0, x1, y, z, r, floorY) => {
+    shellTube(exchGroup, x0, x1, y, z, r);
+    for (const sx of [x0 + 1.4, x1 - 1.0]) box(exchGroup, 0.3, y - r - floorY, r * 1.6, M.struct, sx, floorY + (y - r - floorY) / 2, z);
+    addCollider(x0 - 0.3, x1 + 0.4, z - r - 0.05, z + r + 0.05, floorY, y + r + 0.1);
+  };
+  // grade: cold train, branch A (z -5.4) and B (z -1.8), two shells stacked each
+  for (const z of [-5.4, -1.8]) {
+    shell(-15.4, -9.0, 1.05, z, 0.55, 0);
+    shell(-15.4, -9.0, 2.35, z, 0.55, 1.6);
+  }
+  // level 1: hot train E-1105…E-1108
+  for (const z of [-6.0, -4.2, -2.4, -0.9]) shell(-15.4, -9.2, L1 + 0.85, z, 0.5, L1);
+  // level 2: E-1109 and E-1134
+  for (const z of [-5.4, -2.6]) shell(-15.4, -9.2, L2 + 0.9, z, 0.55, L2);
+  // Equipment tag boards on each level
+  tagPlate(exchGroup, 'E-1101…E-1104 COLD TRAIN', -12.2, 3.4, sz1 + 0.03, 0, 2.6, 0.32);
+  tagPlate(exchGroup, 'E-1105…E-1108 HOT TRAIN', -12.2, L1 + 1.8, sz1 + 0.03, 0, 2.6, 0.32);
+  tagPlate(exchGroup, 'E-1109 / E-1134', -12.2, L2 + 1.9, sz1 + 0.03, 0, 2.0, 0.32);
+  // Stair tower on the south face: grade → L1 (flight along -x), L1 → L2 (flight along +x)
+  box(exchGroup, 1.7, 0.08, 2.2, M.grating, -14.0, L1, 1.15);
+  box(exchGroup, 1.0, 0.08, 2.2, M.grating, -8.1, L2, 1.15);
+  stairFlight(exchGroup, -13.15, -8.2, 0.1, 1.1, 'x', -8.2, -13.15, 0, L1);
+  stairFlight(exchGroup, -13.15, -8.6, 1.2, 2.2, 'x', -13.15, -8.6, L1, L2);
+  addFloor(-14.85, -13.1, 0.05, 2.25, L1);
+  addFloor(-8.65, -7.55, 0.05, 2.25, L2);
+  addCollider(-13.1, -8.65, 1.12, 1.18, 0, L2 + 1.2);      // rail between the flights
+  addCollider(-14.9, -7.6, 2.25, 2.33, L1 - 0.2, L2 + 1.2); // outer rail of the upper flight
+  addCollider(-13.1, -8.25, 0.02, 0.08, 0, L1 + 1.2);      // inner rail of the lower flight
+  finishEquip(exchGroup, 'E-1101', V(-12.2, L2 + 3.2, -3.6));
+  proximity.push({ id: 'E-1101', pos: V(-12.0, 0, -3.6), radius: 4.0 });
+
+  // Crude through the cold train: split header → 2 branches → combined outlet → desalters
+  pipe([[-16.6, 3.2, -3.2], [-16.6, 3.2, -5.4], [-16.6, 1.05, -5.4], [-16.0, 1.05, -5.4]], 0.15, { flanges: false });
+  pipe([[-16.6, 3.2, -3.2], [-16.6, 3.2, -1.8], [-16.6, 1.05, -1.8], [-16.0, 1.05, -1.8]], 0.15, { flanges: false, noSupports: true });
+  for (const z of [-5.4, -1.8]) pipe([[-8.6, 2.35, z], [-8.1, 2.35, z], [-8.1, 3.75, z]], 0.15, { flanges: false });
+  pipe([[-8.1, 3.75, -5.4], [-8.1, 3.75, -0.5], [-17.4, 3.75, -0.5], [-17.4, 3.75, 3.2], [-18.9, 3.75, 3.2], [-18.9, 3.4, 3.2]], 0.17, { label: 'CRUDE TO DESALTERS', style: 'hc', maxLabels: 2 });
+
+  const dsGroup = new THREE.Group();
+  const xfmrGlow = new THREE.MeshStandardMaterial({ color: '#fde68a', emissive: '#facc15', emissiveIntensity: 0.2 });
+  for (const [dz, tag] of [[3.2, 'D-01'], [7.0, 'D-02']]) {
+    hVessel(dsGroup, -21.5, 1.95, dz, 7.4, 1.45, 'x', M.cladding);
+    for (let xx = -24.5; xx <= -18.5; xx += 1.0) cyl(dsGroup, 1.465, 0.04, M.steel, xx, 1.95, dz, 'x', 28);
+    // transformers + bushings on top
+    box(dsGroup, 1.1, 0.8, 0.9, std('#64748b', 0.4, 0.5), -22.6, 3.75, dz);
+    box(dsGroup, 1.1, 0.8, 0.9, std('#64748b', 0.4, 0.5), -20.4, 3.75, dz);
+    for (const tx of [-22.6, -20.4]) {
+      cyl(dsGroup, 0.06, 0.35, std('#a16207', 0.2, 0.4), tx, 4.3, dz, 'y', 8);
+      box(dsGroup, 0.3, 0.08, 0.04, xfmrGlow, tx, 3.85, dz + 0.47);
+    }
+    tagPlate(dsGroup, `A-1101-${tag} DESALTER`, -21.5, 1.95, dz + 1.47, 0, 2.4, 0.32);
+    addCollider(-25.4, -17.6, dz - 1.5, dz + 1.5);
+  }
+  // mixing valves PDV-503/506 upstream of each desalter
+  controlValve(pipeGroup, [-17.4, 3.75, 1.6], V(0, 0, 1), V(1, 0, 0), 0.17, 'PDV-503');
+  pipe([[-24.9, 1.95, 4.6], [-24.9, 1.95, 5.6]], 0.15, { label: 'D-01 → D-02', style: 'hc', flanges: true, noSupports: true });
+  // Boosters P-1101A/B, recycle water P-1118, wash water P-1119
+  procPump(dsGroup, { x: -15.2, z: 5.2, s: 0.65, tag: 'P-1101A', eqKey: 'P1101' });
+  procPump(dsGroup, { x: -15.2, z: 7.2, s: 0.65, tag: 'P-1101B', eqKey: '__standby' });
+  procPump(dsGroup, { x: -11.4, z: 5.2, s: 0.45, tag: 'P-1118', eqKey: 'P1118' });
+  procPump(dsGroup, { x: -11.4, z: 7.2, s: 0.45, tag: 'P-1119', eqKey: 'P1119' });
+  labelAnchors['P-1101'] = V(-13.3, 2.4, 6.2);
+  finishEquip(dsGroup, 'D-1101', V(-21.5, 5.6, 5.1));
+  dyn.xfmrGlow = xfmrGlow;
+  proximity.push({ id: 'D-1101', pos: V(-21.5, 0, 9.4), radius: 3.5 });
+  proximity.push({ id: 'P-1101', pos: V(-15.2, 0, 6.2), radius: 2.0 });
+  // Desalted crude: D-02 → P-1101 suction → discharge up to the hot train (level 1)
+  pipe([[-17.85, 1.95, 7.0], [-16.8, 1.95, 7.0], [-16.8, 0.73, 7.0], [-16.8, 0.73, 5.2], [-16.5, 0.73, 5.2]], 0.15, { label: 'DESALTED CRUDE', style: 'hc', noSupports: true });
+  pipe([[-16.0, 1.3, 5.2], [-16.0, 6.2, 5.2], [-16.0, 6.2, 2.6], [-16.9, 6.2, 2.6], [-16.9, 6.2, -4.2], [-16.9, 5.35, -4.2], [-16.0, 5.35, -4.2]], 0.15, { label: 'TO HOT TRAIN', style: 'hc', maxLabels: 2 });
+  // hot train → L2 → heater convection inlet
+  pipe([[-8.7, 5.35, -2.4], [-8.2, 5.35, -2.4], [-8.2, 9.4, -2.4], [-8.2, 9.4, -2.6], [-8.7, 9.4, -2.6]], 0.15, { flanges: false });
+  pipe([[-8.7, 9.4, -5.4], [-7.2, 9.4, -5.4], [-7.2, 9.4, -3.2], [-2.05, 9.4, -3.2]], 0.18, { label: 'PREHEATED CRUDE 283°C', style: 'hc' });
 
   // =========================================================================
   // F-101 FIRED HEATER
@@ -2240,6 +2357,14 @@ export function buildPlant(scene) {
     for (const [id, led] of Object.entries(mccBreakerLeds)) {
       led.color.set(v.breakers[id] ? '#22c55e' : id === 'P1110' ? '#f59e0b' : '#ef4444');
     }
+
+    // Unit pumps from the CDU motor states
+    for (const pp of dyn.procPumps) {
+      const on = pp.eqKey && v.S.eq[pp.eqKey] ? 1 : 0;
+      pp.spin += (on - pp.spin) * Math.min(1, dt * (on ? 1.8 : 0.9));
+      if (pp.spin > 0.002) pp.fan.rotation.x += dt * pp.spin * 45;
+    }
+    if (dyn.xfmrGlow) dyn.xfmrGlow.emissiveIntensity = v.S.eq.XFMR ? 1.4 + 0.3 * Math.sin(elapsed * 30) : 0.1;
 
     // Other rotating equipment
     dyn.p102.spin += ((v.p1110 ? 1 : 0) - dyn.p102.spin) * Math.min(1, dt);

@@ -7,6 +7,7 @@ import { createFieldState, heaterTransferTemperature, updateFieldState } from '.
 
 export const CAMERA_PRESETS = Object.freeze({
   overview:    { pos: [62, 52, 74], target: [0, 4, -4], label: 'Overview' },
+  preheat:     { pos: [0, 15, 17], target: [-15, 3.5, -1], label: 'Preheat & desalters' },
   pumps:       { pos: [-23, 6.5, 11], target: [-30, 1.5, 0.5], label: 'Pumps P-101' },
   furnace:     { pos: [10, 9, 13], target: [3.5, 5, -3.2], label: 'Heater H-1101' },
   column:      { pos: [27, 19, 17], target: [12, 13, -2], label: 'Tower C-101' },
@@ -1347,7 +1348,7 @@ export function createRefineryScene(
     releaseMouseLook,
     isMouseLook: () => mouseLook,
     startClimb,
-    _nav: { findPath, navFree, navCell, standHeight, colliders },
+    _nav: { findPath, navFree, navCell, standHeight, colliders, walkStraight: (x, z) => setPath([new THREE.Vector3(x, 0, z)]) },
     getEngineerHeight: () => engineerGroup.position.y,
     setMoveInput: (x, y, run = false) => {
       stick.x = x; stick.y = y; stick.run = run;

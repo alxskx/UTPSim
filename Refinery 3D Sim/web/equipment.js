@@ -19,9 +19,19 @@ export const EQUIPMENT_META = Object.freeze({
     tags: ['P-6001', 'PIC-011', 'FIC-069'], dcsPage: 'preheat', alarmTags: ['P-6001', 'PIC-011', 'FIC-069'],
   },
   'E-1101': {
-    id: 'E-1101', name: 'Crude Preheat Train (E-1101…E-1109)',
-    role: 'Shell-and-tube exchangers recovering heat from pumparounds and products into the crude before and after the desalters.',
+    id: 'E-1101', name: 'Preheat Structure (E-1101…E-1109, E-1134)',
+    role: '3-level preheat structure: grade = cold train E-1101…E-1104 (2 branches, TDIC-007), level 1 = hot train E-1105…E-1108, level 2 = E-1109 / E-1134 (TDIC-015). Stairs on the south face.',
     tags: ['TDIC-007', 'TDIC-015'], dcsPage: 'preheat', alarmTags: ['TDIC-007', 'TDIC-015', 'TI-DES'],
+  },
+  'D-1101': {
+    id: 'D-1101', name: 'Desalters (A-1101-D-01 / D-02)',
+    role: 'Two-stage electrostatic desalters with mixing valves PDV-503/506, transformers TR-01/02, recycle water P-1118 and wash water P-1119. Pressure PIC-011, interfaces LIC-003 / LIC-006.',
+    tags: ['PIC-011', 'LIC-003', 'LIC-006', 'HS-001'], dcsPage: 'preheat', alarmTags: ['PIC-011', 'LIC-003', 'LIC-006', 'AI-SALT', 'AI-BSW', 'TR-01/02', 'HS-001', 'UX-001', 'PSV-005', 'PDIC-506'],
+  },
+  'P-1101': {
+    id: 'P-1101', name: 'Crude Booster Pumps (P-1101A/B)',
+    role: 'Pump desalted crude from D-02 up to the hot preheat train on level 1 of the preheat structure.',
+    tags: ['P-1101', 'FIC-069'], dcsPage: 'preheat', alarmTags: ['P-1101'],
   },
   'H-1101': {
     id: 'H-1101', name: 'Crude Heater (H-1101)',

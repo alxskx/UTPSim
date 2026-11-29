@@ -531,6 +531,8 @@ function liveSummary(id) {
   switch (id) {
     case 'TK-6001': return `Bach Ho in charge ${fmt(p.xBH * 100, 0)} % (HIC-002) · feed from tankage ${fmt(p.Fin, 0)} t/h`;
     case 'P-6001': return `P-6001 ${s.eq.P6001 ? 'RUNNING' : 'STOPPED'} · desalter PIC-011 ${fmt(p.Pd, 2)} kg/cm²g · charge FIC-069 ${fmt(p.F, 0)} t/h`;
+    case 'D-1101': return `Desalter PIC-011 ${fmt(p.Pd, 2)} kg/cm²g · ${fmt(p.Tdes, 0)} °C · D-01 ${fmt(p.L1, 0)} % · D-02 ${fmt(p.L2, 0)} % · salt ${fmt(p.salt, 2)} ppm · TR ${s.eq.XFMR ? 'ON' : 'OFF'}`;
+    case 'P-1101': return `P-1101 ${s.eq.P1101 ? 'RUNNING' : 'STOPPED'} · P-1118 ${s.eq.P1118 ? 'ON' : 'OFF'} · P-1119 ${s.eq.P1119 ? 'ON' : 'OFF'} · charge ${fmt(p.F, 0)} t/h`;
     case 'E-1101': return `Cold train out ${fmt(p.Tcold, 0)} °C · desalter ${fmt(p.Tdes, 0)} °C · hot train out ${fmt(p.Thot, 0)} °C`;
     case 'H-1101': return `COT TIC-066 ${fmt(heaterTransferTemperature(p))} °C (SP ${fmt(c('TIC-066').sp)}) · skin ${fmt(p.skinMax, 0)} °C · O₂ ${fmt(p.O2)} % · burners ${s.eq.BURN ? 'ON' : 'OFF'}`;
     case HEATER_TRANSFER: return `Stream TIC-066 ${fmt(heaterTransferTemperature(p))} °C · H-1101 outlet to T-1101 feed`;
