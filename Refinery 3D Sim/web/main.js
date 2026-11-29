@@ -1146,10 +1146,12 @@ function updateProximityPrompt() {
     action = near.inside ? '' : 'walk-lab';
   } else if (near.kind === 'valve') {
     const open = !!v?.fv?.[near.id];
+    const p = Math.round(v?.fv?.pct?.[near.id] ?? (open ? 100 : 0));
     const lbl = bridge.valveLabel(near.id);
+    const status = p >= 99 ? 'OPEN' : p <= 1 ? 'SHUT' : open ? 'OPENING' : 'CLOSING';
     text = fieldAllowed()
-      ? `${lbl} · ${open ? 'OPEN' : 'CLOSED'} · [E] ${open ? 'CLOSE' : 'OPEN'} valve`
-      : `${lbl} · ${open ? 'OPEN' : 'CLOSED'} · field operators / engineers operate valves`;
+      ? `${lbl} · ${status} ${p}% · [E] ${open ? 'CLOSE' : 'OPEN'} valve`
+      : `${lbl} · ${status} ${p}% · field operators / engineers operate valves`;
     action = fieldAllowed() ? `valve:${near.id}` : '';
   } else if (near.kind === 'pump_lcs') {
     const running = v?.pumps[near.pump];

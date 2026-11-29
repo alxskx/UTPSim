@@ -1655,6 +1655,30 @@ export function buildPlant(scene) {
   pipe([[-16.6, 3.2, -3.2], [-16.6, 3.2, -1.8], [-16.6, 1.05, -1.8], [-16.0, 1.05, -1.8]], 0.15, { flanges: false, noSupports: true });
   for (const z of [-5.4, -1.8]) pipe([[-8.6, 2.35, z], [-8.1, 2.35, z], [-8.1, 3.75, z]], 0.15, { flanges: false });
   pipe([[-8.1, 3.75, -5.4], [-8.1, 3.75, -0.5], [-17.4, 3.75, -0.5], [-17.4, 3.75, 3.2], [-18.9, 3.75, 3.2], [-18.9, 3.4, 3.2]], 0.17, { label: 'CRUDE TO DESALTERS', style: 'hc', maxLabels: 2 });
+  // ---- preheat train field valves (isolations, bypasses, drains, vent) — tied to the model via cdubridge
+  const chainWheel = (x, y, z, low = 1.25) => seg(pipeGroup, [x, y, z], [x, low, z], 0.012, M.steel, 4);   // chain operator
+  for (const [br, z] of [['A', -5.4], ['B', -1.8]]) {
+    gateValve(pipeGroup, [-16.6, 2.2, z], V(0, 1, 0), V(-1, 0, 0), 0.15, { id: `C${br}I`, tag: `HV-1101${br}I`, label: `Cold train branch ${br} inlet`, stand: [-17.35, z] });
+    gateValve(pipeGroup, [-8.1, 3.05, z], V(0, 1, 0), V(1, 0, 0), 0.15, { id: `C${br}O`, tag: `HV-1101${br}O`, label: `Cold train branch ${br} outlet`, stand: [-7.0, z] });
+  }
+  // cold-train bypass: split tee → over the walkway between the branches → outlet header (chain-operated)
+  pipe([[-16.6, 3.2, -3.2], [-8.1, 3.2, -3.2], [-8.1, 3.75, -3.2]], 0.12, { label: 'COLD TRAIN BYPASS', style: 'hc', maxLabels: 1, noSupports: true, flanges: false });
+  gateValve(pipeGroup, [-13.4, 3.2, -3.2], V(1, 0, 0), V(0, -1, 0), 0.12, { id: 'CBY', tag: 'HV-1101C', label: 'Cold train bypass (chain wheel)', stand: [-13.4, -3.0] });
+  chainWheel(-13.3, 2.55, -3.2);
+  // hot train: inlet on the "to hot train" line, outlet on the riser to E-1134, bypass along the north side to the preheated-crude line
+  gateValve(pipeGroup, [-16.9, 6.2, -0.4], V(0, 0, -1), V(0, 1, 0), 0.15, { id: 'HTI', tag: 'HV-1105I', label: 'Hot train inlet', stand: [-15.85, -0.65] });
+  gateValve(pipeGroup, [-9.6, 6.95, -3.2], V(0, 1, 0), V(1, 0, 0), 0.15, { id: 'HTO', tag: 'HV-1105O', label: 'Hot train outlet', stand: [-8.25, -3.2] });
+  pipe([[-16.9, 6.2, -4.8], [-16.9, 6.2, -6.95], [-7.2, 6.2, -6.95], [-7.2, 9.4, -6.95], [-7.2, 9.4, -5.4]], 0.12, { label: 'HOT TRAIN BYPASS', style: 'hc', maxLabels: 1, noSupports: true, flanges: false });
+  gateValve(pipeGroup, [-8.4, 6.2, -6.95], V(1, 0, 0), V(0, 0, 1), 0.12, { id: 'HBY', tag: 'HV-1105C', label: 'Hot train bypass', stand: [-8.05, -5.75] });
+  // drains to the closed drain hub, vent on top of E-1134
+  pipe([[-13.6, 0.5, -5.4], [-13.6, 0.32, -5.4], [-13.6, 0.32, -4.4], [-13.6, 0.2, -4.4]], 0.05, { flanges: false, noSupports: true, noCollide: true });
+  gateValve(pipeGroup, [-13.6, 0.32, -4.95], V(0, 0, 1), V(0, 1, 0), 0.05, { id: 'CDR', tag: 'HV-1101DR', label: 'Cold train drain', stand: [-13.6, -3.95] });
+  cyl(pipeGroup, 0.16, 0.25, M.steel, -13.6, 0.12, -4.4, 'y', 12);    // drain hub
+  // hot-train drain off the east head, valve kept inside the exchanger bay (clear of the aisles)
+  pipe([[-9.4, 4.95, -1.6], [-9.4, 4.72, -1.6], [-8.85, 4.72, -1.6], [-8.85, -0.05, -1.6]], 0.05, { flanges: false, noSupports: true, noCollide: true });
+  gateValve(pipeGroup, [-9.1, 4.72, -1.6], V(1, 0, 0), V(0, 1, 0), 0.05, { id: 'HDR', tag: 'HV-1105DR', label: 'Hot train drain', stand: [-8.3, -1.6] });
+  pipe([[-12.5, 9.95, -2.6], [-12.5, 10.5, -2.6]], 0.05, { flanges: false, noSupports: true, noCollide: true });
+  gateValve(pipeGroup, [-12.5, 10.25, -2.6], V(0, 1, 0), V(0, 0, 1), 0.05, { id: 'VNT', tag: 'HV-1134V', label: 'E-1134 vent', stand: [-12.5, -1.0] });
 
   const dsGroup = new THREE.Group();
   const xfmrGlow = new THREE.MeshStandardMaterial({ color: '#fde68a', emissive: '#facc15', emissiveIntensity: 0.2 });
@@ -3126,10 +3150,16 @@ export function buildPlant(scene) {
 
     // Field block valves: lamp + handwheel turning towards the new position
     for (const [id, fv] of Object.entries(fieldValves)) {
-      const open = v.fv ? !!v.fv[id] : true;
-      if (open !== fv.open) { fv.open = open; fv.lampMat.color.set(open ? '#22c55e' : '#ef4444'); fv.lampMat.emissive.set(open ? '#22c55e' : '#ef4444'); }
-      const target = open ? 0 : Math.PI * 6;
-      fv.spin += (target - fv.spin) * Math.min(1, dt * 1.6);
+      // actual position (0…100 %): lamp green = open, red = shut, amber = travelling / throttled
+      const p = v.fv ? (v.fv.pct?.[id] ?? (v.fv[id] ? 100 : 0)) : 100;
+      const state = p >= 95 ? 'open' : p <= 5 ? 'shut' : 'mid';
+      if (state !== fv.state) {
+        fv.state = state;
+        const col = state === 'open' ? '#22c55e' : state === 'shut' ? '#ef4444' : '#f59e0b';
+        fv.lampMat.color.set(col); fv.lampMat.emissive.set(col);
+      }
+      const target = (1 - p / 100) * Math.PI * 6;   // 3 turns from open to shut
+      fv.spin += (target - fv.spin) * Math.min(1, dt * 6);
       fv.wheel.rotation.y = fv.spin;
     }
 

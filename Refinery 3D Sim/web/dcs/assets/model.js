@@ -329,29 +329,33 @@ CDU.step = function (S, dt) {
   const ffin = clamp(p.Fin / 810, 0, 1.4), ffH = clamp(p.F / 810, 0, 1.4);
   const bal7 = 1 - 0.0006 * Math.pow(C['TDIC-007'].pv, 2), bal15 = 1 - 0.0006 * Math.pow(C['TDIC-015'].pv, 2);
   const foulT = 1 - (p.foulPre || 0) / 100;
+  // GAME EMBED: field valves on the preheat trains (isolations / bypasses) scale the exchanger duties
+  const FX = (CDU.fieldFx && CDU.fieldFx(S)) || { cold: 1, hot: 1, dT7: 0 };
+  const fxC = FX.cold, fxH = FX.hot;
+  p.fxCold = fxC; p.fxHot = fxH;
   // pumparound duties (MW): fraction through the exchanger × available driving force
   const pumpOn = (k) => E[k] ? 1 : 0;
   const tCold = (50 + p.Tcold) / 2, tHot = (p.Tdes + p.Thot) / 2;
   const csK = normal ? ffin : 0, csL = normal ? ffH : 0;
   pidStep(C['UIC-029'], D['UIC-029'], p.QkPA, dt); pidStep(C['UIC-032'], D['UIC-032'], p.QlPA, dt);
   pidStep(C['UIC-031'], D['UIC-031'], p.QhPA, dt); pidStep(C['UIC-033'], D['UIC-033'], p.Qreb, dt);
-  p.QkPA = lag(p.QkPA, pumpOn('P1103') * C['UIC-029'].op / 100 * SPAN.KPA * pos(p.Tk - tCold) / 98 * Math.min(1, csK / 0.25) * foulT, 20, dt);
-  p.QlPA = lag(p.QlPA, pumpOn('P1104') * C['UIC-032'].op / 100 * SPAN.LPA * pos(p.Tl - tHot) / 45.5 * Math.min(1, csL / 0.25) * foulT, 20, dt);
-  p.QhPA = lag(p.QhPA, pumpOn('P1105') * C['UIC-031'].op / 100 * SPAN.HPA * pos(p.Th - (p.Thot - 20)) / 70 * Math.min(1, csL / 0.25) * foulT, 20, dt);
+  p.QkPA = lag(p.QkPA, pumpOn('P1103') * C['UIC-029'].op / 100 * SPAN.KPA * pos(p.Tk - tCold) / 98 * Math.min(1, csK / 0.25) * foulT * fxC, 20, dt);
+  p.QlPA = lag(p.QlPA, pumpOn('P1104') * C['UIC-032'].op / 100 * SPAN.LPA * pos(p.Tl - tHot) / 45.5 * Math.min(1, csL / 0.25) * foulT * fxH, 20, dt);
+  p.QhPA = lag(p.QhPA, pumpOn('P1105') * C['UIC-031'].op / 100 * SPAN.HPA * pos(p.Th - (p.Thot - 20)) / 70 * Math.min(1, csL / 0.25) * foulT * fxH, 20, dt);
   p.Qreb = lag(p.Qreb, pumpOn('P1105') * C['UIC-033'].op / 100 * SPAN.REB * pos(p.Th - (p.Tk + 30)) / 112 * (p.Lk > 3 ? 1 : 0.2), 20, dt);
   // hot train (crude from booster, at desalter temperature)
   const cH = Math.max(p.F, 30) * 0.000756;
-  const Qres_hot = normal ? 55.4 * Math.pow(fRes, 0.8) * pos(p.Tbot - p.Tdes) / 216 * bal15 * foulT * Math.min(1, csL / 0.2) : 0;
-  const Q1107 = normal ? 4.0 * Math.pow(fH, 0.8) * pos(p.ThP - p.Tdes) / 187 * bal15 * foulT : 0;
+  const Qres_hot = normal ? 55.4 * Math.pow(fRes, 0.8) * pos(p.Tbot - p.Tdes) / 216 * bal15 * foulT * fxH * Math.min(1, csL / 0.2) : 0;
+  const Q1107 = normal ? 4.0 * Math.pow(fH, 0.8) * pos(p.ThP - p.Tdes) / 187 * bal15 * foulT * fxH : 0;
   p.Qhot = Qres_hot + p.QlPA + p.QhPA + Q1107;
   const Cres = Math.max(p.FresProd, 20) * 2.9 / 3600;
   p.TresA = p.Tbot - Qres_hot / Cres;
   // cold train (crude from tankage at 50 °C)
   const cC = Math.max(p.Fin, 30) * 0.000639;
-  const Q1101 = normal ? 20.3 * Math.pow(fRes, 0.8) * pos(p.TresA - 50) / 130 * bal7 * foulT * Math.min(1, csK / 0.2) : 0;
+  const Q1101 = normal ? 20.3 * Math.pow(fRes, 0.8) * pos(p.TresA - 50) / 130 * bal7 * foulT * fxC * Math.min(1, csK / 0.2) : 0;
   const ThE = p.ThP - Q1107 / (Math.max(p.Fhgo, 5) * 2.6 / 3600);
-  const Q1103 = normal ? 11.9 * Math.pow(fL, 0.8) * pos(p.TlP - 50) / 189 * bal7 * foulT : 0;
-  const Q1104 = normal ? 4.2 * Math.pow(fH, 0.8) * pos(ThE - 50) / 190 * bal7 * foulT : 0;
+  const Q1103 = normal ? 11.9 * Math.pow(fL, 0.8) * pos(p.TlP - 50) / 189 * bal7 * foulT * fxC : 0;
+  const Q1104 = normal ? 4.2 * Math.pow(fH, 0.8) * pos(ThE - 50) / 190 * bal7 * foulT * fxC : 0;
   p.Qcold = Q1101 + p.QkPA + Q1103 + Q1104;
   p.TresB = p.TresA - Q1101 / Cres;
   const Ttank = 50 + N.tf;
@@ -359,7 +363,7 @@ CDU.step = function (S, dt) {
   p.Tdes = lag(p.Tdes, p.Fin > 20 ? p.Tcold - 0.6 : p.Tdes, 900, dt);
   if (p.Fin <= 20) p.Tdes = lag(p.Tdes, p.Tair, 14400, dt);
   // branch ΔT (TDIC): imbalance from the branch split, drifting with fouling noise
-  const dT7 = (C['TDIC-007'].op - 50) * 0.5 + 3 * N.br7, dT15 = (C['TDIC-015'].op - 50) * 0.6 + 3.5 * N.br15;
+  const dT7 = (C['TDIC-007'].op - 50) * 0.5 + 3 * N.br7 + FX.dT7, dT15 = (C['TDIC-015'].op - 50) * 0.6 + 3.5 * N.br15;
   pidStep(C['TDIC-007'], D['TDIC-007'], normal && p.Fin > 100 ? -dT7 : 0, dt);
   pidStep(C['TDIC-015'], D['TDIC-015'], normal && p.F > 100 ? -dT15 : 0, dt);
   // heater inlet temperature by circulation mode

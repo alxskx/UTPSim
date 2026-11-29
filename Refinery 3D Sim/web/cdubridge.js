@@ -90,6 +90,16 @@ export async function createCduBridge() {
     FV[`${id}S`] = `${tag} suction block valve ${hv}S`;
     FV[`${id}D`] = `${tag} discharge block valve ${hv}D`;
   }
+  // Preheat train valves: isolations, bypasses (normally closed), drains / vent (normally closed)
+  const EXCH_FV = {
+    CAI: 'Cold train branch A inlet HV-1101AI', CAO: 'Cold train branch A outlet HV-1101AO',
+    CBI: 'Cold train branch B inlet HV-1101BI', CBO: 'Cold train branch B outlet HV-1101BO',
+    CBY: 'Cold train bypass HV-1101C',
+    HTI: 'Hot train inlet HV-1105I', HTO: 'Hot train outlet HV-1105O', HBY: 'Hot train bypass HV-1105C',
+    CDR: 'Cold train drain HV-1101DR', HDR: 'Hot train drain HV-1105DR', VNT: 'E-1134 vent HV-1134V',
+  };
+  const NORMALLY_CLOSED = new Set(['CBY', 'HBY', 'CDR', 'HDR', 'VNT', 'FVBYP']);
+  Object.assign(FV, EXCH_FV);
   function ensureFv(S) {
     if (!S.fv) {
       const lined = !!S.eq.P6001 || (S.p && S.p.F > 50);
@@ -105,22 +115,55 @@ export async function createCduBridge() {
         if (!(k in f)) f[k] = id.startsWith('P401') || !!S.eq[id] || S.session?.mode !== 'startup';
       }
     }
+    for (const k in EXCH_FV) {
+      if (!(k in f)) f[k] = !NORMALLY_CLOSED.has(k) && S.session?.mode !== 'startup';
+    }
+    // actual valve positions (0…100 %); handwheels stroke towards the commanded state
+    if (!f.pct) f.pct = {};
+    for (const k in FV) if (!(k in f.pct)) f.pct[k] = f[k] ? 100 : 0;
     return f;
   }
-  /** Closed block valves on a pump-alley pump. */
+  /** Valve position in %, 0 = shut. A valve counts as open for line-up checks from 50 %. */
+  const pct = (S, k) => { const f = ensureFv(S); return f.pct[k] ?? (f[k] ? 100 : 0); };
+  const isOpen = (S, k) => pct(S, k) >= 50;
+  /** Closed block valves on a pump. */
   function pumpMissing(S, eq) {
-    const f = ensureFv(S);
-    return [`${eq}S`, `${eq}D`].filter((k) => !f[k]).map((k) => FV[k]);
+    ensureFv(S);
+    const miss = [`${eq}S`, `${eq}D`].filter((k) => !isOpen(S, k)).map((k) => FV[k]);
+    if (eq === 'P1101' && hotPath(S) < 0.05) miss.push('hot preheat train flow path (HV-1105I/O shut and bypass HV-1105C shut)');
+    return miss;
   }
+  // ---- preheat train hydraulics: fraction of the crude that can pass, and how much goes through the shells
+  function coldPath(S) {
+    const a = Math.min(pct(S, 'CAI'), pct(S, 'CAO')) / 100, b = Math.min(pct(S, 'CBI'), pct(S, 'CBO')) / 100;
+    return Math.min(1, a + b + pct(S, 'CBY') / 100);
+  }
+  function hotPath(S) {
+    return Math.min(1, Math.min(pct(S, 'HTI'), pct(S, 'HTO')) / 100 + pct(S, 'HBY') / 100);
+  }
+  /** Multipliers used by the model (dcs/assets/model.js) for the preheat duties and branch ΔT. */
+  CDU.fieldFx = (S) => {
+    if (!S.fv) return null;
+    const a = Math.min(pct(S, 'CAI'), pct(S, 'CAO')) / 100, b = Math.min(pct(S, 'CBI'), pct(S, 'CBO')) / 100;
+    const cby = pct(S, 'CBY') / 100;
+    const thru = (a + b) / 2;
+    // fewer shells in service → less area (^0.6); an open bypass steals part of the flow
+    const cold = thru <= 0 ? 0 : Math.pow(thru, 0.6) * (a + b) / Math.max(1e-6, a + b + 1.6 * cby);
+    const h = Math.min(pct(S, 'HTI'), pct(S, 'HTO')) / 100, hby = pct(S, 'HBY') / 100;
+    const hot = h <= 0 ? 0 : Math.pow(h, 0.6) * h / Math.max(1e-6, h + 1.6 * hby);
+    return { cold, hot, dT7: (a - b) * 28 };
+  };
   /** Which valves on the path tank → duty pump → FV-092 are still closed. */
   function lineupMissing(S, unit) {
     const f = ensureFv(S);
     const u = unit || f.duty || 'A';
     const miss = [];
-    if (!f.TKA && !f.TKB) miss.push('tank outlet (XV-TKA or XV-TKB)');
-    if (!f[`SUC${u}`]) miss.push(FV[`SUC${u}`]);
-    if (!f[`DIS${u}`]) miss.push(FV[`DIS${u}`]);
-    if (!((f.FVIN && f.FVOUT) || f.FVBYP)) miss.push('FV-092 isolations (HV-092A + HV-092B) or bypass HV-092C');
+    const o = (k) => isOpen(S, k);
+    if (!o('TKA') && !o('TKB')) miss.push('tank outlet (XV-TKA or XV-TKB)');
+    if (!o(`SUC${u}`)) miss.push(FV[`SUC${u}`]);
+    if (!o(`DIS${u}`)) miss.push(FV[`DIS${u}`]);
+    if (!((o('FVIN') && o('FVOUT')) || o('FVBYP'))) miss.push('FV-092 isolations (HV-092A + HV-092B) or bypass HV-092C');
+    if (coldPath(S) < 0.05) miss.push('cold preheat train flow path (both branches isolated, bypass HV-1101C shut)');
     return miss;
   }
   CDU.permitHook = (S, eq) => {
@@ -141,8 +184,27 @@ export async function createCduBridge() {
     }
     if (!(c.k in FV)) return;
     f[c.k] = !!c.open;
-    L(`${FV[c.k]} ${c.open ? 'OPENED' : 'CLOSED'} in the field`);
+    L(`${FV[c.k]} ${c.open ? 'OPENING' : 'CLOSING'} in the field${c.by ? ` by ${c.by}` : ''}`);
   };
+  // Handwheel stroke: ~4 s from shut to fully open (host / leader only; positions travel in the state)
+  const STROKE_PER_S = 25;
+  let lastStroke = Date.now();
+  setInterval(() => {
+    const now = Date.now();
+    const dt = Math.min(1, (now - lastStroke) / 1000);
+    lastStroke = now;
+    const S = CDU.rt.S;
+    if (!S || CDU.rt.remote || !CDU.rt.leader || !S.fv) return;
+    const f = ensureFv(S);
+    for (const k in FV) {
+      const target = f[k] ? 100 : 0;
+      const cur = f.pct[k];
+      if (cur === target) continue;
+      const next = cur < target ? Math.min(target, cur + STROKE_PER_S * dt) : Math.max(target, cur - STROKE_PER_S * dt);
+      f.pct[k] = Math.round(next * 10) / 10;
+      if (f.pct[k] === target) CDU.log(S, 'FIELD', `${FV[k]} ${target ? 'fully OPEN' : 'SHUT'}`);
+    }
+  }, 250);
   let roleFilter = null;
   CDU.cmdFilter = (c) => (roleFilter ? roleFilter(c) : true);
 
@@ -278,7 +340,25 @@ export async function createCduBridge() {
       }
     }
     // Cooling water: P-401A or P-401B must be lined up, otherwise the unit loses CW
-    const cwLined = (f.P401AS && f.P401AD) || (f.P401BS && f.P401BD);
+    const cwLined = (isOpen(S, 'P401AS') && isOpen(S, 'P401AD')) || (isOpen(S, 'P401BS') && isOpen(S, 'P401BD'));
+    // Drains / vent open on a train in service: loss of containment (hot oil to grade / vapour release)
+    f.loc = f.loc || {};
+    for (const [k, inService, temp, what] of [
+      ['CDR', S.p.Fin > 20 && coldPath(S) > 0.05, S.p.Tcold, 'crude from the cold preheat train'],
+      ['HDR', S.p.F > 20 && hotPath(S) > 0.05, S.p.Thot, 'hot crude from the hot preheat train'],
+      ['VNT', S.p.F > 20, S.p.Thot, 'crude vapour from E-1134'],
+    ]) {
+      const leaking = pct(S, k) > 5 && inService;
+      if (leaking && !f.loc[k]) {
+        f.loc[k] = S.t;
+        const hot = temp > 200;
+        CDU.log(S, 'FIELD', `LOSS OF CONTAINMENT — ${FV[k]} open in service: ${what} (${Math.round(temp)} °C) released${hot ? ' above auto-ignition risk' : ''}`);
+        CDU.alert(S, 'trip', FV[k].split(' HV-')[0], 'LOSS OF CONTAINMENT', `${FV[k]} is open while the train is in service. ${hot ? 'Hot oil — fire risk. ' : ''}Close it now and call HSE.`);
+      } else if (!leaking && f.loc[k]) {
+        f.loc[k] = 0;
+        CDU.log(S, 'FIELD', `${FV[k]} closed — release stopped`);
+      }
+    }
     if (!cwLined && !S.fail.cwFail) {
       CDU.applyFail(S, 'cwFail', true, 'FIELD');
       f.cwByField = true;
