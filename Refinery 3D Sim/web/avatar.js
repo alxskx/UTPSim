@@ -421,7 +421,7 @@ function applyInteraction(pose, name, progress) {
  * @param {*} av avatar from buildEngineerAvatar
  * @param {{ moving: boolean, running?: boolean, talking?: boolean, dt: number }} st
  */
-export function animateAvatar(av, { moving, running = false, talking = false, climbing = false, interaction = null, downed = false, carried = false, carrying = false, seated = false, sleeping = false, crouched = false, dt }) {
+export function animateAvatar(av, { moving, running = false, talking = false, climbing = false, interaction = null, downed = false, carried = false, carrying = false, seated = false, sleeping = false, crouched = false, firstPerson = false, narrowView = false, dt }) {
   const j = av.joints;
   const k = Math.min(1, dt * 12);
   av.idleT += dt;
@@ -441,7 +441,7 @@ export function animateAvatar(av, { moving, running = false, talking = false, cl
     spineY: moving ? s * 0.09 : 0.04 * Math.sin(av.idleT * 0.4),
     headY: moving ? -s * 0.05 : 0.25 * Math.sin(av.idleT * 0.35),
     bob: moving ? Math.abs(c) * (running ? 0.06 : 0.035) - 0.015 : 0.006 * Math.sin(av.idleT * 1.7),
-    shoulderLZ: -0.08, shoulderRZ: 0.08, headX: 0, bodyRoll: 0, bodyZ: 0,
+    shoulderLZ: -0.08, shoulderRZ: 0.08, shoulderLY: 0, shoulderRY: 0, headX: 0, bodyRoll: 0, bodyZ: 0,
   };
   const action = !climbing && !downed && !seated && !carrying && interaction && interactionDuration(interaction.name) ? interaction.name : '';
   if (downed) {
@@ -482,6 +482,15 @@ export function animateAvatar(av, { moving, running = false, talking = false, cl
       t.spineX = 0.38;
       t.bob = -0.42 + (moving ? Math.abs(c) * 0.018 : 0);
     }
+    if (firstPerson) {
+      const sway = moving ? s * 0.10 : 0;
+      t.shoulderL = -1.10 - sway;
+      t.elbowL = -1.30;
+      t.shoulderLY = narrowView ? 0.42 : 0.16;
+      t.shoulderR = -1.16 + sway;
+      t.elbowR = -1.35;
+      t.shoulderRY = narrowView ? -0.57 : -0.32;
+    }
     if (action) {
       applyInteraction(t, action, THREE.MathUtils.clamp(interaction.progress, 0, 1));
     } else if (talking) {
@@ -500,9 +509,11 @@ export function animateAvatar(av, { moving, running = false, talking = false, cl
   j.ankleL.rotation.x = -(j.hipL.rotation.x * 0.25) - j.kneeL.rotation.x * 0.3;
   j.ankleR.rotation.x = -(j.hipR.rotation.x * 0.25) - j.kneeR.rotation.x * 0.3;
   j.shoulderL.rotation.x = damp(j.shoulderL.rotation.x, t.shoulderL, k);
+  j.shoulderL.rotation.y = damp(j.shoulderL.rotation.y, t.shoulderLY, k);
   j.shoulderL.rotation.z = damp(j.shoulderL.rotation.z, t.shoulderLZ, k);
   const punchBlend = action === 'punch' ? Math.min(1, dt * 30) : k;
   j.shoulderR.rotation.x = damp(j.shoulderR.rotation.x, t.shoulderR, punchBlend);
+  j.shoulderR.rotation.y = damp(j.shoulderR.rotation.y, t.shoulderRY, punchBlend);
   j.shoulderR.rotation.z = damp(j.shoulderR.rotation.z, t.shoulderRZ, punchBlend);
   j.elbowL.rotation.x = damp(j.elbowL.rotation.x, t.elbowL, k);
   j.elbowR.rotation.x = damp(j.elbowR.rotation.x, t.elbowR, punchBlend);

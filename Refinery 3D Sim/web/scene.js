@@ -998,7 +998,10 @@ export function createRefineryScene(
     const lookAt = engineerGroup.position.clone();
     const eyeView = isEyeView();
     if (eyeView) {
-      lookAt.y += crouched ? 1.15 : seat ? 1.12 : 1.65;
+      localAvatar.joints.head.getWorldPosition(lookAt);
+      lookAt.x -= Math.sin(engYaw) * 0.105;
+      lookAt.y += 0.09;
+      lookAt.z -= Math.cos(engYaw) * 0.105;
       const forward = new THREE.Vector3(
         -Math.sin(engYaw) * Math.cos(firstPersonPitch),
         -Math.sin(firstPersonPitch),
@@ -1318,7 +1321,7 @@ export function createRefineryScene(
 
     const hits = raycaster
       .intersectObjects([...Object.values(equipGroups), plant.pipeGroup], true)
-      .filter((h) => isObjectActuallyVisible(h.object));
+      .filter((h) => isObjectActuallyVisible(h.object) && !(isEyeView() && h.object.userData.equipId === 'OP-01'));
 
     if (hits.length > 0) {
       const hitObj = hits[0].object;
@@ -1550,12 +1553,17 @@ export function createRefineryScene(
     }
     localAvatar.harness.visible = field.harness;
     localAvatar.earmuffs.visible = field.earmuffs;
-    engineerGroup.visible = !driving && !isEyeView();
+    const eyeView = isEyeView();
+    if (eyeView && !climb && !seat && !frame) engineerGroup.rotation.y = engYaw + Math.PI;
+    engineerGroup.visible = !driving;
+    localAvatar.joints.head.visible = !eyeView;
     animateAvatar(localAvatar, {
       moving: isMoving, running: isMoving && !climb && speed > 6, talking: localTalking,
       climbing: Boolean(climb), crouched, interaction: frame, dt: dtReal,
       downed: field.health <= 0, carried: Boolean(rescue.carrier), carrying: Boolean(rescue.carry), seated: Boolean(seat),
       sleeping: seat?.sleeping === true,
+      firstPerson: eyeView,
+      narrowView: camera.aspect < 1,
     });
     if (field.attached && !climb && ![1, -1].some((dir) => getNearbyEquipment(dir)?.id === field.attached)) field.attached = null;
 

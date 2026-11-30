@@ -112,9 +112,14 @@ export const EQUIPMENT_META = Object.freeze({
     tags: ['TIC-060', 'PIC-068', 'LIC-047', 'LIC-042', 'FQIC-037'], dcsPage: 'overhead', alarmTags: ['TIC-060', 'PIC-068', 'LIC-047', 'LIC-042', 'P-1114', 'PSV-237'],
   },
   'T-1105': {
-    id: 'T-1105', name: 'Vacuum Dryers T-1105 (LGO) / T-1106 (HGO) + A-1102',
+    id: 'T-1105', name: 'Vacuum Dryers T-1105 (LGO) / T-1106 (HGO)',
     role: 'LGO and HGO dried under vacuum (−0.9 kg/cm²g, PIC-049) by the A-1102 MP-steam ejector package before rundown.',
     tags: ['PIC-049', 'LIC-019', 'LIC-022', 'A-1102'], dcsPage: 'rundown', alarmTags: ['PIC-049', 'LIC-019', 'LIC-022'],
+  },
+  'A-1102': {
+    id: 'A-1102', name: 'A-1102 Vacuum Ejectors',
+    role: 'The two-stage steam ejector skid maintains vacuum on the LGO and HGO dryers.',
+    tags: ['PIC-049', 'A-1102'], dcsPage: 'rundown', alarmTags: ['PIC-049'],
   },
   'E-1114': {
     id: 'E-1114', name: 'Kerosene Coolers (E-1114 / E-1115)',

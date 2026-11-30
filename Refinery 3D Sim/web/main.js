@@ -747,6 +747,7 @@ function liveSummary(id) {
     case 'E-1112': return `Fans ${s.eq.E1112 ? 'RUNNING' : 'STOPPED'} · top PA duty ${fmt(p.Qtpa, 1)} MW · T-1101 top ${fmt(p.Ttop, 1)} °C`;
     case 'T-1107': return `Bottom TIC-060 ${fmt(p.Tst, 0)} °C · top ${fmt(p.Ttst, 0)} °C · D-1104 ${fmt(p.P1104, 2)} kg/cm²g · LPG ${fmt(p.Flpg, 1)} t/h`;
     case 'T-1105': return `Dryer vacuum PIC-049 ${fmt(p.Pdry, 2)} kg/cm²g · ejectors ${s.eq.EJ ? 'ON' : 'OFF'} · LGO ${fmt(p.Flgo, 0)} t/h · HGO ${fmt(p.Fhgo, 0)} t/h`;
+    case 'A-1102': return `Ejectors ${s.eq.EJ ? 'ON' : 'OFF'} · dryer vacuum PIC-049 ${fmt(p.Pdry, 2)} kg/cm²g`;
     case 'E-1114': return `Kero product ${fmt(p.Fkero, 0)} t/h at ${fmt(p.Tkero, 0)} °C`;
     case 'E-1101': return `Cold train out ${fmt(p.Tcold, 0)} °C · desalter ${fmt(p.Tdes, 0)} °C · hot train out ${fmt(p.Thot, 0)} °C`;
     case 'H-1101': return `COT TIC-066 ${fmt(heaterTransferTemperature(p))} °C (SP ${fmt(c('TIC-066').sp)}) · skin ${fmt(p.skinMax, 0)} °C · O₂ ${fmt(p.O2)} % · burners ${s.eq.BURN ? 'ON' : 'OFF'}`;

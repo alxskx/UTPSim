@@ -953,8 +953,20 @@ export function buildPlant(scene) {
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
     ctx.fillText(text, 128, 50, 236);
-    const mat = new THREE.MeshStandardMaterial({ map: canvasTex(c), roughness: 0.5, side: THREE.DoubleSide });
-    return plane(p, w, h, mat, x, y, z, rotY);
+    const mat = new THREE.MeshStandardMaterial({ map: canvasTex(c), roughness: 0.5 });
+    const plate = plane(p, w, h, mat, x, y, z, rotY);
+    box(plate, w, h, 0.020, M.frame, 0, 0, -0.011);
+    return plate;
+  }
+
+  function vesselPlate(p, text, x, y, z, radius, width, height) {
+    const faceZ = z + radius + 0.028;
+    const span = Math.min(width * 0.32, radius * 0.36);
+    const shellZ = z + Math.sqrt(radius * radius - span * span);
+    for (const offset of [-span, span]) {
+      box(p, 0.09, height * 0.62, faceZ - shellZ, M.steel, x + offset, y, (faceZ + shellZ) / 2 - 0.012);
+    }
+    return tagPlate(p, text, x, y, faceZ, 0, width, height);
   }
 
   function controlValve(p, pos, dir, up, r, tag) {
@@ -972,7 +984,9 @@ export function buildPlant(scene) {
     cyl(g, 0.1, 0.16, M.actuator, 0, ya + 0.4, 0, 'y', 12);
     box(g, 0.16, 0.22, 0.14, M.instrument, r * 0.6 + 0.16, yb + 0.28, 0);
     cyl(g, 0.045, 0.02, M.white, r * 0.6 + 0.16, yb + 0.3, 0.08, 'z', 12);
-    tagPlate(g, tag, 0, yb + 0.06, r * 0.6 + 0.04, 0, 0.42, 0.15);
+    const bracketDepth = r * 0.6 + 0.027;
+    box(g, 0.42, 0.13, bracketDepth, M.steel, 0, yb + 0.06, bracketDepth / 2);
+    tagPlate(g, tag, 0, yb + 0.06, bracketDepth + 0.013, 0, 0.42, 0.13);
     g.position.copy(toV(pos));
     orient(g, dir, up);
     p.add(g);
@@ -1026,10 +1040,10 @@ export function buildPlant(scene) {
     const st = new THREE.Group();
     cyl(st, 0.04, 1.6, M.steel, 0, 0.8, 0, 'y', 8);
     box(st, 0.62, 0.42, 0.12, M.instrument, 0, 1.72, 0);
-    const face = new THREE.Mesh(new THREE.PlaneGeometry(0.54, 0.3), lcd.mat);
+    const face = new THREE.Mesh(new THREE.PlaneGeometry(0.54, 0.26), lcd.mat);
     face.position.set(0, 1.72, 0.065);
     st.add(face);
-    tagPlate(st, tag.replace('FT', 'FI'), 0, 2.05, 0.0, 0, 0.4, 0.14);
+    tagPlate(st, tag.replace('FT', 'FI'), 0, 1.89, 0.072, 0, 0.4, 0.08);
     st.position.set(0, -toV(pos).y, 0.9);
     g.position.copy(toV(pos));
     p.add(g);
@@ -1609,17 +1623,21 @@ export function buildPlant(scene) {
   const exchGroup = new THREE.Group();
   const sx0 = -16.2, sx1 = -7.6, sz0 = -7.2, sz1 = 0.0;
   const L1 = 4.5, L2 = 8.5;
-  for (const cx of [sx0, (sx0 + sx1) / 2, sx1]) {
-    for (const cz of [sz0, (sz0 + sz1) / 2, sz1]) {
-      box(exchGroup, 0.3, L2 + 1.2, 0.3, M.struct, cx, (L2 + 1.2) / 2, cz);
+  const frameX0 = sx0 + 0.24, frameX1 = sx1 - 0.24;
+  const frameZ0 = sz0 + 0.24, frameZ1 = sz1 - 0.12;
+  const upperTie = L2 + 2.2;
+  const columnHeight = upperTie + 0.11;
+  for (const cx of [frameX0, (sx0 + sx1) / 2, frameX1]) {
+    for (const cz of [frameZ0, (sz0 + sz1) / 2, frameZ1]) {
+      box(exchGroup, 0.3, columnHeight, 0.3, M.struct, cx, columnHeight / 2, cz);
       box(exchGroup, 0.6, 0.2, 0.6, M.concrete, cx, 0.1, cz);
       addCollider(cx - 0.2, cx + 0.2, cz - 0.2, cz + 0.2);
     }
   }
   for (const y of [L1, L2]) {
     box(exchGroup, sx1 - sx0 + 0.3, 0.08, sz1 - sz0 + 0.3, M.grating, (sx0 + sx1) / 2, y, (sz0 + sz1) / 2);
-    for (const cz of [sz0, sz1]) box(exchGroup, sx1 - sx0, 0.25, 0.22, M.struct, (sx0 + sx1) / 2, y - 0.16, cz);
-    for (const cx of [sx0, sx1]) box(exchGroup, 0.22, 0.25, sz1 - sz0, M.struct, cx, y - 0.16, (sz0 + sz1) / 2);
+    for (const cz of [frameZ0, frameZ1]) box(exchGroup, frameX1 - frameX0, 0.25, 0.22, M.struct, (sx0 + sx1) / 2, y - 0.16, cz);
+    for (const cx of [frameX0, frameX1]) box(exchGroup, 0.22, 0.25, frameZ1 - frameZ0, M.struct, cx, y - 0.16, (sz0 + sz1) / 2);
     addFloor(sx0 - 0.15, sx1 + 0.15, sz0 - 0.15, sz1 + 0.15, y);
   }
   // Solid guardrails all round both levels, open only where the stair landings join
@@ -1632,12 +1650,13 @@ export function buildPlant(scene) {
   guardRail(exchGroup, [-7.55, sz1 + 0.15], [-7.55, 2.25], L2, true);
   guardRail(exchGroup, [-8.65, 2.25], [-7.55, 2.25], L2, true);
   guardRail(exchGroup, [-8.65, sz1 + 0.15], [-8.65, 1.15], L2, true);
-  // landing support posts down to grade
-  for (const [px, pz, top] of [[-14.8, 2.2, L1], [-14.8, 0.2, L1], [-7.6, 2.2, L2]]) box(exchGroup, 0.16, top, 0.16, M.struct, px, top / 2, pz);
-  addCollider(-14.9, -14.7, 2.1, 2.3);
-  addCollider(-14.9, -14.7, 0.1, 0.3);
-  addCollider(-7.7, -7.5, 2.1, 2.3);
-  for (const cz of [sz0, sz1]) for (const y of [L2 + 1.2]) box(exchGroup, sx1 - sx0, 0.22, 0.22, M.struct, (sx0 + sx1) / 2, y, cz);
+  // Keep each post below its deck and the landing guardrails.
+  for (const [x, z, level] of [[-14.72, 2.12, L1], [-14.72, 0.27, L1], [-7.68, 2.12, L2]]) {
+    const top = level - 0.04;
+    box(exchGroup, 0.16, top, 0.16, M.struct, x, top / 2, z);
+    addCollider(x - 0.1, x + 0.1, z - 0.1, z + 0.1, 0, top);
+  }
+  for (const cz of [frameZ0, frameZ1]) box(exchGroup, frameX1 - frameX0, 0.22, 0.22, M.struct, (sx0 + sx1) / 2, upperTie, cz);
   // Exchanger shells (x from west channel to east head)
   const shell = (x0, x1, y, z, r, floorY) => {
     shellTube(exchGroup, x0, x1, y, z, r);
@@ -1655,12 +1674,18 @@ export function buildPlant(scene) {
   // level 2: E-1109 and E-1134
   for (const z of [-5.4, -2.6]) shell(-15.4, -9.2, L2 + 0.9, z, 0.55, L2);
   // Equipment tag boards on each level
-  tagPlate(exchGroup, 'E-1101…E-1104 COLD TRAIN', -12.2, 3.4, sz1 + 0.03, 0, 2.6, 0.32);
-  tagPlate(exchGroup, 'E-1105…E-1108 HOT TRAIN', -12.2, L1 + 1.8, sz1 + 0.03, 0, 2.6, 0.32);
-  tagPlate(exchGroup, 'E-1109 / E-1134', -12.2, L2 + 1.9, sz1 + 0.03, 0, 2.0, 0.32);
+  const preheatPlateZ = frameZ1 + 0.122;
+  tagPlate(exchGroup, 'E-1101…E-1104 COLD TRAIN', -12.2, L1 - 0.16, preheatPlateZ, 0, 2.6, 0.20);
+  tagPlate(exchGroup, 'E-1105…E-1108 HOT TRAIN', -12.2, L2 - 0.16, preheatPlateZ, 0, 2.6, 0.20);
+  tagPlate(exchGroup, 'E-1109 / E-1134', -12.2, upperTie, preheatPlateZ, 0, 2.0, 0.19);
   // Stair tower on the south face: grade → L1 (flight along -x), L1 → L2 (flight along +x)
-  box(exchGroup, 1.7, 0.08, 2.2, M.grating, -14.0, L1, 1.15);
-  box(exchGroup, 1.0, 0.08, 2.2, M.grating, -8.1, L2, 1.15);
+  box(exchGroup, 1.75, 0.08, 2.2, M.grating, -13.975, L1, 1.15);
+  box(exchGroup, 1.1, 0.08, 2.2, M.grating, -8.1, L2, 1.15);
+  for (const [y, x0, x1] of [[L1, -14.63, -13.37], [L2, -8.41, -7.79]]) {
+    for (const x of [x0, x1]) {
+      box(exchGroup, 0.14, 0.20, 2.25 - frameZ1, M.struct, x, y - 0.14, (frameZ1 + 2.25) / 2);
+    }
+  }
   stairFlight(exchGroup, -13.15, -8.2, 0.1, 1.1, 'x', -8.2, -13.15, 0, L1);
   stairFlight(exchGroup, -13.15, -8.6, 1.2, 2.2, 'x', -13.15, -8.6, L1, L2);
   addFloor(-14.85, -13.1, 0.05, 2.25, L1);
@@ -1807,6 +1832,12 @@ export function buildPlant(scene) {
   ladder(furnace, fx0 - 0.6, fz1 + 0.6, 0, 4.3, -Math.PI / 2, true);
   const upperHeaterEdge = fx1 + 0.3;
   box(furnace, upperHeaterEdge + 2.4, 0.08, 1.0, M.grating, (upperHeaterEdge - 2.4) / 2, 8.0, fz1 + 0.4);
+  for (const [y, edge, mounts] of [[4.3, fz1 + 1.1, [-2.5, -0.5, 1.5, 2.5]], [8.0, fz1 + 0.9, [-1.5, -0.5, 0.5, 1.5]]]) {
+    for (const x of mounts) {
+      box(furnace, 0.14, 0.18, edge - fz1, M.struct, x, y - 0.13, (fz1 + edge) / 2);
+      seg(furnace, [x, y - 0.64, fz1 + 0.045], [x, y - 0.13, edge - 0.14], 0.043, M.struct, 8);
+    }
+  }
   handrailBox(furnace, -2.4, upperHeaterEdge, fz1 - 0.1, fz1 + 0.9, 8.0, ['n', 'e']);
   ladder(furnace, fx1 + 0.5, fz1 + 0.4, 4.3, 8.0, Math.PI / 2, true);
   box(furnace, 0.6, 0.08, 1.0, M.grating, fx1 + 0.6, 4.3, fz1 + 0.6);
@@ -1817,7 +1848,8 @@ export function buildPlant(scene) {
   const furnaceLight = new THREE.PointLight('#ff6b1a', 5, 16);
   furnaceLight.position.set(fcx, 1.0, fcz);
   furnace.add(furnaceLight);
-  tagPlate(furnace, 'H-1101', fcx, 7.6, fz1 + 0.04, 0, 1.6, 0.5);
+  box(furnace, 1.62, 0.50, 0.12, M.frame, fcx, 7.6, fz1 + 0.105);
+  tagPlate(furnace, 'H-1101', fcx, 7.6, fz1 + 0.178, 0, 1.6, 0.48);
   finishEquip(furnace, 'H-1101', V(fcx, 27.5, fcz));
   addCollider(fx0 - 0.4, fx1 + 0.4, fz0 - 0.3, fz1 + 0.1, 0, 7.95);     // radiant box (platforms are outside it)
   addCollider(fcx - 1.8, fcx + 1.8, fcz - 1.8, fcz + 1.8, 7.95, 12);    // convection section + hood
@@ -1901,7 +1933,7 @@ export function buildPlant(scene) {
   // Level gauge & instrument nozzles
   seg(colGroup, [CX + 1.95, 3.6, CZ + 0.4], [CX + 1.95, 6.4, CZ + 0.4], 0.06, M.steel, 8);
   for (const y of [8.5, 14.2, 20.0, 24.6]) cyl(colGroup, 0.12, 0.4, M.flange, CX - 1.6, y, CZ + 1.0, 'x', 10);
-  tagPlate(colGroup, 'T-1101', CX, 2.2, CZ + 1.97, 0, 1.4, 0.45);
+  vesselPlate(colGroup, 'T-1101', CX, 2.2, CZ, 1.95, 1.4, 0.45);
   const colAlarmMat = new THREE.MeshBasicMaterial({ color: '#ef4444', transparent: true, opacity: 0, side: THREE.DoubleSide });
   const colAlarmRing = new THREE.Mesh(new THREE.TorusGeometry(1.75, 0.16, 12, 36), colAlarmMat);
   colAlarmRing.rotation.x = Math.PI / 2;
@@ -1934,7 +1966,8 @@ export function buildPlant(scene) {
   cyl(psv, 0.16, 0.7, M.redPaint, CX, 24.95, CZ - 1.95, 'y', 12);
   cyl(psv, 0.08, 0.3, M.redPaint, CX, 25.45, CZ - 1.95, 'y', 8);
   pipeGroup.add(psv);
-  tagPlate(pipeGroup, 'PSV-161', CX, 25.4, CZ - 2.2, 0, 0.5, 0.16);
+  box(psv, 0.5, 0.16, 0.04, M.steel, CX, 24.95, CZ - 2.11);
+  tagPlate(psv, 'PSV-161', CX, 24.95, CZ - 2.142, Math.PI, 0.5, 0.16);
   pipe([[CX, 24.5, CZ - 1.95], [CX, 24.5, -5.6], [CX, 7.0, -5.6], [CX, 7.0, -14.9], [-48, 7.0, -14.9], [-48, 7.0, -29.5], [-48, 2.7, -29.5]], 0.28, { label: 'FLARE HEADER', style: 'flare', maxLabels: 4 });
   controlValve(pipeGroup, [CX, 10.0, -5.6], V(0, -1, 0), V(0, 0, -1), 0.2, 'PV-064C');
 
@@ -1951,7 +1984,7 @@ export function buildPlant(scene) {
   for (let y = 3.4; y < 19.8; y += 1.0) cyl(strGroup, SR + 0.012, 0.04, M.steel, SXs, y, SZs, 'y', 24);
   // section heads (stacked strippers are separated by internal heads → visible flange belts)
   for (const y of [8.3, 14.0]) cyl(strGroup, SR + 0.07, 0.16, M.flange, SXs, y, SZs, 'y', 24);
-  const sTag = (txt, y) => tagPlate(strGroup, txt, SXs, y, SZs + SR + 0.02, 0, 1.3, 0.24);
+  const sTag = (txt, y) => vesselPlate(strGroup, txt, SXs, y, SZs, SR, 1.3, 0.24);
   sTag('T-1102 KERO', 16.8);
   sTag('T-1103 LGO', 11.2);
   sTag('T-1104 HGO', 5.6);
@@ -2045,7 +2078,11 @@ export function buildPlant(scene) {
       pipe([[bx, YD, ZD], [bx, YD, LP], [bx, b.ya, LP], [b.xt, b.ya, LP], [b.xt, b.ya, 9.8], [b.xt, b.yb, 9.8], ...b.dest], 0.07,
         { ...lane, label: b.plbl, maxLabels: 2 });
     }
-    tagPlate(alley, tag, bx, 0.95, -11.95, 0, 0.9, 0.24);
+    box(alley, 0.32, 0.10, 0.32, M.concreteDark, bx, 0.05, -12.03);
+    box(alley, 0.10, 0.95, 0.10, M.struct, bx, 0.54, -12.03);
+    box(alley, 0.92, 0.26, 0.05, M.frame, bx, 0.95, -11.99);
+    tagPlate(alley, tag, bx, 0.95, -11.952, 0, 0.9, 0.24);
+    addCollider(bx - 0.16, bx + 0.16, -12.19, -11.87, 0, 1.08);
   }
   // Pipe-track T-posts carrying the lanes between the pump alley and the column / rundown
   const trackPost = (x, z, arms, along) => {
@@ -2087,7 +2124,7 @@ export function buildPlant(scene) {
   kh.scale.set(0.4, 1, 1);
   for (let xx = 10; xx < 14.2; xx += 1) cyl(rebGroup, 1.012, 0.04, M.steel, xx, 1.7, 3.2, 'x', 28);
   for (const sx of [10.2, 13.6]) box(rebGroup, 0.4, 0.75, 1.8, M.concrete, sx, 0.37, 3.2);
-  tagPlate(rebGroup, 'E-1110 REBOILER', 12.0, 2.75, 3.2, 0, 1.6, 0.35).rotation.x = -Math.PI / 2;
+  tagPlate(rebGroup, 'E-1110 REBOILER', 12.0, 2.712, 3.2, 0, 1.6, 0.35).rotation.x = -Math.PI / 2;
   finishEquip(rebGroup, 'E-1110', V(12, 4.4, 3.2));
   addCollider(7.8, 14.9, 2.1, 4.3);
   proximity.push({ id: 'E-1110', pos: V(11.5, 0, 5.4), radius: 2.8 });
@@ -2113,26 +2150,35 @@ export function buildPlant(scene) {
   // =========================================================================
   const condGroup = new THREE.Group();
   const ex0 = 18, ex1 = 25.6, ez0 = -5.8, ez1 = -0.6;
-  for (const lx of [ex0, ex1]) for (const lz of [ez0, ez1]) {
+  const condenserX0 = ex0 + 0.2, condenserX1 = ex1 - 0.2;
+  const condenserZ0 = ez0 + 0.2, condenserZ1 = ez1 - 0.2;
+  const fanDeckBeamZ = condenserZ1 - 0.24;
+  const OH1 = 4.9;
+  for (const lx of [condenserX0, condenserX1]) for (const lz of [condenserZ0, condenserZ1]) {
     box(condGroup, 0.3, 9.4, 0.3, M.struct, lx, 4.7, lz);
     box(condGroup, 0.6, 0.2, 0.6, M.concrete, lx, 0.1, lz);
     addCollider(lx - 0.25, lx + 0.25, lz - 0.25, lz + 0.25);
   }
-  for (const y of [5.0, 7.5]) {
-    box(condGroup, ex1 - ex0, 0.22, 0.22, M.struct, (ex0 + ex1) / 2, y, ez0);
-    box(condGroup, ex1 - ex0, 0.22, 0.22, M.struct, (ex0 + ex1) / 2, y, ez1);
-    box(condGroup, 0.22, 0.22, ez1 - ez0, M.struct, ex0, y, (ez0 + ez1) / 2);
-    box(condGroup, 0.22, 0.22, ez1 - ez0, M.struct, ex1, y, (ez0 + ez1) / 2);
+  for (const [y, frontZ] of [[OH1 - 0.15, condenserZ1], [7.45, fanDeckBeamZ]]) {
+    for (const z of [condenserZ0, frontZ]) {
+      box(condGroup, condenserX1 - condenserX0, 0.22, 0.22, M.struct, (ex0 + ex1) / 2, y, z);
+    }
+    for (const x of [condenserX0, condenserX1]) {
+      box(condGroup, 0.22, 0.22, frontZ - condenserZ0, M.struct, x, y, (condenserZ0 + frontZ) / 2);
+    }
   }
-  for (const lz of [ez0, ez1]) {
-    seg(condGroup, [ex0, 0.3, lz], [ex0 + 3.8, 5.0, lz], 0.07, M.struct, 6);
-    seg(condGroup, [ex1, 0.3, lz], [ex1 - 3.8, 5.0, lz], 0.07, M.struct, 6);
+  for (const lz of [condenserZ0, condenserZ1]) {
+    const midpoint = (condenserX0 + condenserX1) / 2;
+    seg(condGroup, [condenserX0, 0.3, lz], [midpoint, OH1 - 0.15, lz], 0.07, M.struct, 6);
+    seg(condGroup, [condenserX1, 0.3, lz], [midpoint, OH1 - 0.15, lz], 0.07, M.struct, 6);
   }
   // Maintenance deck at 7.5 m
   box(condGroup, ex1 - ex0 + 1.2, 0.08, 1.0, M.grating, (ex0 + ex1) / 2, 7.6, ez1 + 0.5);
+  for (const x of [condenserX0, (condenserX0 + condenserX1) / 2, condenserX1]) {
+    box(condGroup, 0.16, 0.16, ez1 + 1 - fanDeckBeamZ, M.struct, x, 7.48, (fanDeckBeamZ + ez1 + 1) / 2);
+  }
   handrailBox(condGroup, ex0 - 0.6, ex1 + 0.6, ez1, ez1 + 1.0, 7.6, ['n']);
   // Level 1 floor (4.9 m) carries D-1103; stair tower on the east face; ladder L1 → fan deck (7.6 m)
-  const OH1 = 4.9;
   box(condGroup, ex1 - ex0 + 0.3, 0.08, ez1 - ez0 + 0.3, M.grating, (ex0 + ex1) / 2, OH1, (ez0 + ez1) / 2);
   addFloor(ex0 - 0.15, ex1 + 0.15, ez0 - 0.15, ez1 + 0.15, OH1);
   // Solid guardrails round level 1: openings only for the stair landing (east) and the fan-deck ladder (south)
@@ -2232,6 +2278,9 @@ export function buildPlant(scene) {
   // =========================================================================
   const tpaGroup = new THREE.Group();
   box(tpaGroup, 8.2, 0.2, 4.2, M.struct, 4, 8.45, -14);
+  for (const x of [0.5, 7.5]) for (const z of [-16, -12]) {
+    box(tpaGroup, 0.32, 0.65, 0.22, M.struct, x, 8.025, z);
+  }
   const tpaFin = new THREE.MeshStandardMaterial({ map: canvasTex(finTubeCanvas(), [5, 1]), metalness: 0.6, roughness: 0.45 });
   box(tpaGroup, 7.0, 0.6, 3.4, tpaFin, 4, 9.15, -14.1);
   for (const hx of [0.3, 7.7]) box(tpaGroup, 0.6, 0.8, 3.4, M.cladding, hx, 9.15, -14.1);
@@ -2254,12 +2303,16 @@ export function buildPlant(scene) {
     tpaGroup.add(rotor);
     tpaFans.push(rotor);
   }
-  box(tpaGroup, 8.2, 0.08, 0.8, M.grating, 4, 8.6, -11.7);
-  handrailBox(tpaGroup, -0.1, 8.1, -12.1, -11.3, 8.6, ['n', 'e']);
-  addFloor(-0.1, 8.1, -12.1, -11.3, 8.6);
-  ladder(tpaGroup, 8.5, -11.7, 0, 8.6, Math.PI / 2, true);
-  addLadder(8.5, -11.7, Math.PI / 2, 0, 8.6, [9.35, -11.0], [7.4, -11.7], 'E-1112 cooler deck 8.6 m');
-  tagPlate(tpaGroup, 'E-1112 TOP PA AIR COOLER', 4, 8.45, -11.88, 0, 2.6, 0.32);
+  const coolerDeckN = -12.1, coolerDeckS = -10.92, coolerLadderZ = -11.42;
+  box(tpaGroup, 8.2, 0.08, coolerDeckS - coolerDeckN, M.grating, 4, 8.6, (coolerDeckN + coolerDeckS) / 2);
+  for (const x of [0.18, 4, 7.82]) {
+    box(tpaGroup, 0.16, 0.16, coolerDeckS - coolerDeckN, M.struct, x, 8.48, (coolerDeckN + coolerDeckS) / 2);
+  }
+  handrailBox(tpaGroup, -0.1, 8.1, coolerDeckN, coolerDeckS, 8.6, ['n', 'e']);
+  addFloor(-0.1, 8.1, coolerDeckN, coolerDeckS, 8.6);
+  ladder(tpaGroup, 8.5, coolerLadderZ, 0, 8.6, Math.PI / 2, true);
+  addLadder(8.5, coolerLadderZ, Math.PI / 2, 0, 8.6, [9.35, -11.0], [7.4, coolerLadderZ], 'E-1112 cooler deck 8.6 m');
+  tagPlate(tpaGroup, 'E-1112 TOP PA AIR COOLER', 4, 8.42, -11.885, 0, 2.6, 0.17);
   finishEquip(tpaGroup, 'E-1112', V(4, 11.3, -14));
   dyn.tpaFans = tpaFans;
   // Top pumparound loop: T-1101 draw → P-1102 (pump alley) → E-1112 → return above the draw
@@ -2289,21 +2342,22 @@ export function buildPlant(scene) {
   addLadder(LX, TZ, -Math.PI / 2, 8.0, 16.0, [TX - 1.3, TZ + 0.7], [TX - 1.25, TZ - 0.9], 'T-1107 platform 16 m');
   addLadder(LX, TZ, -Math.PI / 2, 16.0, 20.6, [TX - 1.3, TZ + 0.7], [TX - 0.5, TZ - 0.3], 'T-1107 top 20.6 m');
   addCircle(TX, TZ, TR + 0.05, 0, 20.4);
-  tagPlate(stbGroup, 'T-1107 STABILIZER', TX, 2.2, TZ + TR + 0.06, 0, 1.6, 0.36);
+  vesselPlate(stbGroup, 'T-1107 STABILIZER', TX, 2.2, TZ, TR + 0.03, 1.6, 0.36);
   // E-1121 kettle reboiler (HP steam) at grade, north of the tower
   cyl(stbGroup, 0.45, 0.8, M.cladding, 29.6, 1.3, -9.6, 'x', 20);
   cyl(stbGroup, 0.75, 3.0, M.cladding, 31.6, 1.3, -9.6, 'x', 24);
   const rbh = sphere(stbGroup, 0.75, M.cladding, 33.1, 1.3, -9.6, 18);
   rbh.scale.set(0.4, 1, 1);
   for (const sx of [30.6, 32.6]) box(stbGroup, 0.3, 0.6, 1.2, M.concrete, sx, 0.3, -9.6);
-  tagPlate(stbGroup, 'E-1121', 31.6, 2.1, -9.6, 0, 0.8, 0.24).rotation.x = -Math.PI / 2;
+  tagPlate(stbGroup, 'E-1121', 31.6, 2.062, -9.6, 0, 0.8, 0.24).rotation.x = -Math.PI / 2;
   addCollider(29.1, 33.5, -10.4, -8.8, 0, 2.1);
   pipe([[TX, 3.4, TZ - TR], [TX, 3.4, -8.3], [30.6, 3.4, -8.3], [30.6, 3.4, -9.6], [30.6, 2.02, -9.6]], 0.12, { flanges: false, noSupports: true });
   pipe([[32.0, 2.02, -9.6], [32.0, 3.6, -9.6], [32.0, 3.6, -6.35]], 0.14, { flanges: false, noSupports: true });
   // E-1122 overhead condenser on a frame + D-1104 reflux drum below
   for (const fx of [29.2, 32.8]) for (const fz of [-3.9, -2.9]) box(stbGroup, 0.18, 4.6, 0.18, M.struct, fx, 2.3, fz);
+  for (const x of [29.2, 32.8]) box(stbGroup, 0.18, 0.20, 1.18, M.struct, x, 4.52, -3.4);
   shellTube(stbGroup, 29.0, 33.0, 4.9, -3.4, 0.42);
-  tagPlate(stbGroup, 'E-1122', 31.0, 5.45, -3.4, 0, 0.8, 0.24).rotation.x = -Math.PI / 2;
+  tagPlate(stbGroup, 'E-1122', 31.0, 5.332, -3.4, 0, 0.8, 0.24).rotation.x = -Math.PI / 2;
   hVessel(stbGroup, 31.0, 1.6, -1.6, 3.4, 0.7, 'x', M.cladding);
   tagPlate(stbGroup, 'D-1104', 31.0, 1.6, -0.89, 0, 0.8, 0.24);
   for (const fx of [29.2, 32.8]) for (const fz of [-3.9, -2.9]) addCollider(fx - 0.15, fx + 0.15, fz - 0.15, fz + 0.15);
@@ -2343,32 +2397,68 @@ export function buildPlant(scene) {
   // =========================================================================
   // 500 RUNDOWN: kero coolers E-1114/E-1115, LGO/HGO vacuum dryers T-1105/T-1106, A-1102 ejectors
   // =========================================================================
-  const rdGroup = new THREE.Group();
-  shellTube(rdGroup, 16.6, 20.6, 1.0, 8.0, 0.38);
-  shellTube(rdGroup, 16.6, 20.6, 2.0, 8.0, 0.38);
-  for (const sx of [17.6, 19.8]) box(rdGroup, 0.3, 0.62, 0.9, M.concrete, sx, 0.31, 8.0);
-  tagPlate(rdGroup, 'E-1114 / E-1115 KERO COOLERS', 18.6, 2.65, 8.0, 0, 2.4, 0.3).rotation.x = -Math.PI / 2;
+  const coolerGroup = new THREE.Group();
+  shellTube(coolerGroup, 16.6, 20.6, 1.0, 8.0, 0.38);
+  shellTube(coolerGroup, 16.6, 20.6, 2.0, 8.0, 0.38);
+  for (const sx of [17.6, 19.8]) {
+    box(coolerGroup, 0.3, 0.62, 0.9, M.concrete, sx, 0.31, 8.0);
+    for (const z of [7.6, 8.4]) box(coolerGroup, 0.12, 1.02, 0.12, M.struct, sx, 1.13, z);
+    box(coolerGroup, 0.16, 0.14, 0.92, M.struct, sx, 1.55, 8.0);
+  }
+  tagPlate(coolerGroup, 'E-1114 / E-1115 KERO COOLERS', 18.6, 2.392, 8.0, 0, 2.4, 0.27).rotation.x = -Math.PI / 2;
   addCollider(16.2, 21.0, 7.55, 8.45, 0, 2.5);
+  finishEquip(coolerGroup, 'E-1114', V(18.6, 3.4, 8.0));
+  proximity.push({ id: 'E-1114', pos: V(18.6, 0, 9.3), radius: 2.3 });
+
+  const rdGroup = new THREE.Group();
   for (const [dx, tag] of [[23.4, 'T-1105 LGO DRYER'], [25.4, 'T-1106 HGO DRYER']]) {
     cyl(rdGroup, 0.7, 5.2, M.cladding, dx, 3.1, 7.6, 'y', 22);
     const tp = sphere(rdGroup, 0.7, M.cladding, dx, 5.7, 7.6, 18);
     tp.scale.y = 0.5;
     for (const lz of [-0.5, 0.5]) for (const lx of [-0.5, 0.5]) box(rdGroup, 0.12, 0.9, 0.12, M.struct, dx + lx, 0.45, 7.6 + lz);
-    tagPlate(rdGroup, tag, dx, 2.2, 8.32, 0, 1.3, 0.24);
+    vesselPlate(rdGroup, tag, dx, 2.2, 7.6, 0.7, 1.3, 0.24);
     addCircle(dx, 7.6, 0.75, 0, 6.2);
   }
   // A-1102 ejector package: two ejector stages, inter-condenser and hotwell on a skid
-  box(rdGroup, 2.6, 0.25, 1.6, M.struct, 27.6, 0.12, 8.1);
-  box(rdGroup, 1.4, 0.8, 0.9, M.steel, 27.6, 0.65, 8.1);
-  shellTube(rdGroup, 26.6, 28.6, 1.7, 8.1, 0.28);
-  for (const ez of [7.75, 8.45]) seg(rdGroup, [26.7, 2.4, ez], [28.4, 2.9, ez], 0.07, M.steel, 10);
-  tagPlate(rdGroup, 'A-1102 EJECTORS', 27.6, 1.0, 8.56, 0, 1.2, 0.22);
+  const ejectorGroup = new THREE.Group();
+  box(ejectorGroup, 2.6, 0.25, 1.6, M.struct, 27.6, 0.12, 8.1);
+  box(ejectorGroup, 1.4, 0.8, 0.9, M.steel, 27.6, 0.65, 8.1);
+  shellTube(ejectorGroup, 26.6, 28.6, 1.7, 8.1, 0.28);
+  for (const x of [27.05, 28.12]) {
+    box(ejectorGroup, 0.18, 0.4, 0.48, M.struct, x, 1.25, 8.1);
+  }
+  const vacuumHeaderY = 6.4;
+  const vacuumPipeRadius = 0.09;
+  for (const [x, pipeZ] of [[24.4, 7.6], [26.4, 7.75]]) {
+    const postZ = 6.45;
+    const armY = vacuumHeaderY - vacuumPipeRadius - 0.12;
+    box(ejectorGroup, 0.44, 0.17, 0.44, M.concreteDark, x, 0.085, postZ);
+    box(ejectorGroup, 0.18, armY - 0.17, 0.18, M.struct, x, (armY + 0.17) / 2, postZ);
+    box(ejectorGroup, 0.18, 0.16, pipeZ - postZ + 0.18, M.struct, x, armY, (postZ + pipeZ) / 2);
+    box(ejectorGroup, 0.24, 0.06, 0.13, M.steel, x, vacuumHeaderY - vacuumPipeRadius - 0.03, pipeZ);
+    seg(ejectorGroup, [x, armY - 0.95, postZ], [x, armY, pipeZ - 0.1], 0.055, M.struct, 8);
+    addCollider(x - 0.22, x + 0.22, postZ - 0.22, postZ + 0.22, 0, armY);
+  }
+  const commonTee = [25.4, vacuumHeaderY, 7.6];
+  const firstStageInlet = [26.7, 2.4, 7.75];
+  const firstStageOutlet = [28.4, 2.9, 7.75];
+  const secondStageInlet = [26.7, 2.4, 8.45];
+  const secondStageOutlet = [28.4, 2.9, 8.45];
+  const skidPipe = { group: ejectorGroup, material: M.steel, noSupports: true, maxLabels: 1 };
+  pipe([[23.4, 6.04, 7.6], [23.4, vacuumHeaderY, 7.6], commonTee,
+        [26.4, vacuumHeaderY, 7.6], [26.4, vacuumHeaderY, 7.75], [26.4, 2.4, 7.75], firstStageInlet],
+    vacuumPipeRadius, { ...skidPipe, label: 'A-1102 VACUUM HEADER' });
+  pipe([[25.4, 6.04, 7.6], commonTee], vacuumPipeRadius, { ...skidPipe, streamName: 'T-1106 vacuum connection' });
+  pipe([firstStageInlet, firstStageOutlet, [28.4, 2.16, 7.75], [28.25, 2.16, 8.1], [28.25, 1.98, 8.1]],
+    0.07, { ...skidPipe, streamName: 'A-1102 first stage to inter-condenser' });
+  pipe([[26.88, 1.98, 8.1], [26.88, 2.4, 8.1], secondStageInlet, secondStageOutlet, [28.15, 2.9, 8.45],
+        [28.15, 1.05, 8.45]], 0.07, { ...skidPipe, streamName: 'A-1102 second stage skid piping' });
+  tagPlate(ejectorGroup, 'A-1102 EJECTORS', 27.6, 0.79, 8.565, 0, 1.2, 0.22);
   addCollider(26.25, 28.95, 7.25, 8.95, 0, 3.1);
-  pipe([[23.4, 5.9, 7.6], [23.4, 6.4, 7.6], [26.4, 6.4, 7.6], [26.4, 6.4, 7.75], [26.4, 2.4, 7.75], [26.72, 2.4, 7.75]], 0.09, { flanges: false, noSupports: true });
-  pipe([[25.4, 5.9, 7.6], [25.4, 6.4, 7.6]], 0.09, { flanges: false, noSupports: true });
-  finishEquip(rdGroup, 'T-1105', V(25.4, 7.6, 7.6));
+  finishEquip(ejectorGroup, 'A-1102', V(28.1, 3.55, 8.1));
+  proximity.push({ id: 'A-1102', pos: V(27.6, 0, 9.5), radius: 2.4 });
+  finishEquip(rdGroup, 'T-1105', V(23.4, 7.2, 7.6));
   proximity.push({ id: 'T-1105', pos: V(24.4, 0, 9.6), radius: 3.2 });
-  labelAnchors['E-1114'] = V(18.6, 3.4, 8.0);
 
   // =========================================================================
   // FL-101 FLARE + V-901 KNOCK-OUT DRUM
@@ -2477,7 +2567,7 @@ export function buildPlant(scene) {
   addFloor(cx0, cx1, cz0, cz1, towerDeckY);
   addCollider(towerStairOuter, towerStairOuter + 0.2, cz0, towerStairFoot, 0, towerDeckY + 1.05);
   for (const fxp of [46, 54]) addCircle(fxp, (cz0 + cz1) / 2, 2.65, 8.9, 13);
-  tagPlate(ctGroup, 'CT-101 COOLING TOWER', (cx0 + cx1) / 2, 7.5, cz1 + 0.02, 0, 4.0, 0.6);
+  tagPlate(ctGroup, 'CT-101 COOLING TOWER', (cx0 + cx1) / 2, 0.51, cz1 + 0.013, 0, 3.0, 0.40);
   finishEquip(ctGroup, 'CT-101', V(50, 14.5, -27));
   addCollider(cx0 - 0.2, cx1 + 0.2, cz0 - 0.2, cz1 + 0.2, 0, 8.85);
   dyn.ctFans = ctFans;
@@ -2538,9 +2628,10 @@ export function buildPlant(scene) {
   const utilMisc = new THREE.Group();
   // Deaerator D-401 on stand
   for (const lz of [-9.5, -6.5]) for (const lx of [55.8, 57.2]) box(utilMisc, 0.2, 5.3, 0.2, M.struct, lx, 2.65, lz);
+  for (const z of [-9.5, -6.5]) box(utilMisc, 1.6, 0.3, 0.24, M.struct, 56.5, 5.36, z);
   hVessel(utilMisc, 56.5, 6.2, -8, 4.4, 0.9, 'z', M.cladding, false);
   cyl(utilMisc, 0.5, 1.6, M.cladding, 56.5, 7.6, -8.8, 'y', 18);
-  tagPlate(utilMisc, 'D-401', 56.5, 5.6, -5.75, 0, 0.8, 0.25);
+  tagPlate(utilMisc, 'D-401', 57.413, 6.2, -8.0, Math.PI / 2, 0.8, 0.25);
   addCollider(55.5, 57.5, -9.8, -6.2);
   // Demin water tank TK-401
   cyl(utilMisc, 2.4, 6, M.tank, 57, 3.0, -17, 'y', 32);
@@ -2855,7 +2946,7 @@ export function buildPlant(scene) {
   tagPlate(clinicGroup, 'REST', -15.15, 1.56, 33.68, Math.PI, 0.72, 0.2);
   box(clinicGroup, 1.55, 1.95, 0.46, M.frame, -8.1, 0.98, 33.55);
   addCollider(-8.89, -7.31, 33.31, 33.79);
-  tagPlate(clinicGroup, 'TREATMENT', -10.1, 1.65, 33.76, Math.PI, 1.25, 0.23);
+  tagPlate(clinicGroup, 'TREATMENT', -10.1, 1.65, 33.68, Math.PI, 1.25, 0.23);
   for (const [index, z] of [27.8, 29.25].entries()) {
     const x = -17.2;
     box(clinicGroup, 0.58, 0.10, 0.6, M.frame, x, 0.49, z);
