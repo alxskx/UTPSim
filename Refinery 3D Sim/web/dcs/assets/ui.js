@@ -406,7 +406,7 @@ function buildFaceplate() {
     head.append(r4);
     const resets = { 'TIC-066': ['htr', 'UHSR-005 heater trip RESET', (S) => S.sis.htrTrip], 'PIC-011': ['ux001', 'UX-001 desalter protection RESET', (S) => !!S.sis.cut.ux001], 'TIC-060': ['reb', 'UX-024 reboiler cut RESET', (S) => !!S.sis.cut.reb] };
     if (resets[tag]) { const [k, lbl, act] = resets[tag]; const n = h('div', { class: 'row' }); const b = h('button', { on: { click: () => CDU.cmd({ type: 'sisReset', k }) } }, lbl); fb(b, (S) => b.classList.toggle('warn', act(S))); n.append(b); head.append(n); }
-    if (tag === 'TIC-066') { const n = h('div', { class: 'note' }); fb(n, (S) => n.textContent = S.eq.BURN ? 'Burners lit · fuel ' + fx(S.p.FG, 2) + ' t/h · burner P ' + fx(S.p.Pburn, 2) + ' kg/cm²g · O2 ' + fx(S.p.O2, 1) + ' %' : (S.sis.htrTrip ? 'TRIPPED — reset, then purge ' : 'Burners OFF — purge ') + fx(S.sis.purge || 0, 0) + ' / 300 s (B-1101 running, fuel off). Light-off: MAN, OP ≤ 10 %.'); head.append(n); }
+    if (tag === 'TIC-066') { const n = h('div', { class: 'note' }); fb(n, (S) => n.textContent = S.eq.BURN ? 'Burners lit · fuel ' + fx(S.p.FG, 2) + ' t/h · burner P ' + fx(S.p.Pburn, 2) + ' kg/cm²g · O2 ' + fx(S.p.O2, 1) + ' %' : (S.sis.htrTrip ? 'TRIPPED — reset, then purge ' : 'Burners OFF — purge ') + fx(S.sis.purge || 0, 0) + ' / 300 s (B-1101 running, AIC-063 OP > 25 % air, fuel off). Light-off: MAN, OP ≤ 10 %.'); head.append(n); }
   } else if (CDU.PSV[tag] || CDU.PSV_STATIC[tag]) {
     const v = CDU.PSV[tag];
     if (v) {
