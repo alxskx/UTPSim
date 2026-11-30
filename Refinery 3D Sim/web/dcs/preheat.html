@@ -25,7 +25,7 @@ UI.page({
     d.link(14, 92, 'CRUDE TK-6001/2', 'utilities.html', 'l');
     d.pipe([[128, 92], [160, 92]], 'crude', { noArrow: true });
     d.motor(176, 92, 'P6001', 'pump', 'P-6001 A/B');
-    d.ind(20, 330, 'PT-6001D discharge', S => CDU.pumpPanelPressure(S), 'bar(g)', 1, 95, 'PT-6001D');
+    d.ind(20, 330, 'PT-6001D disch.', S => CDU.pumpPanelPressure(S), 'bar(g)', 1, 95, 'PT-6001D');
     d.ind(128, 330, 'PI-6001S suction', S => CDU.pumpReadings(S).suction, 'bar(g)', 1, 95);
     d.dyn(20, 315, S => 'DUTY · P-6001' + (S.fv?.duty || 'A'), 'lbl s');
     d.ind(236, 330, 'Suction block', S => CDU.pumpReadings(S).suctionValve, '%', 0, 95);
@@ -87,7 +87,7 @@ UI.page({
     d.pipe([[1032, 404], [1032, 430], [1090, 430], [1090, 160], [744, 160], [744, 200]], 'water');
     d.hx(1090, 300, ''); d.label(1108, 280, 'E-1128', 'lbl s'); d.label(1108, 292, '→ 120 °C', 'lbl s');
     d.valve(980, 160, 'FIC-004');
-    d.tag(960, 196, 'FIC-004', 112);
+    d.tag(1090, 178, 'FIC-004', 104);
     // ---- desalted crude → booster → hot train
     d.pipe([[948, 205], [970, 205], [970, 120], [940, 120]], 'crude', { noArrow: true });
     d.motor(924, 120, 'P1101', 'pump', 'P-1101 A/B');

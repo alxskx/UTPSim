@@ -62,19 +62,20 @@ UI.page({
       const tt = (Date.now() / 1000) % 3;
       smoke.forEach((c, i) => { const ph = (tt + i) % 3 / 3; c.setAttribute('cx', 961 + 18 * ph + i * 4); c.setAttribute('cy', 120 - hgt - 6 - 28 * ph); c.setAttribute('r', 6 + 10 * ph); c.setAttribute('opacity', big ? (0.55 * (1 - ph)).toFixed(2) : 0); });
     });
-    d.ind(1010, 120, 'FI-901 flare load', S => S.p.flare || 0.5, 't/h', 1, 170, 'FL-901');
-    d.ind(1010, 160, 'Relief load (PSVs)', S => S.p.flareRelief || 0, 't/h', 1, 170);
-    d.ind(1010, 200, 'Control vents (PV-064C/068C)', S => S.p.flareCtl || 0, 't/h', 1, 170);
-    d.ind(1010, 240, 'LI-901 KO drum level', S => S.p.koLvl == null ? 10 : S.p.koLvl, '%', 0, 170, 'D-901');
-    d.ind(1010, 320, 'Smokeless steam capacity', S => CDU.flareSteamCap ? CDU.flareSteamCap(S) : 30, 't/h', 1, 170);
-    d.ind(1010, 280, 'Flare status', S => (CDU.flareLevel ? CDU.flareLevel(S) : 'FLARING') + (CDU.flareSmoking && CDU.flareSmoking(S) ? ' · SMOKING' : ''), '', 0, 170, 'FL-901');
+    d.ind(1010, 80, 'FI-901 flare load', S => S.p.flare || 0.5, 't/h', 1, 170, 'FL-901');
+    d.ind(1010, 118, 'Relief load (PSVs)', S => S.p.flareRelief || 0, 't/h', 1, 170);
+    d.ind(1010, 156, 'Control vents (PV-064C/068C)', S => S.p.flareCtl || 0, 't/h', 1, 170);
+    d.ind(1010, 194, 'LI-901 KO drum level', S => S.p.koLvl == null ? 10 : S.p.koLvl, '%', 0, 170, 'D-901');
+    d.ind(1010, 270, 'Smokeless steam capacity', S => CDU.flareSteamCap ? CDU.flareSteamCap(S) : 30, 't/h', 1, 170);
+    d.ind(1010, 232, 'Flare status', S => (CDU.flareLevel ? CDU.flareLevel(S) : 'FLARING') + (CDU.flareSmoking && CDU.flareSmoking(S) ? ' · SMOKING' : ''), '', 0, 170, 'FL-901');
     d.ind(700, 210, 'Load / capacity', S => (S.p.flare || 0) / (S.p.flareCap || 250) * 100, '%', 0, 105);
-    d.dyn(700, 262, S => { const n = S.psv ? Object.values(S.psv).reduce((s, x) => s + (x.n || 0), 0) : 0; return 'PSV lifts this session: ' + n + ' (PSV-005 relieves into T-1101, not to flare)'; }, 'lbl s');
+    d.dyn(700, 262, S => { const n = S.psv ? Object.values(S.psv).reduce((s, x) => s + (x.n || 0), 0) : 0; return 'PSV lifts this session: ' + n; }, 'lbl s');
+    d.label(700, 276, 'PSV-005 relieves into T-1101, not to the flare', 'lbl s');
     // ---- utility headers (display)
     d.label(20, 300, 'UTILITY HEADERS — display only (failures are set by the instructor)', 'lbl area');
     const hdrRow = (y, cls, name, valFn, users, failTag) => {
       d.pipe([[30, y], [1150, y]], cls, { noArrow: true });
-      d.ind(30, y - 28, name, valFn, '', 2, 200, failTag);
+      d.ind(30, y - 35, name, valFn, '', 2, 200, failTag);
       users.forEach(([t, x]) => { d.pipe([[x, y], [x, y + 18]], cls); d.label(x + 5, y + 16, t, 'lbl s'); });
     };
     hdrRow(340, 'cw', 'Cooling water supply', S => fx(S.p.cwS, 1) + ' °C' + (S.p.cwS > 40 ? ' FAILED' : ''), [['E-1115 kero', 260], ['E-1122 stabilizer cond.', 420], ['E-1127 naphtha', 620], ['E-1119 HGO', 780], ['E-1128 / E-1129 desalter', 920]], 'TI-CW');

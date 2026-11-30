@@ -65,15 +65,15 @@ UI.page({
     d.pipe([[744, 128], [790, 128], [790, 40], [1120, 40]], 'crude');
     d.link(1080, 62, 'TO T-1101 FLASH ZONE', 'fract.html#TIC-076');
     d.tag(800, 56, 'TIC-066');
-    d.ind(930, 56, 'Flash zone', S => S.p.Tfz, '°C', 1, 96);
-    d.ind(930, 96, 'Vaporised', S => S.p.yv * 100, '% wt', 1, 96);
+    d.ind(930, 50, 'Flash zone', S => S.p.Tfz, '°C', 1, 96);
+    d.ind(930, 86, 'Vaporised', S => S.p.yv * 100, '% wt', 1, 96);
     // ---- superheater: LP steam → stripping steam
     d.link(1090, 130, 'LP STEAM 3.5', 'utilities.html#PI-LPS', 'l');
     d.pipe([[1090, 130], [760, 130], [760, 116], [744, 116]], 'steam');
     d.motor(870, 130, 'SHSTM', 'sw', ''); d.label(870, 156, 'SL-1101 coil steam', 'lbl s', 'middle');
     d.pipe([[420, 104], [404, 104], [404, 66], [500, 66]], 'steam');
     d.label(408, 60, 'superheated steam → stripping', 'lbl s');
-    d.psv(1020, 118, 'PSV-085', 'r');
+    d.psv(1040, 118, 'PSV-085', 'l');
     d.ind(820, 168, 'TI superheated steam', S => S.p.Tsh, '°C', 0, 130, 'TI-SH');
     d.link(1078, 196, 'STRIPPING STEAM', 'fract.html#FIC-051');
     // ---- fuel gas, pilots, burners
@@ -82,10 +82,10 @@ UI.page({
     d.valve(870, 560, 'TIC-066', false, 'PV-120');
     d.pipe([[860, 560], [800, 560], [800, 500], [498, 500], [498, 458]], 'fg');
     d.pipe([[666, 500], [666, 458]], 'fg');
-    d.motor(760, 500, 'BURN', 'flame', ''); d.label(760, 526, 'XV-006/010 main burners', 'lbl s', 'middle');
+    d.motor(760, 500, 'BURN', 'flame', ''); d.label(760, 484, 'XV-006/010 main burners', 'lbl s', 'middle');
     d.pipe([[1000, 560], [1000, 600], [560, 600], [560, 470]], 'fg', { noArrow: true });
     d.motor(640, 600, 'PILOT', 'flame', ''); d.label(640, 626, 'XV-007/011 pilots', 'lbl s', 'middle');
-    d.ind(900, 586, 'Fuel gas', S => S.p.FG, 't/h', 2, 96);
+    d.ind(880, 520, 'Fuel gas', S => S.p.FG, 't/h', 2, 96);
     d.ind(1000, 610, 'FG header', S => S.p.fgH, 'kg/cm²g', 2, 110, 'PI-FG');
     d.ind(780, 610, 'Burner P PI-123', S => S.p.Pburn, 'kg/cm²g', 2, 116, 'PI-123');
     d.ind(420, 610, 'Pilot gas', S => S.p.pilotP, 'kg/cm²g', 2, 110);
@@ -93,7 +93,7 @@ UI.page({
     d.motor(940, 460, 'B1101', 'fan', 'B-1101 A/B');
     d.pipe([[926, 460], [760, 460]], 'gas');
     d.label(840, 452, 'combustion air', 'lbl s', 'middle');
-    d.tag(990, 380, 'AIC-063', 112);
+    d.tag(990, 380, 'AIC-063');
     d.ind(860, 300, 'Flue O2', S => S.p.O2, '%', 2, 96, 'AIC-063');
     d.ind(960, 300, 'Flue CO', S => S.p.CO, 'ppm', 0, 96);
     d.ind(860, 340, 'Stack T', S => S.p.Tstack, '°C', 0, 96);

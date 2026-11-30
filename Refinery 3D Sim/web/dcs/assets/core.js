@@ -499,9 +499,15 @@ CDU.startSession = function (c, prev) {
    saves state to localStorage (+ window.name as same-tab fallback); other open pages follow
    and send their operator actions through a command queue.                           */
 // GAME EMBED: storage namespace per game tab (the 3D game sets window.CDU_NS; DCS pages in its iframe inherit it)
-const NS = (function () { try { if (G.CDU_NS) return G.CDU_NS; if (G.parent && G.parent !== G && G.parent.CDU_NS) return G.parent.CDU_NS; } catch (e) { } return 'cdusim'; })();
+// pop-out windows get it through ?ns= (or their opener), so they follow the live session and not an old standalone one
+const NS = (function () {
+  try { const q = new URLSearchParams(location.search).get('ns'); if (q && /^[\w.-]{1,64}$/.test(q)) return q; } catch (e) { }
+  try { if (G.CDU_NS) return G.CDU_NS; if (G.parent && G.parent !== G && G.parent.CDU_NS) return G.parent.CDU_NS; } catch (e) { }
+  try { const o = G.opener; if (o && o.CDU && o.CDU.NS_KEYS) return o.CDU.NS_KEYS.NS; } catch (e) { }
+  return 'cdusim';
+})();
 const KEY = NS + '.state', LKEY = NS + '.leader', QKEY = NS + '.cmdq', SNAP = NS + '.snap';
-CDU.NS_KEYS = { KEY, LKEY, QKEY, SNAP };
+CDU.NS_KEYS = { NS, KEY, LKEY, QKEY, SNAP };
 const tabletView = (() => {
   try { return G.frameElement?.id === 'dcs-frame' && G.frameElement.dataset.mode === 'tablet'; }
   catch { return false; }

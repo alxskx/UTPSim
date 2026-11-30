@@ -191,8 +191,8 @@ function kit(svg) {
     sv('path', { d: `M${x},${y - 1} L${x + ox},${y - 7} L${x + ox},${y + 5} Z`, class: 'pv' }, g);
     sv('polyline', { points: `${x - 3},${y - 3} ${x + 3},${y - 6} ${x - 3},${y - 9} ${x + 3},${y - 12} ${x - 3},${y - 15}`, fill: 'none', stroke: '#45494e', 'stroke-width': 1.1 }, g);
     sv('rect', { x: x - 4, y: y - 18, width: 8, height: 3, fill: '#45494e' }, g);
-    const t = sv('text', { x: x + (dir === 'l' ? -12 : 12), y: y + 16, class: 'lbl s', 'text-anchor': dir === 'l' ? 'end' : 'start' }, g); t.textContent = tag;
-    const v = sv('text', { x: x + (dir === 'l' ? -12 : 12), y: y + 26, class: 'lbl s', 'text-anchor': dir === 'l' ? 'end' : 'start' }, g);
+    const t = sv('text', { x: x + (dir === 'l' ? -12 : 12), y: y + 15, class: 'lbl s', 'text-anchor': dir === 'l' ? 'end' : 'start' }, g); t.textContent = tag;
+    const v = sv('text', { x: x + (dir === 'l' ? -12 : 12), y: y + 27, class: 'lbl s', 'text-anchor': dir === 'l' ? 'end' : 'start' }, g);
     g.addEventListener('click', () => UI.select(tag));
     UI.bind(g, (S) => {
       const st = live && S.psv && S.psv[tag], open = !!(st && st.open);
@@ -697,7 +697,7 @@ UI.audio = (function () {
 UI.isPop = new URLSearchParams(location.search).has('pop');
 UI.popout = function (page, hash, w, hh) {
   if (CDU.tabletView) return;
-  const url = UI.resolve(page + '.html?pop=1' + (hash ? '#' + hash : ''));
+  const url = UI.resolve(page + '.html?pop=1&ns=' + encodeURIComponent(CDU.NS_KEYS.NS) + (hash ? '#' + hash : ''));
   const win = window.open(url, 'cdu_pop_' + page + (hash || ''), 'popup=yes,width=' + (w || 980) + ',height=' + (hh || 640));
   if (win) win.focus(); else location.href = url;   // pop-ups blocked → open here
 };

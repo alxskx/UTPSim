@@ -27,6 +27,9 @@
   .toc a:hover{text-decoration:underline}
   .toc .l2{padding-left:12px;font-size:11.5px}
   .print-toc{display:none}
+  .man table.t.long{break-inside:auto!important}
+  .man table.t.long tr{break-inside:avoid}
+  .man .qr td.who{white-space:nowrap;font-weight:600}
   /* ---- cover ---- */
   .cover{border:1px solid #b9bcbf;background:linear-gradient(160deg,#f7f8fb 0%,#e9eef6 100%);padding:34px 36px 26px;margin:-18px -26px 18px;position:relative;overflow:hidden}
   .cover .ed{display:inline-block;font:700 11px "Segoe UI";letter-spacing:.14em;text-transform:uppercase;color:#fff;background:#2f6fb3;padding:4px 10px;border-radius:3px}
@@ -59,7 +62,7 @@
     .cover{margin:0;min-height:255mm;break-after:page;border:none;padding:22mm 16mm 12mm}
     .man .card2,.man svg.fig{break-inside:avoid}
     .man h2{break-before:page;background:#e3e4e5;-webkit-print-color-adjust:exact;print-color-adjust:exact}
-    .man h2#s1{break-before:page}
+    .man h2#s1,.man h2#s0{break-before:page}
     .man h3{break-after:avoid}
     .man table.t,.man .flow,.man .note,.man .warn,.man .tip{break-inside:avoid;-webkit-print-color-adjust:exact;print-color-adjust:exact}
     .man table.t th{-webkit-print-color-adjust:exact;print-color-adjust:exact}
@@ -80,7 +83,7 @@
 <template id="manual">
 <div class="man">
 <div class="cover">
-<span class="ed">Student manual · edition 1.0</span>
+<span class="ed">Student manual · edition 1.1</span>
 <h1>Crude Distillation Unit 11<br>DCS Training Simulator</h1>
 <div class="st">Atmospheric crude distillation — preheat, desalting, fired heater, main fractionator, side strippers, overhead and naphtha stabilizer</div>
 <div class="tl">Operator manual for the browser-based control-room simulator. It covers the process, the HMI, the control strategy, the recipe tables for every operating case, a complete start-up from cold, a controlled shutdown, the upset drills, the alarm and trip list and a self-test.</div>
@@ -90,6 +93,54 @@
 <div class="fine">Training model built from public training material and textbook theory. Values are training values, not design data — never use them to operate a real unit. Independent educational project; not affiliated with or endorsed by any refinery, licensor or equipment vendor.</div>
 </div>
 <div class="warn"><b>Safety note.</b> This is a training simulator. The process model is simplified (lumped balances and correlations). Real plants have their own operating manuals, interlocks and limits — always follow them.</div>
+
+<h2 id="s0">0. Quick reference — read this first</h2>
+<p>The pages you need most during a shift, on a few pages. Every row points to the full chapter. In the 3D game the same jobs are on the <b>T</b> panel (field) and on the DCS page <b>Procedure &amp; Crew</b> (board).</p>
+<h3>0.1 Who does what</h3>
+<table class="t qr"><tr><th class="l">Role</th><th class="l">Where</th><th class="l">Job</th></tr>
+<tr><td class="who">Board operator</td><td class="l">Control room CR-101 · DCS (Q)</td><td class="l">Runs the step tracker on the DCS: starts machines, puts loops in AUTO, sets SPs, watches alarms, trends and quality. Sends field jobs from <i>Procedure &amp; Crew</i>.</td></tr>
+<tr><td class="who">Field operator</td><td class="l">In the plant · T panel · E to act</td><td class="l">Walk-downs and inspections, valve line-ups and isolations, local pump starts, flame checks, draining water and condensate, leak checks. Reports what he sees on the radio (Tab).</td></tr>
+<tr><td class="who">Process engineer</td><td class="l">DCS read-only, PFD / P&amp;ID</td><td class="l">Checks heat-up rates, efficiency, product quality and limits; writes recommendations for the board.</td></tr>
+<tr><td class="who">Shift supervisor / HSE</td><td class="l">Everywhere</td><td class="l">Permits, PPE, emergency response: raise the alarm, evacuate upwind, head count.</td></tr></table>
+<p>A step on the tracker only ticks when its DCS condition <b>and</b> all its field jobs are done. Jobs of the next step can be prepared in parallel.</p>
+<h3>0.2 Cold start-up at a glance</h3>
+<div data-gen="quick"></div>
+<h3>0.3 Start permissives (why a START is refused)</h3>
+<p>The reason is always written in <i>Alarms &amp; Journal</i> ("START refused — …").</p>
+<table class="t"><tr><th class="l">Equipment</th><th class="l">Needs</th></tr>
+<tr><td class="l"><b>Firebox purge</b> (300 s)</td><td class="l">FD fan B-1101 running, pilots and burners off. The burner management holds the fan vanes at the purge position (≥ 35 % air) — no button, the timer on page 200 counts by itself.</td></tr>
+<tr><td class="l"><b>Pilots</b> XV-007/011</td><td class="l">Purge 300 / 300 s · B-1101 running · heater trip reset (UHSR-005) · ESD not active · pilot gas pressure OK.</td></tr>
+<tr><td class="l"><b>Main burners</b> XV-006/010</td><td class="l">Pilots lit · LP steam in the superheater coil SL-1101 · pass flow FIC-069 ≥ 250 t/h · TIC-066 in MAN at OP ≤ 10 % · fuel-gas header pressure OK.</td></tr>
+<tr><td class="l"><b>P-6001</b> crude charge</td><td class="l">Field line-up: tank outlet XV-TKA or XV-TKB, suction HV-A1/B1, discharge HV-A2/B2, FV-092 isolations (or bypass) and a flow path through the cold train.</td></tr>
+<tr><td class="l"><b>P-1101</b> booster</td><td class="l">Suction pressure ≥ 3 kg/cm²g (P-6001 and PIC-011 first) · suction / discharge valves open · hot train flow path open (HV-1105I/O or bypass).</td></tr>
+<tr><td class="l"><b>P-1106</b> residue</td><td class="l">T-1101 bottoms level ≥ 10 % · suction / discharge valves open.</td></tr>
+<tr><td class="l"><b>Other pumps</b></td><td class="l">Field line-up: suction and discharge block valves open (the field operator opens them with E).</td></tr>
+<tr><td class="l"><b>Desalter transformers</b>, P-1118, P-1119</td><td class="l">Desalters IN SERVICE (HS-001) · UX-001 reset · interface below 85 %.</td></tr></table>
+<h3>0.4 Key numbers</h3>
+<table class="t"><tr><th class="l">What</th><th class="l">Value</th></tr>
+<tr><td class="l">Circulation rate (flushing oil)</td><td class="l">FIC-069 ≈ 400 t/h — not the design 810 t/h</td></tr>
+<tr><td class="l">COT before crude</td><td class="l">250–270 °C, never above 270 °C · heat-up ≈ 30–50 °C/h</td></tr>
+<tr><td class="l">Dewatering hold</td><td class="l">100–150 °C — drain water from T-1101 bottom and the D-1103 boot</td></tr>
+<tr><td class="l">Flue O₂ / CO</td><td class="l">O₂ ≈ 3 % (AIC-063 SP 3.00) · CO below ≈ 100 ppm</td></tr>
+<tr><td class="l">Desalters in service</td><td class="l">Desalter inlet ≥ 120 °C</td></tr>
+<tr><td class="l">Stripping steam</td><td class="l">Only with T-1101 bottom ≥ 300 °C (below 150 °C it condenses: pressure surge)</td></tr>
+<tr><td class="l">Design charge</td><td class="l">≥ 790 t/h (810 t/h) with every product on spec</td></tr></table>
+<h3>0.5 Troubleshooting</h3>
+<table class="t"><tr><th class="l">You see</th><th class="l">Why</th><th class="l">Do</th></tr>
+<tr><td class="l">Purge timer shows <i>start B-1101</i></td><td class="l">The FD fan is stopped.</td><td class="l">Start B-1101 on page 200.</td></tr>
+<tr><td class="l">Burners START refused</td><td class="l">One permissive missing (table 0.3) — usually no pass flow or no superheater steam.</td><td class="l">Read the reason in Alarms &amp; Journal; finish steps 2–4 first.</td></tr>
+<tr><td class="l">After MAN → AUTO the SP is a strange value</td><td class="l">In MAN the SP tracks the PV (bumpless transfer). The old PV became the SP.</td><td class="l">Always type the SP again after switching to AUTO (e.g. AIC-063 = 3.00 %).</td></tr>
+<tr><td class="l">O₂ below 1 %, CO in the thousands, TIC-066 OP 100 %</td><td class="l"><b>Fuel-rich firing</b>: COT SP far above the COT (e.g. the 358 °C recipe before crude) or too much circulation; the fan cannot burn all the gas.</td><td class="l">Lower the fuel first (TIC-066 SP 260 °C or MAN lower OP), then let O₂ recover slowly. Never add a lot of air quickly into unburnt gas.</td></tr>
+<tr><td class="l">COT keeps falling</td><td class="l">The TIC-066 SP is below the COT, so the fuel valve closes.</td><td class="l">Set the SP inside the step range (e.g. 260 °C).</td></tr>
+<tr><td class="l">Step tracker says <i>waiting for n field task(s)</i></td><td class="l">The DCS part is done; field jobs are still open.</td><td class="l">Open the T panel (field) or <i>Procedure &amp; Crew</i> (DCS) — the yellow tag shows where to go; M opens the plant map.</td></tr>
+<tr><td class="l">Pump START refused — <i>field line-up incomplete</i></td><td class="l">A block valve is still shut.</td><td class="l">Field operator opens the valves named in the message (E). High preheat valves are worked from the structure decks.</td></tr>
+<tr><td class="l">Fire / explosion alarm</td><td class="l">A protection limit was passed with the SIS bypassed.</td><td class="l">ESD runs by itself. Raise the alarm, evacuate upwind, head count; isolate only from a safe place; restore the SIS before restarting.</td></tr></table>
+<h3>0.6 Keys (3D game)</h3>
+<table class="t"><tr><th class="l">Key</th><th class="l">Action</th><th class="l">Key</th><th class="l">Action</th></tr>
+<tr><td class="l">WASD</td><td class="l">walk (Shift sprint, C crouch)</td><td class="l">E</td><td class="l">operate the valve / pump / equipment you stand at</td></tr>
+<tr><td class="l">Q</td><td class="l">DCS (from CR-101)</td><td class="l">T</td><td class="l">procedure and task panel</td></tr>
+<tr><td class="l">M · P · O</td><td class="l">plant map · P&amp;ID · PFD</td><td class="l">Tab (hold)</td><td class="l">radio</td></tr>
+<tr><td class="l">Esc</td><td class="l">shift menu (sessions)</td><td class="l">⧉ POP OUT</td><td class="l">trends / alarms in their own window (follows the live session)</td></tr></table>
 
 <h2 id="s1">1. Introduction</h2>
 <p>The Crude Distillation Unit (CDU) is the first unit of the refinery. It separates desalted crude oil by boiling range into LPG, full-range naphtha, kerosene, light gas oil (LGO), heavy gas oil (HGO) and atmospheric residue. The simulated unit is a <b>6.5 million tonnes per year</b> atmospheric unit (≈ 810 t/h dry crude) designed for two crudes: <b>Bach Ho</b> (light, sweet, waxy, 39.2 API, 0.03 wt% S) and <b>Dubai</b> (medium, sour, 31.2 API, 2.1 wt% S). A blend of 84.6 wt% Bach Ho and 15.4 wt% Dubai is run when the kerosene must meet the Jet A-1 freeze point.</p>
@@ -214,6 +265,9 @@
 <li><b>Dead-heading P-6001</b>: with the booster stopped, the feed pump pressurises the desalters; PIC-011 must be in AUTO or PSV-005 lifts and UX-001 trips at 13.5 kg/cm²g.</li>
 <li><b>Crude into a column without E-1111</b>: the light ends of the crude go overhead at once; with no condenser they lift PSV-161. Start the fans and put PIC-064 in AUTO first.</li>
 <li><b>Burner light-off</b> needs FD fan running, 5 min purge, pilots lit, steam in the superheater coil, pass flow ≥ 250 t/h and TIC-066 in MAN at ≤ 10 %.</li>
+<li><b>Fuel-rich firing</b>: putting the recipe COT (≈ 358 °C) on TIC-066 before crude, with 800 t/h circulating, drives the fuel valve to 100 %. The fan cannot burn it: O₂ falls below 1 %, CO rises to thousands of ppm — the classic cause of heater explosions. Stay at 250–270 °C and ≈ 400 t/h until crude is in.</li>
+<li><b>Water in the system</b> boils at ≈ 100 °C and surges the column pressure. Heat slowly through 100–150 °C and drain T-1101 bottom and the D-1103 boot (field job, step 6).</li>
+<li><b>SP after MAN → AUTO</b>: the SP tracks the PV while in MAN. Re-enter the SP (AIC-063 3.00 %, TIC-066 inside the step range) after every switch.</li>
 <li><b>Branch balancing</b>: leaving TDIC-007/015 in MAN at 0 % costs about a third of the preheat duty — the heater then runs hot and the O2 controller saturates.</li>
 <li><b>Stabilizer reflux pump</b> will not start on an empty D-1104 (< 8 %): start the reboiler first and wait for level.</li></ul></div>
 
@@ -281,7 +335,7 @@
 <h3>A.4 Limitations</h3>
 <ul><li>Lumped model: no tray-by-tray calculation, no rigorous thermodynamics; product properties come from correlations on effective cut points and section reflux.</li><li>Pumps have a single motor symbol per A/B pair (START after a trip = start the spare).</li><li>Vacuum distillation, the kerosene treater and the RFCC are outside the battery limit.</li><li>Cascades are simplified; fuel oil firing and the off-gas trip UX-005C/D are not simulated.</li></ul>
 <h3>A.5 Revision history</h3>
-<table class="t"><tr><th>Edition</th><th>Date</th><th class="l">Changes</th></tr><tr><td>1.0</td><td>2026-11-19</td><td class="l">First edition: five cases, cold start-up, shutdown, 12 upset drills, 4 crude-switch exercises.</td></tr></table>
+<table class="t"><tr><th>Edition</th><th>Date</th><th class="l">Changes</th></tr><tr><td>1.0</td><td>2026-11-19</td><td class="l">First edition: five cases, cold start-up, shutdown, 12 upset drills, 4 crude-switch exercises.</td></tr><tr><td>1.1</td><td>2026-11-30</td><td class="l">Chapter 0 quick reference (roles, start-up with field and engineer jobs, permissives, key numbers, troubleshooting, keys); purge by burner management; fuel-rich firing, dewatering and SP-tracking traps.</td></tr></table>
 </div>
 </template>
 
@@ -315,7 +369,7 @@ UI.page({
     'Desalters BYPASSED, all routes SLOPS, HS-003 FLUSH.',
     'Desalter line pressure 12 kg/cm²g; T-1101 bottoms level rising ≈ 10 %/min at 400 t/h. Keep LIC-007 in MAN 0 %.',
     'FIC-069 holds ≈ 400 t/h on P-1106; heater inlet = T-1101 bottom temperature; level steady.',
-    'Purge timer counts to 300 s on the heater page (B-1101 running, fuel off, vanes ≥ 25 %).',
+    'Purge timer counts to 300 s on the heater page (B-1101 running, fuel off, vanes at the purge position ≥ 35 %).',
     'Pilots then burners lit; COT climbs; flue O2 controlled near 3 %. Raise the SP no faster than ≈ 50 °C/h.',
     'In LONG path the circulating oil warms the preheat train (Preheat train indicator rises to ≈ 90–100 °C). Then back to SHORT.',
     'COT 250–270 °C in AUTO. The flushing oil starts to vaporise; the top temperature rises.',
@@ -332,8 +386,8 @@ UI.page({
     'HS-001 BYPASS (faceplate of HS-001), routing switches on page 500, HS-003 on page 100.',
     'Start P-6001; PIC-011 AUTO SP 12; start P-1101; FIC-069 AUTO 400 t/h.',
     'Start P-1106; HS-100 SHORT (heater page); stop P-1101 then P-6001.',
-    'SL-1101 steam ON; start B-1101; AIC-063 MAN 40 %.',
-    'PILOT LIGHT; TIC-066 MAN OP 8 %; BURNERS LIGHT; AIC-063 AUTO 3 %; TIC-066 AUTO and ramp the SP.',
+    'SL-1101 steam ON; start B-1101. The burner management holds the fan vanes at the purge position — no purge button.',
+    'Field: confirm the flames through the peepholes. PILOT LIGHT; TIC-066 MAN OP 8 %; BURNERS LIGHT; AIC-063 AUTO and type SP 3.00 %; TIC-066 AUTO and ramp the SP.',
     'HS-100 LONG; hold COT ≈ 110 °C until the train is warm; HS-100 SHORT.',
     'Ramp TIC-066 SP to 262 °C.',
     'Start P-1122 (TIC-111 AUTO 85), P-1102 + E-1112, P-1103, P-1104, P-1105; UIC loops MAN ≈ 20 %.',
@@ -345,7 +399,15 @@ UI.page({
     'Start P-1110 when D-1103 > 20 %; TIC-060 AUTO 188; PIC-068 AUTO 7.6; LIC-042 AUTO 40; then P-1114 / LIC-047 and P-1115 / FQIC-037.',
     'Quality page: check every lab value; routing switches to PRODUCT.',
     'FIC-069 to 810 t/h; recipe SPs (EASY: Apply recipe SPs).'];
-  gen.startup = () => T(['#', 'Step', 'How', 'What you should see', 'Page'], CDU.PROCS.startup.steps.map((s, i) => [String(i + 1), s[0], HOW[i] || '', SEE[i] || '', pg(s[1])]));
+  gen.startup = () => T(['#', 'Step', 'How', 'What you should see', 'Page'], CDU.PROCS.startup.steps.map((s, i) => [String(i + 1), s[0], HOW[i] || '', SEE[i] || '', pg(s[1])])).replace('<table class="t">', '<table class="t long">');
+  // quick reference: board step + field and engineer jobs of the 3D game (procedures.js)
+  const quick = (GP) => {
+    const jobs = (i, role) => (GP ? GP.startup.filter(t => t.step === i && t.role === role).map(t => t.text) : []);
+    const li = (a) => a.length ? '<ul style="margin:0;padding-left:16px">' + a.map(x => '<li>' + x + '</li>').join('') + '</ul>' : '—';
+    return T(['#', 'Board operator (DCS)', 'Field operator', 'Engineer'], CDU.PROCS.startup.steps.map((s, i) => [String(i + 1), s[0] + ' <i>(' + pg(s[1]) + ')</i>', li(jobs(i, 'field')), li(jobs(i, 'engineer'))])).replace('<table class="t">', '<table class="t long">');
+  };
+  gen.quick = () => quick(null);
+  import('../procedures.js').then((m) => { document.querySelectorAll('.man [data-gen="quick"]').forEach(el => { el.innerHTML = quick(m.GAME_PROCS); }); document.body.dataset.ready = '1'; }).catch(() => { document.body.dataset.ready = '1'; });
   const SSEE = ['Charge and draws reduced proportionally; products stay near spec.', 'COT ≤ 300 °C; vaporisation and overhead fall.', 'All routing switches at SLOPS.', 'Burners and pilots out; COT falls with the charge still flowing.', 'Stripping and ejector steam off (stop steam before the tower cools below 150 °C).', 'Desalter services stopped.', 'HP steam closed; stabilizer cools.', 'D-1103 kept ≥ 1.0 kg/cm²g with fuel gas while the overhead cools.', 'P-1101 first, then P-6001 — charge zero.', 'Pumparounds and stabilizer reflux stopped.', 'LIC-007 / 038 / 042 MAN 100 % to pump out to slops; stop P-1106 and P-1110 at ≈ 8 %.', 'All machines stopped — unit down.'];
   gen.shutdown = () => T(['#', 'Step', 'What you should see', 'Page'], CDU.PROCS.shutdown.steps.map((s, i) => [String(i + 1), s[0], SSEE[i] || '', pg(s[1])]));
   const DR = {

@@ -64,6 +64,8 @@ svg.gfx{display:block;width:100%;height:auto;user-select:none}
 .pipe.thin{stroke-width:1.4}
 .pipe.dead{stroke:#a3a6a9}
 .lbl{font:600 11px "Segoe UI",Arial;fill:var(--txt)}
+/* halo in the graphic background colour: a pipe passing behind a label never crosses out the text */
+svg.gfx text.lbl{paint-order:stroke;stroke:var(--panel);stroke-width:3px;stroke-linejoin:round}
 .lbl.s{font-weight:400;font-size:10px;fill:var(--mut)}
 .lbl.big{font-size:13px;letter-spacing:.04em}
 .lbl.area{font-size:12px;fill:#55595e;letter-spacing:.08em}
