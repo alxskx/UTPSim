@@ -35,8 +35,8 @@ UI.page({
     d.sel(20, 192, 'HS-003 charge source', ['FLUSH', 'CRUDE'], S => S.feedSrc, v => CDU.cmd({ type: 'src', v }));
     d.pipe([[190, 92], [262, 92]], 'crude', { noArrow: true });
     d.valve(236, 92, 'PIC-011');
-    d.tag(196, 128, 'PIC-011');
-    d.psv(520, 52, 'TSV-310', 'r');
+    d.tag(176, 130, 'PIC-011', 104);
+    
     // ---- cold train: two branches with TV-007A/B
     d.pipe([[262, 92], [290, 92], [290, 70], [312, 70]], 'crude', { noArrow: true });
     d.pipe([[290, 92], [290, 160], [312, 160]], 'crude', { noArrow: true });
@@ -48,13 +48,15 @@ UI.page({
     d.hx(376, 160, ''); d.label(376, 138, 'E-1102', 'lbl s', 'middle'); d.label(376, 188, 'kero PA', 'lbl s', 'middle');
     d.hx(430, 160, ''); d.label(430, 138, 'E-1104', 'lbl s', 'middle'); d.label(430, 188, 'HGO prod.', 'lbl s', 'middle');
     d.pipe([[392, 70], [414, 70]], 'crude', { noArrow: true }); d.pipe([[392, 160], [414, 160]], 'crude', { noArrow: true });
-    d.pipe([[446, 70], [480, 70], [480, 115]], 'crude', { noArrow: true }); d.pipe([[446, 160], [480, 160], [480, 115], [500, 115]], 'crude', { noArrow: true });
+    d.pipe([[446, 70], [480, 70], [480, 115]], 'crude', { noArrow: true });
+    // thermal relief on the cold-train outlet header (blocked-in exchangers)
+    d.pipe([[480, 70], [480, 58]], 'hc', { noArrow: true }); d.psv(480, 46, 'TSV-310', 'r'); d.pipe([[446, 160], [480, 160], [480, 115], [500, 115]], 'crude', { noArrow: true });
     d.tag(330, 200, 'TDIC-007');
-    d.ind(456, 208, 'TI cold train out', S => S.p.Tcold, '°C', 1, 112);
+    d.ind(536, 98, 'TI cold train out', S => S.p.Tcold, '°C', 1, 104);
     // ---- desalter 1st stage
     d.pipe([[500, 115], [520, 115], [520, 300], [540, 300]], 'crude', { noArrow: true });
     d.valve(520, 255, 'PDIC-503', true);
-    d.tag(398, 246, 'PDIC-503');
+    d.tag(394, 252, 'PDIC-503', 112);
     d.drum(548, 278, 170, 54, 'A-1101-D-01 (1st stage)');
     d.level(556, 284, 154, 42, S => S.p.L1);
     d.dyn(633, 312, S => S.eq.DSAL ? 'interface ' + fx(S.p.L1, 0) + ' %' : 'BYPASSED', 'lbl s', 'middle');
@@ -62,10 +64,10 @@ UI.page({
     // brine from D-01
     d.pipe([[633, 332], [633, 360], [700, 360]], 'water');
     d.valve(660, 360, 'LIC-003'); d.label(708, 364, 'brine → E-1128 / E-1129 → ETP', 'lbl s');
-    d.tag(560, 384, 'LIC-003');
+    d.tag(560, 394, 'LIC-003');
     // ---- desalter 2nd stage
-    d.pipe([[718, 300], [744, 300], [744, 200], [770, 200]], 'crude', { noArrow: true });
-    d.valve(744, 250, 'PDIC-506', true);
+    d.pipe([[718, 300], [758, 300], [758, 200], [770, 200]], 'crude', { noArrow: true });
+    d.valve(758, 262, 'PDIC-506', true);
     d.tag(600, 150, 'PDIC-506');
     d.drum(778, 178, 170, 54, 'A-1101-D-02 (2nd stage)');
     d.level(786, 184, 154, 42, S => S.p.L2);
@@ -77,14 +79,14 @@ UI.page({
     // recycle water D-02 → D-01 (P-1118) and fresh wash water (P-1119)
     d.pipe([[863, 232], [863, 260], [880, 260]], 'water', { noArrow: true });
     d.motor(896, 270, 'P1118', 'pump', 'P-1118');
-    d.pipe([[896, 284], [896, 300], [744, 300]], 'water', { noArrow: true });
+    d.pipe([[896, 284], [896, 300], [758, 300]], 'water', { noArrow: true });
     d.valve(830, 300, 'LIC-006'); d.label(770, 292, 'recycle to D-01', 'lbl s');
     d.tag(900, 330, 'LIC-006', 104);
     d.rect(1010, 260, 44, 60, 'eq', 10); d.label(1032, 334, 'D-1109', 'lbl s', 'middle'); d.label(1032, 346, 'wash water', 'lbl s', 'middle');
     d.pipe([[1032, 260], [1032, 246]], 'water', { noArrow: true }); d.psv(1032, 234, 'PSV-239', 'l');
     d.motor(1032, 390, 'P1119', 'pump', 'P-1119');
     d.pipe([[1032, 320], [1032, 376]], 'water', { noArrow: true });
-    d.pipe([[1032, 404], [1032, 430], [1090, 430], [1090, 160], [744, 160], [744, 200]], 'water');
+    d.pipe([[1032, 404], [1032, 430], [1090, 430], [1090, 160], [758, 160], [758, 200]], 'water');
     d.hx(1090, 300, ''); d.label(1108, 280, 'E-1128', 'lbl s'); d.label(1108, 292, '→ 120 °C', 'lbl s');
     d.valve(980, 160, 'FIC-004');
     d.tag(1090, 178, 'FIC-004', 104);
