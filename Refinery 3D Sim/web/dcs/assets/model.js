@@ -405,7 +405,10 @@ CDU.step = function (S, dt) {
   const offgas = burnOn && E.EJ ? 0.3 : 0;
   const fuel = p.FG + offgas + (E.PILOT ? 0.1 : 0);
   pidStep(C['AIC-063'], D['AIC-063'], p.O2, dt);
-  p.air = lag(p.air, E.B1101 ? C['AIC-063'].op / 100 * SPAN.AIR : 0.05 * SPAN.AIR, 10, dt);
+  // burner management: with the fan running and no flame, the BMS holds the vanes at the purge position (≥ 35 %),
+  // whatever AIC-063 asks (O2 control means nothing without a fire, and in AUTO it would close the vanes)
+  const purgePos = E.B1101 && !E.BURN && !E.PILOT ? 35 : 0;
+  p.air = lag(p.air, E.B1101 ? Math.max(C['AIC-063'].op, purgePos) / 100 * SPAN.AIR : 0.05 * SPAN.AIR, 10, dt);
   const stoich = 16 * Math.max(fuel, 0.01), EA = p.air / stoich - 1;
   p.O2 = lag(p.O2, clamp(21 * EA / (1 + EA) * 0.9, 0, 20.5), 20, dt);
   const burnt = Math.min(fuel, p.air / 16);

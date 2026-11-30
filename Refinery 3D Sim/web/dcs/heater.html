@@ -100,7 +100,7 @@ UI.page({
     d.ind(960, 340, 'Air', S => S.p.air, 't/h', 0, 96);
     // ---- SIS status
     d.ind(860, 228, 'Heater SIS (UX-005)', S => S.sis.htrTrip ? 'TRIPPED — reset' : (S.eq.BURN ? 'FIRING' : S.eq.PILOT ? 'PILOTS ONLY' : 'OUT'), '', 0, 150, 'H-1101');
-    d.ind(1020, 228, 'Purge timer', S => S.eq.BURN || S.eq.PILOT ? 'n/a (lit)' : !S.eq.B1101 ? 'start B-1101' : S.p.air <= 0.25 * CDU.SPAN.AIR ? 'air low: AIC-063 OP>25%' : fx(S.sis.purge || 0, 0) + ' / 300 s', '', 0, 150, 'H-1101');
+    d.ind(1020, 228, 'Purge timer', S => S.eq.BURN || S.eq.PILOT ? 'n/a (lit)' : !S.eq.B1101 ? 'start B-1101' : S.p.air <= 0.25 * CDU.SPAN.AIR ? 'waiting for purge air' : fx(S.sis.purge || 0, 0) + ' / 300 s', '', 0, 150, 'H-1101');
   }
 });
 </script>
