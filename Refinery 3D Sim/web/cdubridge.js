@@ -10,7 +10,8 @@
  */
 
 import { FIELD_MOTORS, PUMP_LINEUPS, SPARE_PUMPS } from './equipment.js';
-import { installProcedures, evalProcedure } from './procedures.js';
+import { installProcedures, evalProcedure, ensureGp } from './procedures.js';
+import { advanceShiftWork, runShiftAction } from './shiftwork.js';
 
 const DCS_BASE = 'dcs/';
 const SCRIPTS = ['assets/model.js', 'assets/core.js'];
@@ -179,6 +180,11 @@ export async function createCduBridge() {
   installProcedures(CDU, { labelOf: (k) => FV[k] || k });
   CDU.execHook = (S, c, L) => {
     if (c.type === 'game') { CDU.gameCmd(S, c); return; }
+    if (c.type === 'shiftWork') {
+      ensureGp(S);
+      runShiftAction(S, c, CDU);
+      return;
+    }
     if (c.type !== 'fieldValve') return;
     const f = ensureFv(S);
     if (c.k === 'duty') {
@@ -307,6 +313,7 @@ export async function createCduBridge() {
     const S = rt.S;
     if (!S || rt.remote || !rt.leader || S.frozen) return;
     checkIncidents(S);
+    advanceShiftWork(S, CDU);
     const f = ensureFv(S);
     if (!lastFailP && S.fail.p6001Trip) f.tripped = f.duty;
     if (lastFailP && !S.fail.p6001Trip && S.eq.P6001 && f.duty === f.tripped) {
@@ -403,8 +410,7 @@ export async function createCduBridge() {
       pilots: !!eq.PILOT,
       charge: p.F,
       feedOP: S.ctl['PIC-011'] ? S.ctl['PIC-011'].op : 0,
-      dischargeBar: eq.P6001 ? Math.max(2, p.Pd + 2.5) : 0.8,
-      suctionBar: 1.2,
+      pumpReadings: { A: CDU.pumpReadings(S, 'A'), B: CDU.pumpReadings(S, 'B') },
       drumLevel: p.L1103,
       flare: p.flare || 0.5,
       esd: !!S.sis.esd,
@@ -485,9 +491,13 @@ export async function createCduBridge() {
     valveKeys: () => Object.keys(FV),
     /** Crew procedure commands (inspect / report / assign / confirm / rec); host-authoritative in co-op. */
     game: (op, payload = {}) => sendGameCommand({ type: 'game', op, ...payload, src: 'FIELD' }),
+    shiftWork: (op, payload) => sendGameCommand({ type: 'shiftWork', op, ...payload, src: 'FIELD' }),
     procedure: () => (CDU.rt.S ? evalProcedure(CDU.rt.S, CDU) : null),
     setRoleFilter: (fn) => { roleFilter = fn; },
     currentSessionValue,
-    dcsUrl: (page = 'index') => `${DCS_BASE}${page === 'index' ? 'index' : page}.html`,
+    dcsUrl: (page = 'index') => {
+      const [file, anchor] = page.split('#');
+      return `${DCS_BASE}${file}.html${anchor ? '#' + anchor : ''}`;
+    },
   };
 }

@@ -358,14 +358,17 @@ export function buildPlant(scene) {
   const proximity = [];
   const fieldStations = [];
   const hotSurfaces = [];
-  /** Same pattern as the heater transfer line: every segment of a hot, uninsulated line can burn on contact. */
-  const markHot = (pts, r, name, temperaturePoint) => {
+  function markHot(pts, r, name, temperaturePoint, finish) {
+    const surfaces = [];
     for (let i = 1; i < pts.length; i++) {
       const a = pts[i - 1];
       const b = pts[i];
-      hotSurfaces.push({ name, temperaturePoint, x: a.x, z: a.z, endX: b.x, endZ: b.z, radius: r, minY: Math.min(a.y, b.y) - r, maxY: Math.max(a.y, b.y) + r });
+      surfaces.push({ name, temperaturePoint, finish, x: a.x, z: a.z, endX: b.x, endZ: b.z,
+        radius: r, minY: Math.min(a.y, b.y) - r, maxY: Math.max(a.y, b.y) + r });
     }
-  };
+    hotSurfaces.push(...surfaces);
+    return surfaces;
+  }
   const roomFloors = new Set();
   const lampMaterials = [];
   const floodLights = [];
@@ -510,7 +513,8 @@ export function buildPlant(scene) {
   walkway(-26.4, -16.4, 9.0, 10.5);    // desalter front aisle
   walkway(4.0, 5.6, -10.8, 10.5);     // furnace/column lane
   walkway(28.9, 30.5, 0.6, 10.5);     // east lane (south of the stabilizer)
-  walkway(-28.2, -26.6, 5.5, 10.5);   // pump bay access
+  walkway(-28.2, -26.6, 1.8, 10.5);   // pump bay access
+  for (const z of [1.8, 6.3]) walkway(-29.9, -28.2, z, z + 1.1);
   walkway(39, 40.6, 3, 10.5);         // utility gate access
   // Zebra crossings over the road at each building
   for (const zx of [-33, 21.5, 39]) {
@@ -626,6 +630,8 @@ export function buildPlant(scene) {
   signBoard(-8, 9.6, 0, ['CDU-101 PROCESS AREA', 'Hard hat · FR clothing · H2S monitor required']);
   signBoard(41.5, 4.0, 0, ['UTILITY AREA', 'Cooling water · Steam · Boiler'], { bg: '#14532d' });
   signBoard(6, 22.6, 0, ['ADMIN & CONTROL', 'CR-101 · LAB-101 · CL-101'], { bg: '#334155' });
+  signBoard(14.4, 22.6, 0, ['← CRUDE CHARGE', 'P-6001 A/B · west service road'], { bg: '#294057', w: 2.4, h: 0.65 });
+  signBoard(-25.0, 10.1, 0, ['P-6001 A/B', 'Local stations ahead · hearing protection'], { bg: '#294057', w: 2.7, h: 0.65 });
   signBoard(-44, -23.5, 0, ['FLARE ZONE', 'Authorised entry only'], { bg: '#991b1b' });
   // Emergency assembly points (same positions as the plant map, plantdocs.js ASSEMBLY_POINTS)
   for (const [name, ax, az] of [['AP-1', 11, 21], ['AP-2', -46, 18], ['AP-3', 48, -1]]) {
@@ -797,10 +803,14 @@ export function buildPlant(scene) {
   function pipe(points, r, opts = {}) {
     const pts = points.map(toV).filter((point, i, all) => !i || point.distanceToSquared(all[i - 1]) > 1e-8);
     if (pts.length < 2) return pts;
-    pipeRuns.push({
+    const run = {
       pts, r, label: opts.label || '', name: opts.label ?? opts.streamName ?? 'Process pipe',
       temperaturePoint: opts.temperaturePoint ?? pipeTemperaturePoints[opts.label] ?? null,
-    });
+      surfaces: [],
+    };
+    pipeRuns.push(run);
+    const finish = opts.finish ?? (opts.material === M.steel ? 'bare' : 'jacket');
+    if (run.temperaturePoint) run.surfaces.push(...markHot(pts, r, run.name, run.temperaturePoint, finish));
     const group = opts.group ?? pipeGroup;
     const material = opts.material ?? M.pipe;
     for (let i = 0; i < pts.length - 1; i++) {
@@ -810,8 +820,10 @@ export function buildPlant(scene) {
     if (opts.flanges !== false) {
       for (const [p, q] of [[pts[0], pts[1]], [pts[pts.length - 1], pts[pts.length - 2]]]) {
         const d = new THREE.Vector3().subVectors(q, p).normalize();
-        const f = seg(group, p, p.clone().addScaledVector(d, 0.09), r * 1.75, M.flange, 16);
+        const end = p.clone().addScaledVector(d, 0.09);
+        const f = seg(group, p, end, r * 1.75, M.flange, 16);
         if (f) f.userData.flange = true;
+        if (run.temperaturePoint) run.surfaces.push(...markHot([p, end], r * 1.75, run.name + ' flange', run.temperaturePoint, 'flange'));
       }
     }
     // Labels on the longest segments
@@ -1529,9 +1541,10 @@ export function buildPlant(scene) {
   const pumps = {};
   for (const [pid, pz] of [['A', -1], ['B', 3.5]]) {
     const pmp = buildPump(pumpGroup, { x: PX, z: pz, tag: `P-6001${pid}` });
+    box(pumpGroup, 1.55, 0.014, 0.07, M.rail, PX + 1.35, 0.018, pz + 2.75);
     addCollider(PX - 2.3, PX + 2.3, pz - 0.8, pz + 0.8);
     // Suction: header branch -> suction block valve -> strainer -> pump
-    pipe([[-37.5, 1.12, pz], [pmp.suction.x, 1.12, pz]], 0.18, { label: 'SUCTION', style: 'hc', flanges: false, noSupports: true });
+    pipe([[-37.5, 1.12, pz], [pmp.suction.x, 1.12, pz]], 0.18, { label: 'SUCTION', style: 'hc', flanges: false });
     gateValve(pumpGroup, [-35.9, 1.12, pz], V(1, 0, 0), V(0, 1, 0), 0.18, { id: `SUC${pid}`, tag: `HV-${pid}1`, label: `P-6001${pid} suction block valve`, stand: [-35.9, pz + 1.15] });
     strainer(pumpGroup, [-34.6, 1.12, pz], V(1, 0, 0), 0.18);
     const gS = pressureGauge(pumpGroup, -33.5, 1.55, pz + 0.2, 0, 6);
@@ -1542,6 +1555,8 @@ export function buildPlant(scene) {
     gateValve(pumpGroup, [d.x, 3.2, pz], V(0, 1, 0), V(0, 0, 1), 0.15, { id: `DIS${pid}`, tag: `HV-${pid}2`, label: `P-6001${pid} discharge block valve`, stand: [d.x, pz + 1.25] });
     const gD = pressureGauge(pumpGroup, d.x + 0.22, 2.15, pz + 0.05, Math.PI / 2, 25);
     const lcs = buildLCS(pumpGroup, PX + 1.6, pz + 1.3, 0, `P-6001${pid}`);
+    tagPlate(pumpGroup, 'PI-6001S · SUCTION', -33.5, 1.8, pz + 0.24, 0, 0.70, 0.14);
+    tagPlate(pumpGroup, 'PI-6001D · DISCHARGE', d.x + 0.28, 2.4, pz + 0.05, Math.PI / 2, 0.78, 0.14);
     addCollider(PX + 1.45, PX + 1.75, pz + 1.15, pz + 1.45);
     pumps[pid] = { ...pmp, lcs, gaugeS: gS, gaugeD: gD, spin: pid === 'A' ? 1 : 0 };
     proximity.push({ id: 'P-6001', kind: 'pump_lcs', pump: pid, pos: V(PX + 1.6, 0, pz + 2.0), target: V(PX + 1.6, 1.34, pz + 1.4), radius: 1.6 });
@@ -1775,8 +1790,8 @@ export function buildPlant(scene) {
   proximity.push({ id: 'D-1101', pos: V(-21.5, 0, 9.4), radius: 3.5 });
   proximity.push({ id: 'P-1101', pos: V(-15.2, 0, 6.2), radius: 2.0 });
   // Desalted crude: D-02 → P-1101 suction → discharge up to the hot train (level 1)
-  markHot(pipe([[-17.85, 1.95, 7.0], [-16.8, 1.95, 7.0], [-16.8, 0.73, 7.0], [-16.8, 0.73, 5.2], [p1101a.suction.x, p1101a.suction.y, p1101a.suction.z]], 0.15,
-    { label: 'DESALTED CRUDE', style: 'hc', noSupports: true, material: M.steel, collisionPadding: 0 }), 0.15, 'Desalted crude line to P-1101', 'Tdes');
+  pipe([[-17.85, 1.95, 7.0], [-16.8, 1.95, 7.0], [-16.8, 0.73, 7.0], [-16.8, 0.73, 5.2], [p1101a.suction.x, p1101a.suction.y, p1101a.suction.z]], 0.15,
+    { label: 'DESALTED CRUDE', style: 'hc', noSupports: true, material: M.steel, collisionPadding: 0 });
   signBoard(-17.9, 9.0, 0, ['CAUTION', 'HOT SURFACE'], { bg: '#eab308', fg: '#161616', w: 1.35, h: 0.48 });
   pipe([p1101a.discharge, [-16.0, p1101a.discharge.y, 5.2], [-16.0, 6.2, 5.2], [-16.0, 6.2, 2.6], [-16.9, 6.2, 2.6], [-16.9, 6.2, -4.8], [-16.9, 5.35, -4.8], [-16.0, 5.35, -4.8]], 0.15, { label: 'TO HOT TRAIN', style: 'hc', maxLabels: 2 });
   // hot train outlet → E-1134 (L2): rises from the shell top inside the exchanger bay, clear of the access aisles
@@ -1830,6 +1845,9 @@ export function buildPlant(scene) {
   handrail(furnace, [fx0 - 0.3, 4.3, fz1 + 1.1], [fx1 + 0.9, 4.3, fz1 + 1.1], { toeBoard: true });
   handrail(furnace, [fx1 + 0.9, 4.3, fz1 + 0.1], [fx1 + 0.9, 4.3, fz1 + 1.1], { toeBoard: true });
   ladder(furnace, fx0 - 0.6, fz1 + 0.6, 0, 4.3, -Math.PI / 2, true);
+  seg(furnace, [fx0 - 0.78, 0.62, fz1 + 0.84], [fx0 - 0.78, 4.48, fz1 + 0.84], 0.018, M.guard, 8);
+  tagPlate(furnace, 'CLIP TO LIFELINE', fx0 - 0.64, 1.37, fz1 + 0.93, 0, 0.60, 0.18);
+  tagPlate(furnace, 'H-1101 INSPECTION', -1.6, 5.62, fz1 + 0.14, 0, 0.82, 0.20);
   const upperHeaterEdge = fx1 + 0.3;
   box(furnace, upperHeaterEdge + 2.4, 0.08, 1.0, M.grating, (upperHeaterEdge - 2.4) / 2, 8.0, fz1 + 0.4);
   for (const [y, edge, mounts] of [[4.3, fz1 + 1.1, [-2.5, -0.5, 1.5, 2.5]], [8.0, fz1 + 0.9, [-1.5, -0.5, 0.5, 1.5]]]) {
@@ -1870,13 +1888,11 @@ export function buildPlant(scene) {
   const transferRadius = 0.24;
   const transferElevation = 1.45;
   const transferZ = -3.2;
-  const transferRoute = pipe([
-    [2.48, 3.2, transferZ], [3.55, 3.2, transferZ], [3.55, transferElevation, transferZ],
-    [6.5, transferElevation, transferZ], [6.5, 5.0, transferZ], [9.18, 5.0, transferZ],
-  ], transferRadius, {
-    group: heaterTransfer, material: M.steel, label: 'HEATED CRUDE · TIC-066', style: 'hc', collisionPadding: 0,
-  });
-  markHot(transferRoute, transferRadius, 'H-1101 heated crude transfer pipe', 'COT');
+  const transferOptions = { group: heaterTransfer, temperaturePoint: 'COT', style: 'hc', collisionPadding: 0, flanges: false };
+  pipe([[2.48, 3.2, transferZ], [3.55, 3.2, transferZ], [3.55, transferElevation, transferZ], [4.2, transferElevation, transferZ]],
+    transferRadius * 1.13, { ...transferOptions, material: M.cladding, streamName: 'Heated crude · insulated inlet' });
+  pipe([[4.2, transferElevation, transferZ], [6.5, transferElevation, transferZ], [6.5, 5.0, transferZ], [9.18, 5.0, transferZ]],
+    transferRadius, { ...transferOptions, material: M.steel, label: 'HEATED CRUDE · TIC-066', flanges: true });
   pipeSupport(6.4, transferElevation, transferZ, transferRadius);
   finishEquip(heaterTransfer, HEATER_TRANSFER, V(5.1, 2.2, transferZ));
   proximity.push({ id: HEATER_TRANSFER, kind: 'instrument', pos: V(5.1, 0, transferZ), radius: 3 });
@@ -2129,8 +2145,8 @@ export function buildPlant(scene) {
   addCollider(7.8, 14.9, 2.1, 4.3);
   proximity.push({ id: 'E-1110', pos: V(11.5, 0, 5.4), radius: 2.8 });
 
-  markHot(pipe([[CX, 3.8, CZ + 1.9], [CX, 3.8, 0.4], [CX, 1.3, 0.4], [CX, 1.3, 2.25]], 0.2,
-    { label: 'REBOILER FEED', style: 'hc', material: M.steel, collisionPadding: 0 }), 0.2, 'T-1101 bottoms to E-1110', 'Tbot');
+  pipe([[CX, 3.8, CZ + 1.9], [CX, 3.8, 0.4], [CX, 1.3, 0.4], [CX, 1.3, 2.25]], 0.2,
+    { label: 'REBOILER FEED', style: 'hc', material: M.steel, collisionPadding: 0 });
   pipe([[12.8, 2.65, 3.2], [12.8, 6.4, 3.2], [12.8, 6.4, 0.2], [CX, 6.4, 0.2], [CX, 6.4, CZ + 1.87]], 0.24, { label: 'REBOILER RETURN', style: 'hc' });
 
   const coolGroup = new THREE.Group();
@@ -2139,8 +2155,8 @@ export function buildPlant(scene) {
   finishEquip(coolGroup, 'E-1120', V(18.7, 2.6, 5.6));
   addCollider(16.0, 21.5, 5.0, 6.2);
   proximity.push({ id: 'E-1120', pos: V(18.7, 0, 7.2), radius: 2.4 });
-  markHot(pipe([[14.75, 1.2, 3.2], [17.5, 1.2, 3.2], [17.5, 1.2, 5.15]], 0.15,
-    { label: 'ATM RESIDUE TO COOLER', style: 'hc', material: M.steel, collisionPadding: 0 }), 0.15, 'Atmospheric residue to E-1120', 'TresB');
+  pipe([[14.75, 1.2, 3.2], [17.5, 1.2, 3.2], [17.5, 1.2, 5.15]], 0.15,
+    { label: 'ATM RESIDUE TO COOLER', style: 'hc', material: M.steel, collisionPadding: 0 });
   signBoard(19.4, 4.25, 0, ['CAUTION', 'HOT SURFACE'], { bg: '#eab308', fg: '#161616', w: 1.35, h: 0.48 });
   controlValve(pipeGroup, [16.1, 1.2, 3.2], V(1, 0, 0), V(0, 1, 0), 0.15, 'FV-027');
   pipe([[21.35, 1.25, 5.6], [27.5, 1.25, 5.6], [27.5, 5.5, 5.6], [27.5, 5.5, -12.5], [-50, 5.5, -12.5], [-50, 4.6, -12.5], [-50, 4.6, -15.5]], 0.16, { label: 'ATM RESIDUE TO STORAGE', style: 'hc', maxLabels: 4 });
@@ -2814,6 +2830,8 @@ export function buildPlant(scene) {
   box(crGroup, 1.8, 0.75, 0.9, std('#cbd5e1', 0.2, 0.5), 29.2, 0.4, 27.4);
   box(crGroup, 0.5, 0.35, 0.05, M.black, 29.2, 1.0, 27.2);
   addCollider(28.2, 30.2, 26.9, 27.9);
+  tagPlate(crGroup, 'HSE · PERMIT BOARD', 18.15, 1.76, 27.4, Math.PI / 2, 1.5, 0.34);
+  fieldStations.push({ id: 'permit-board', room: 'CR-101', x: 18.25, z: 27.4, y: 0, radius: 1.5 });
   // Water cooler, plant, notice board
   cyl(crGroup, 0.18, 1.1, M.white, 18.8, 0.55, 34.2, 'y', 12);
   cyl(crGroup, 0.25, 0.5, std('#6b4c35'), 31.3, 0.25, 34.2, 'y', 10);
@@ -3201,8 +3219,8 @@ export function buildPlant(scene) {
         const btn = which === 'start' ? p.lcs.startBtn : p.lcs.stopBtn;
         btn.position.z = p.lcs.baseZ[which] - 0.025 * pulse;
       }
-      const dP = v.suctionBar + (v.dischargeBar - v.suctionBar) * p.spin;
-      for (const [gauge, val] of [[p.gaugeS, v.suctionBar], [p.gaugeD, dP]]) {
+      const { suction, discharge } = v.pumpReadings[pid];
+      for (const [gauge, val] of [[p.gaugeS, suction], [p.gaugeD, discharge]]) {
         gauge.value += (val - gauge.value) * Math.min(1, dt * 3);
         gauge.pivot.rotation.z = THREE.MathUtils.degToRad(135 - (gauge.value / gauge.max) * 270);
       }

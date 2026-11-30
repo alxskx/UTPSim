@@ -13,6 +13,10 @@ const fmtT = CDU.fmtT = (t) => { t = Math.max(0, Math.floor(t)); const d = Math.
 /* ---------------- 1. JOURNAL & ALARMS ---------------- */
 CDU.log = function (S, src, msg) { S.journal.unshift({ t: S.t, src, msg }); if (S.journal.length > 400) S.journal.length = 400; };
 const dev = (S, t, f) => S.ctl[t].mode === 'AUTO' && Math.abs(S.ctl[t].pv - S.ctl[t].sp) > f;
+const trendInterval = (S) => {
+  const stage = S.gp?.pumpWork?.stage;
+  return stage && stage !== 'complete' && stage !== 'cancelled' ? 5 : 30;
+};
 const run = (S) => S.p.F > 300 && S.circ === 'NORMAL';
 const lab = (S, k) => S.p.lab && S.p.lab[k];
 const offs = (S, k) => { const g = CDU.GRADES[S.target], v = lab(S, k); if (!g.spec[k] || v == null) return false; return v < g.spec[k][0] || v > g.spec[k][1]; };
@@ -36,6 +40,8 @@ const ALM = [
   ['DP506', 'PDIC-506', 3, 'Mixing valve ΔP outside 0.8–1.8 kg/cm²', 'preheat', (S) => S.eq.DSAL && run(S) && (S.p.dp2 < 0.8 || S.p.dp2 > 1.8 || S.p.dp1 < 0.8 || S.p.dp1 > 1.8)],
   ['TDI007', 'TDIC-007', 3, 'Cold train branch ΔT > 8 °C', 'preheat', (S) => run(S) && Math.abs(S.ctl['TDIC-007'].pv) > 8],
   ['TDI015', 'TDIC-015', 3, 'Hot train branch ΔT > 8 °C', 'preheat', (S) => run(S) && Math.abs(S.ctl['TDIC-015'].pv) > 8],
+  ['PAL6001', 'PI-6001D', 2, 'Duty crude charge pump discharge low < ' + CDU.PUMP_LOW_BAR + ' bar(g)', 'preheat',
+    (S) => S.eq.P6001 && CDU.pumpReadings(S).discharge < CDU.PUMP_LOW_BAR],
   ['P6001', 'P-6001', 1, 'Crude charge pumps P-6001 STOPPED', 'preheat', (S) => !S.eq.P6001 && S.circ === 'NORMAL' && S.eq.BURN],
   ['P1101', 'P-1101', 1, 'Crude booster pumps P-1101 STOPPED', 'preheat', (S) => !S.eq.P1101 && S.circ === 'NORMAL' && S.eq.BURN],
   // 200 heater
@@ -151,6 +157,8 @@ CDU.HV = {
   Flgo: ['LGO FQIC-020', 't/h', S => S.p.Flgo], Fhgo: ['HGO FQIC-024', 't/h', S => S.p.Fhgo], Fres: ['Residue rundown', 't/h', S => S.p.FresProd], Flpg: ['LPG FQIC-037', 't/h', S => S.p.Flpg],
   OF: ['Overflash', '% feed', S => S.p.OF], Qabs: ['Heater absorbed duty', 'MW', S => S.p.Qabs], FG: ['Fuel gas', 't/h', S => S.p.FG], O2: ['Flue gas O2', '%', S => S.p.O2], skin: ['Max tube skin', '°C', S => S.p.skinMax],
   Qtpa: ['Top PA duty E-1112', 'MW', S => S.p.Qtpa], QkPA: ['Kero PA UIC-029', 'MW', S => S.p.QkPA], QlPA: ['LGO PA UIC-032', 'MW', S => S.p.QlPA], QhPA: ['HGO PA UIC-031', 'MW', S => S.p.QhPA],
+  pumpD: ['PI-6001D discharge', 'bar(g)', S => CDU.pumpReadings(S).discharge],
+  pumpS: ['PI-6001S suction', 'bar(g)', S => CDU.pumpReadings(S).suction],
   Ptop: ['T-1101 top pressure', 'kg/cm²g', S => S.p.Ptop], P1103: ['D-1103 PIC-064', 'kg/cm²g', S => S.p.P1103], Pd: ['Desalter PIC-011', 'kg/cm²g', S => S.p.Pd], P1104: ['D-1104 PIC-068', 'kg/cm²g', S => S.p.P1104],
   Lbot: ['T-1101 bottoms LIC-007', '%', S => S.p.Lbot], L1103: ['D-1103 naphtha LIC-038', '%', S => S.p.L1103], L1: ['D-01 interface LIC-003', '%', S => S.p.L1], L2: ['D-02 interface LIC-006', '%', S => S.p.L2],
   salt: ['Desalted salt', 'ppm', S => S.p.salt], bsw: ['Desalted BS&W', 'vol%', S => S.p.bsw],
@@ -163,6 +171,7 @@ CDU.TRENDS = {
   temps: ['Heater & column temperatures', ['COT', 'COTsp', 'Tfz', 'Tbot']],
   top: ['Column top & dew point', ['Ttop', 'Tdew', 'Ptop', 'P1103']],
   profile: ['Draw tray temperatures', ['Tk', 'Tl', 'Th', 'Ttop']],
+  chargepump: ['Crude charge pump', ['pumpD', 'pumpS']],
   preheat: ['Preheat train', ['Tcold', 'Tdes', 'Thot', 'F']],
   prod: ['Production', ['Fnap', 'Fkero', 'Flgo', 'Fhgo', 'Fres']],
   quality: ['Quality (lab)', ['KFL', 'LFL', 'R360', 'POUR']],
@@ -188,7 +197,7 @@ CDU.advance = function (S, secs) {
     CDU.evalAlarms(S);
     CDU.procEval(S);
     if (S.t >= S.nextSample) { takeSample(S, 'ROUTINE'); S.nextSample += 3600; }
-    if (S.t >= S.histNext) { sampleHist(S); S.histNext = S.t + 30; }
+    if (S.t >= S.histNext) { sampleHist(S); S.histNext = S.t + trendInterval(S); }
   }
 };
 
@@ -644,7 +653,7 @@ function onState(m) {
   if (LR.hist.t.length && S.t < LR.hist.t[LR.hist.t.length - 1]) { LR.hist = { t: [], d: {} }; histNext = 0; }
   for (const t in S.ctl) Object.assign(S.ctl[t], { e1: 0, e2: 0 });
   S.hist = LR.hist; rt.S = S;
-  if (S.t >= histNext) { sampleHist(S); histNext = S.t + 30; }
+  if (S.t >= histNext) { sampleHist(S); histNext = S.t + trendInterval(S); }
   CDU.render();
 }
 async function nameOf(m) {

@@ -77,6 +77,7 @@
       <button class="btn" id="btn-coop">Crew radio</button>
       <button class="btn" id="btn-crew">Role &amp; character</button>
       <button class="btn" id="btn-briefing">Briefing</button>
+      <button class="btn" id="btn-shift-work">Shift work &amp; permits</button>
       <button class="btn" id="btn-labels">Equipment tags</button>
       <button class="btn" id="btn-sound">Alarm sound off</button>
       <label class="motion-setting"><input type="checkbox" id="reduced-motion"> Reduce camera motion</label>
@@ -91,12 +92,12 @@
     <label for="stamina-bar">Stamina</label><meter id="stamina-bar" min="0" max="100" value="100">100</meter>
     <p id="field-condition" role="status"></p>
   </aside>
-  <aside id="drill-card" class="hidden" aria-label="Heater inspection">
-    <strong>Heater inspection</strong>
+  <aside id="drill-card" class="hidden" aria-labelledby="drill-title">
+    <strong id="drill-title">Heater inspection</strong>
     <p id="drill-objective"></p>
+    <p id="drill-radio" class="hidden" role="status"></p>
     <p id="work-status" role="status" class="hidden"></p>
   </aside>
-  <button id="hse-control" class="btn hidden">Stop heater work</button>
 
   <dialog id="field-report">
     <div class="field-report-head"><h2 id="field-report-title"></h2><button type="button" id="close-field-report" class="btn">Close</button></div>
@@ -279,6 +280,7 @@
       <div class="modal-tag" id="modal-tag">SHIFT BRIEFING</div>
       <h2 id="modal-title">CDU Unit 11</h2>
       <p id="modal-body"></p>
+      <section id="shift-handover"></section>
       <ul id="modal-list"></ul>
       <div class="modal-note">Training model built from public training material and textbook theory — not design data. Walk the plant, operate field equipment with <kbd>E</kbd>, and run the unit from the DCS with <kbd>Q</kbd>.</div>
       <div class="modal-actions">

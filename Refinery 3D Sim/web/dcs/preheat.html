@@ -18,13 +18,18 @@
 const fx = UI.fx;
 UI.page({
   defaultTag: 'PIC-011',
-  side: ['kpi', 'trend:preheat', 'trend:desalter'],
+  side: ['kpi', 'trend:chargepump', 'trend:preheat', 'trend:desalter'],
   draw(d) {
     d.label(20, 26, 'AREA 100 — CRUDE PREHEAT TRAINS AND DESALTING A-1101', 'lbl big');
     // ---- crude from tankage, charge pumps, blend station
     d.link(14, 92, 'CRUDE TK-6001/2', 'utilities.html', 'l');
     d.pipe([[128, 92], [160, 92]], 'crude', { noArrow: true });
-    d.motor(176, 92, 'P6001', 'pump', 'P-6001 A/B/C');
+    d.motor(176, 92, 'P6001', 'pump', 'P-6001 A/B');
+    d.ind(20, 330, 'PI-6001D discharge', S => CDU.pumpReadings(S).discharge, 'bar(g)', 1, 95, 'PI-6001D');
+    d.ind(128, 330, 'PI-6001S suction', S => CDU.pumpReadings(S).suction, 'bar(g)', 1, 95);
+    d.dyn(20, 315, S => 'DUTY · P-6001' + (S.fv?.duty || 'A'), 'lbl s');
+    d.ind(236, 330, 'Suction block', S => CDU.pumpReadings(S).suctionValve, '%', 0, 95);
+    d.ind(344, 330, 'Discharge block', S => CDU.pumpReadings(S).dischargeValve, '%', 0, 95);
     d.tag(20, 128, 'HIC-002');
     d.sel(20, 192, 'HS-003 charge source', ['FLUSH', 'CRUDE'], S => S.feedSrc, v => CDU.cmd({ type: 'src', v }));
     d.pipe([[190, 92], [262, 92]], 'crude', { noArrow: true });

@@ -15,15 +15,16 @@ export function heaterTransferTemperature(process) {
 
 export const HEATER_DRILL = 'field:heater-inspection';
 export const DRILL_STEPS = [
-  'Collect a harness at the control room',
+  'Collect a harness and get the H-1101 permit issued in CR-101',
   'Reach the marked H-1101 access lane',
   'Clip onto the ladder lifeline and inspect the first platform',
+  'Review and sign off the H-1101 permit at the platform',
   'Descend and collect a spot sample at LAB-101',
 ];
 
 export function createFieldState() {
   return { health: 100, stamina: 100, harness: false, earmuffs: false, attached: null, heat: 0,
-    lastBurn: -Infinity, shakeUntil: 0, coffeeUntil: 0, exhausted: false, step: 0 };
+    temperatures: new Map(), lastBurn: -Infinity, shakeUntil: 0, coffeeUntil: 0, exhausted: false, step: 0 };
 }
 
 export function surfaceDistance(pose, surface) {
@@ -37,6 +38,25 @@ export function surfaceDistance(pose, surface) {
   return Math.hypot(horizontal, vertical);
 }
 
+// Simplified surface response for the game, with residual heat after the fluid cools.
+const THERMAL = {
+  bare: { exposure: 0.90, seconds: 24 },
+  jacket: { exposure: 0.11, seconds: 40 },
+  flange: { exposure: 0.80, seconds: 34 },
+};
+
+export function surfaceTemperature(state, surface, process, dt = 0) {
+  const fluid = streamTemperature(process, surface.temperaturePoint);
+  const thermal = THERMAL[surface.finish];
+  if (fluid == null || !thermal) return fluid;
+  const air = streamTemperature(process, 'Tair') ?? 25;
+  const target = air + (fluid - air) * thermal.exposure;
+  const previous = state.temperatures.get(surface) ?? target;
+  const current = previous + (target - previous) * -Math.expm1(-dt / thermal.seconds);
+  if (dt) state.temperatures.set(surface, current);
+  return current;
+}
+
 export function updateFieldState(state, { dt, now, pose, running, surfaces, process }) {
   const recovery = now < state.coffeeUntil ? 22 : 13;
   const effort = pose.climbing && pose.moving ? 9 : running && pose.moving ? 17 : 0;
@@ -46,19 +66,19 @@ export function updateFieldState(state, { dt, now, pose, running, surfaces, proc
 
   let closest = null;
   let distance = Infinity;
+  let contactTemperature = null;
   for (const surface of surfaces) {
-    const temperature = streamTemperature(process, surface.temperaturePoint);
-    // Simplified gameplay threshold, applied to each registered exposed stream.
-    if (temperature == null || temperature < 90) continue;
+    const temperature = surfaceTemperature(state, surface, process, dt);
+    if (temperature == null || temperature < 68) continue;
     const d = surfaceDistance(pose, surface);
     if (d < distance) { distance = d; closest = surface; }
+    if (d <= TOUCH_MARGIN) contactTemperature = Math.max(contactTemperature ?? 0, temperature);
   }
-  const heat = distance <= DANGER_DISTANCE ? 2 : distance <= 1.55 ? 1 : 0;
-  if (heat === 2 && state.heat !== 2) state.shakeUntil = now + 0.34;
-  state.heat = heat;
-  const burned = distance <= TOUCH_MARGIN && now - state.lastBurn >= 1.15 && state.health > 0;
+  state.heat = contactTemperature != null ? 3 : distance <= DANGER_DISTANCE ? 2 : distance <= 1.55 ? 1 : 0;
+  const burned = contactTemperature != null && now - state.lastBurn >= 1.15 && state.health > 0;
   if (burned) {
-    state.health = Math.max(0, state.health - 16);
+    const damage = contactTemperature >= 120 ? 16 : 8;
+    state.health = Math.max(0, state.health - damage);
     state.lastBurn = now;
     state.shakeUntil = now + 0.34;
   }

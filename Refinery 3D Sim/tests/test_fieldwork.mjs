@@ -17,7 +17,7 @@ test('heat warning escalates before contact and burns only on contact', () => {
   assert.equal(state.heat, 1);
   frame(state, { x: 0.85, now: 2 });
   assert.equal(state.heat, 2);
-  assert.ok(state.shakeUntil > 2);
+  assert.equal(state.shakeUntil, 0);
   assert.equal(state.health, 100);
   assert.equal(frame(state, { x: 0.53, now: 3 }).burned, true);
   assert.equal(state.health, 84);
@@ -77,4 +77,20 @@ test('each exposed stream uses its own temperature and ignores missing values', 
   assert.equal(update({ COT: 360, Tdes: 45 }, 2).burned, false);
   assert.equal(update({ COT: 45, Tdes: 140 }, 3).burned, true);
   assert.equal(state.health, 84);
+});
+
+test('insulation changes the surface hazard while a flange stays hot after shutdown', () => {
+  const state = createFieldState();
+  const jacket = { ...surfaces[0], finish: 'jacket' };
+  const flange = { ...surfaces[0], x: 3, finish: 'flange' };
+  const advance = (x, now, COT, dt = 0.1) => updateFieldState(state, {
+    dt, now, pose: { x, y: 0, z: 0 }, running: false, surfaces: [jacket, flange], process: { COT, Tair: 25 },
+  });
+  assert.equal(advance(0.53, 1, 350).burned, false);
+  assert.equal(advance(3.53, 2, 350).burned, true);
+  assert.equal(state.heat, 3);
+  assert.ok(state.shakeUntil > 2);
+  assert.equal(advance(3.53, 4, 25).burned, true);
+  assert.equal(advance(3.53, 180, 25, 176).burned, false);
+  assert.equal(state.heat, 0);
 });

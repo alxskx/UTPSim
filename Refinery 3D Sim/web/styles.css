@@ -494,8 +494,9 @@ body.dcs-open .plant-alert { z-index: 45; top: 44px; }
 .motion-setting { display: flex; align-items: center; gap: 6px; font-size: 12px; }
 
 #heat-warning { pointer-events: none; position: fixed; inset: 0; z-index: 11; opacity: 0; transition: opacity 130ms linear; }
-#heat-warning[data-level="1"] { opacity: 1; box-shadow: inset 0 0 90px 12px #eab3088c; }
-#heat-warning[data-level="2"] { opacity: 1; box-shadow: inset 0 0 125px 20px #ff3030be; }
+#heat-warning[data-level="1"] { opacity: 1; box-shadow: inset 0 0 90px 12px #eab30847; }
+#heat-warning[data-level="2"] { opacity: 1; box-shadow: inset 0 0 96px 12px #f59e0b8a; }
+#heat-warning[data-level="3"] { opacity: 1; box-shadow: inset 0 0 125px 20px #ff3030be; }
 #field-status, #drill-card { position: fixed; z-index: 16; max-width: min(280px, 55vw); border-radius: 4px; background: #161a1be8; color: #f3f2e9; padding: 9px 11px; font-size: 12px; }
 #field-status { bottom: 14px; left: 14px; display: grid; grid-template-columns: auto minmax(64px, 125px); column-gap: 10px; align-items: center; }
 #field-status meter { width: 100%; accent-color: #7cc48c; }
@@ -507,7 +508,6 @@ body.dcs-open .plant-alert { z-index: 45; top: 44px; }
 #field-condition:empty { display: none; }
 #drill-card { top: 58px; left: 12px; }
 #work-status { color: #ffcc91; }
-#hse-control { position: fixed; right: 12px; top: 58px; z-index: 19; }
 #coop-connection { position: fixed; right: 12px; top: 100px; z-index: 26; background: #342b1e; color: #fff1cf; padding: 9px 12px; max-width: calc(100% - 24px); }
 #field-report { color: #eef0e9; background: #202526; border: 1px solid #616861; border-radius: 6px; width: min(680px, calc(100% - 24px)); max-height: 85vh; padding: 18px; }
 #field-report::backdrop { background: #101516a5; }
@@ -521,7 +521,7 @@ body.dcs-open .plant-alert { z-index: 45; top: 44px; }
 .cam-bar { left: auto; right: 12px; bottom: 12px; transform: none; display: block; background: #161a1be8; }
 .cam-bar summary { cursor: pointer; padding: 2px 6px; }
 .cam-bar nav { display: flex; flex-wrap: wrap; gap: 3px; max-width: min(430px, calc(100vw - 24px)); margin-top: 5px; }
-body.dcs-open #field-status, body.dcs-open #drill-card, body.dcs-open #heat-warning, body.dcs-open #hse-control { display: none; }
+body.dcs-open #field-status, body.dcs-open #drill-card, body.dcs-open #heat-warning { display: none; }
 body.touch #field-status { top: 15%; left: 8px; bottom: auto; }
 body.touch #drill-card { left: 8px; top: 25%; max-width: 190px; }
 body.touch .inspector-toast { top: 98px; bottom: auto; left: auto; right: 8px; max-width: min(300px, 60vw); }
@@ -629,3 +629,14 @@ body.dcs-open #field-notice { display: none; }
 .pfd-tab td:last-child { text-align: right; font-family: var(--font-mono); }
 .pfd-tab a { color: var(--accent); }
 .docs-info .info-x { position: absolute; right: 4px; top: 2px; font-size: 14px; }
+
+.shift-record { display: grid; gap: 6px; margin: 8px 0 16px; }
+.shift-record div { display: grid; gap: 6px; grid-template-columns: minmax(110px, 145px) 1fr; padding: 7px 0; border-bottom: 1px solid #596260; }
+.shift-record dt { color: #aab7b4; }
+.shift-record dd { margin: 0; }
+.shift-work-section + .shift-work-section { border-top: 1px solid #596260; margin-top: 14px; padding-top: 8px; }
+.shift-work-section h3 { margin: 4px 0 8px; }
+.shift-work-section p { margin: 8px 0; }
+.shift-work-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.shift-work-actions select { margin-left: 4px; }
+.instrument-reading { font-variant-numeric: tabular-nums; color: #d8eedb; }

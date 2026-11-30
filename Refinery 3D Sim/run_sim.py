@@ -183,6 +183,8 @@ def _allows_cdu_action(player: dict, command: object) -> bool:
         return pose["y"] <= 0.55 and 36.3 <= pose["x"] <= 45.7 and 25.3 <= pose["z"] <= 32.7
     if kind in ("fieldValve", "motor") and isinstance(source, str) and source.startswith("FIELD"):
         return pose["z"] < GATE_Z and player["roleKey"] in ("field", "engineer", "hse")
+    if kind == "shiftWork":
+        return _allows_shift_work(player, command)
     # Crew procedure commands (task panel): who may do what, from anywhere on the radio
     if kind == "game":
         op, role = command.get("op"), player["roleKey"]
@@ -206,6 +208,36 @@ def _allows_cdu_action(player: dict, command: object) -> bool:
     return (player["roleKey"] in ("board", "engineer") or kind in ("ack", "alertClose", "spot")
             or (kind == "esd" and player["roleKey"] == "hse"))
 
+
+
+def _allows_shift_work(player: dict, command: dict) -> bool:
+    pose, role = player["pose"], player["roleKey"]
+    x, y, z = pose["x"], pose["y"], pose["z"]
+    if z >= GATE_Z or player.get("carry") or pose.get("seat") == "clinic-rest" or pose.get("vehicle", {}).get("driving"):
+        return False
+    in_control = y <= 0.55 and 18.3 <= x <= 31.7 and 25.3 <= z <= 34.7
+    field = role in ("field", "engineer", "hse")
+    at_heater = field and pose.get("harness") and abs(y - 4.3) < 0.5 and (x + 1.6) ** 2 + (z + 0.1) ** 2 <= 0.85 ** 2
+    op = command.get("op")
+    if op in ("pumpStart", "pumpDispatch", "pumpAuthorize", "pumpVerify", "pumpCancel"):
+        return in_control and role in ("board", "engineer")
+    if op in ("pumpReport", "pumpRepair"):
+        unit = command.get("unit")
+        if not field or y >= 0.6 or unit not in ("A", "B"):
+            return False
+        station_z = 1.0 if unit == "A" else 5.5
+        return (x + 29.4) ** 2 + (z - station_z) ** 2 <= 1.65 ** 2
+    if op == "permitRequest":
+        return field
+    if op in ("permitIssue", "permitResume"):
+        return in_control and role == "hse"
+    if op == "permitStop":
+        return role == "hse"
+    if op == "permitInspect":
+        return bool(at_heater)
+    if op == "permitClose":
+        return (in_control and role == "hse") or bool(at_heater)
+    return False
 
 def coop_join(payload: dict) -> tuple[int, dict]:
     now = time.time()
@@ -558,10 +590,13 @@ def coop_sync(payload: dict) -> tuple[int, dict]:
                             continue
                         if act["type"] == "cdu" and not _allows_cdu_action(player, act.get("payload")):
                             continue
+                        command = act.get("payload")
+                        if act["type"] == "cdu" and command["type"] == "shiftWork":
+                            command = {**command, "solo": False, "by": f"{player['callsign']} {player['name']}"}
                         room["pendingActions"].append({
                             "from": player["callsign"],
                             "type": act["type"],
-                            "payload": act.get("payload"),
+                            "payload": command,
                         })
                         changed = True
         if changed:

@@ -7,12 +7,15 @@
  */
 import { EQUIPMENT_META, FIELD_MOTORS } from './equipment.js';
 import { createRefineryScene } from './scene.js';
-import { HEATER_DRILL, DRILL_STEPS, HEATER_TRANSFER, heaterTransferTemperature, streamTemperature } from './fieldwork.js';
+import { HEATER_DRILL, DRILL_STEPS, HEATER_TRANSFER, heaterTransferTemperature, streamTemperature, surfaceTemperature } from './fieldwork.js';
 import { createCoopClient } from './coop.js';
 import { createCrewComms } from './crewchat.js';
 import { createCduBridge } from './cdubridge.js';
 import { createTaskPanel } from './taskpanel.js';
+import { PUMP_STEPS, shiftSummary, workAllowed } from './shiftwork.js';
+import { createShiftPanel, handoverDetails } from './shiftpanel.js';
 import { createPlantDocs } from './plantdocs.js';
+import { GATE } from './site.js';
 import {
   ROLES, ROLE_KEYS, SKIN_TONES, HAIR_STYLES, HAIR_COLORS, BUILDS, canSendDcs, canDoField, loadProfile, saveProfile,
 } from './roles.js';
@@ -102,7 +105,11 @@ const reducedMotionInput = $('reduced-motion');
 reducedMotionInput.checked = matchMedia('(prefers-reduced-motion: reduce)').matches;
 let drill = false;
 let shiftId = '';
-let workHold = '';
+let previousHandover = null;
+let stationUnit = null;
+const heaterPermit = () => S()?.gp?.heaterPermit;
+const heaterHeld = () => heaterPermit()?.status === 'held';
+const heaterPermitted = () => heaterPermit()?.status === 'active';
 let fieldEvents = [];
 let sampleRequest = null;
 let selectedSample = null;
@@ -137,8 +144,8 @@ function resetFieldRun() {
 }
 
 function startShift(value) {
+  previousHandover = shiftSummary(S());
   resetFieldRun();
-  workHold = '';
   drill = value === HEATER_DRILL;
   shiftId = newRequestId();
   bridge.startSession(drill ? 'steady:BACH HO' : value);
@@ -147,16 +154,25 @@ function startShift(value) {
   showBriefingModal();
 }
 
-function isHseOfficer() {
-  if (isSolo()) return profile.role === 'hse';
-  const session = coop.getSession();
-  return session?.players.some((p) => p.playerId === session.playerId && p.roleKey === 'hse');
+function shiftWorkContext() {
+  const pose = sceneCtrl?.getEngineerPose();
+  const near = sceneCtrl?.getNearbyEquipment();
+  const field = sceneCtrl?.getFieldState();
+  const available = sceneCtrl?.getEngineerMode() && field?.health > 0 && !pose?.vehicle?.driving && pose?.seat !== 'clinic-rest' && !sceneCtrl.getRescue().carry;
+  return {
+    role: dcsRole(), solo: isSolo(), inPlant: available && pose.z < GATE.z,
+    inControl: available && sceneCtrl.canUseDcs(),
+    pump: available && near?.kind === 'pump_lcs' ? near.pump : null,
+    atHeater: available && near?.id === 'heater-platform',
+    harness: Boolean(field?.harness),
+  };
 }
 
-function applyWorkHold(stopped, officer) {
-  if (Boolean(workHold) === stopped) return;
-  workHold = stopped ? officer : '';
-  logField(stopped ? `${officer} stopped H-1101 work` : `${officer} cleared H-1101 work`);
+function sendShiftWork(op, data = {}) {
+  const context = shiftWorkContext();
+  if (!workAllowed(op, context)) return;
+  const callsign = coop.getSession()?.callsign;
+  bridge.shiftWork(op, { ...data, unit: context.pump, solo: context.solo, by: callsign ? `${callsign} ${profile.name}` : profile.name });
 }
 
 // ---------------------------------------------------------------------------
@@ -386,9 +402,9 @@ function updatePumpHum() {
   let level = 0;
   for (const p of sceneCtrl.getPumpPositions()) {
     const d = Math.hypot(ep.x - p.x, ep.z - p.z);
-    level = Math.max(level, p.spin * Math.max(0, 1 - d / 16));
+    level = Math.max(level, p.spin * Math.max(0, 1 - d / 18));
   }
-  pumpHum.gain.gain.setTargetAtTime(0.05 * level * level, audioCtx.currentTime, 0.15);
+  pumpHum.gain.gain.setTargetAtTime((sceneCtrl.getActiveRoom() ? 0.012 : 0.05) * level * level, audioCtx.currentTime, 0.15);
 }
 
 function pumpLoudness(pumpId) {
@@ -426,18 +442,18 @@ const coop = createCoopClient({
   onPulse: () => bridge.pulse(),
   getSimSnapshot: () => {
     const cdu = bridge.getHostState();
-    return cdu ? { cdu, worldHours, drill, shiftId, workHold } : null;
+    return cdu ? { cdu, worldHours, drill, shiftId } : null;
   },
   onStateSync: (snap) => {
     if (!snap) return;
-    if (typeof snap.cdu === 'string') bridge.deliverState(snap.cdu);
     if (typeof snap.worldHours === 'number') worldHours = snap.worldHours;
     if (typeof snap.shiftId === 'string' && shiftId !== snap.shiftId) {
+      previousHandover = shiftSummary(S());
       resetFieldRun();
       shiftId = snap.shiftId;
     }
     drill = snap.drill === true;
-    if (typeof snap.workHold === 'string') applyWorkHold(Boolean(snap.workHold), snap.workHold || 'HSE');
+    if (typeof snap.cdu === 'string') bridge.deliverState(snap.cdu);
   },
   onRemotePlayers: (players, selfId) => {
     sceneCtrl?.syncRemotePlayers(players, selfId);
@@ -461,7 +477,6 @@ const coop = createCoopClient({
   onHostActions: (actions) => {
     for (const act of actions) {
       if (act.type === 'cdu') bridge.deliverCmd(act.payload, act.from);
-      else if (act.type === 'heater_work' && typeof act.payload === 'boolean') applyWorkHold(act.payload, act.from);
     }
   },
   onChatUpdate: (chat) => {
@@ -691,7 +706,8 @@ try {
       $('look-hint').classList.toggle('hidden', !on);
       walkHint.classList.toggle('hidden', on || IS_TOUCH || dcsOpen);
     },
-    isWorkStopped: () => Boolean(workHold),
+    isWorkStopped: heaterHeld,
+    isHeaterPermitted: heaterPermitted,
     reducedMotion: () => reducedMotionInput.checked,
     onBurn: (source, health) => {
       lastBurnLabel = health ? `Burn · ${source}` : `Downed · ${source}`;
@@ -762,9 +778,11 @@ function showBriefingModal() {
       'Walk the plant (WASD or the on-screen stick) and inspect equipment with E',
       'Pack your staff ID at your hostel locker, then present it at the security gate.',
       'Use the CR-101 console or press Q once inside the control room.',
-      'Start / stop the crude charge pumps P-6001A/B at their local stations',
+      'Open Shift work & permits from CR-101 to start the pump exercise.',
       'Restart tripped motors from the MCC-101 substation, check samples in LAB-101',
     ];
+  const snapshot = previousHandover ?? shiftSummary(s);
+  $('shift-handover').innerHTML = `<strong>${previousHandover ? 'Previous shift at ' + CDU.fmtT(snapshot.t) : 'Current shift handover'}</strong>${handoverDetails(snapshot)}`;
   modalList.innerHTML = (drill ? DRILL_STEPS : items).map((o) => `<li>${escapeHtml(o)}</li>`).join('');
   modalOverlay.classList.remove('hidden');
   syncMovementLock();
@@ -784,7 +802,11 @@ function liveSummary(id) {
   const c = (t) => s.ctl[t];
   switch (id) {
     case 'TK-6001': return `Bach Ho in charge ${fmt(p.xBH * 100, 0)} % (HIC-002) · feed from tankage ${fmt(p.Fin, 0)} t/h`;
-    case 'P-6001': return `P-6001 ${s.eq.P6001 ? 'RUNNING' : 'STOPPED'} · desalter PIC-011 ${fmt(p.Pd, 2)} kg/cm²g · charge FIC-069 ${fmt(p.F, 0)} t/h`;
+    case 'P-6001': {
+      const unit = s.fv?.duty || 'A';
+      const reading = CDU.pumpReadings(s, unit);
+      return `P-6001${unit} ${reading.running ? 'RUNNING' : 'STOPPED'} · PI-6001D ${fmt(reading.discharge)} bar(g) · charge FIC-069 ${fmt(p.F, 0)} t/h`;
+    }
     case 'D-1101': return `Desalter PIC-011 ${fmt(p.Pd, 2)} kg/cm²g · ${fmt(p.Tdes, 0)} °C · D-01 ${fmt(p.L1, 0)} % · D-02 ${fmt(p.L2, 0)} % · salt ${fmt(p.salt, 2)} ppm · TR ${s.eq.XFMR ? 'ON' : 'OFF'}`;
     case 'P-1101': return `P-1101 ${s.eq.P1101 ? 'RUNNING' : 'STOPPED'} · P-1118 ${s.eq.P1118 ? 'ON' : 'OFF'} · P-1119 ${s.eq.P1119 ? 'ON' : 'OFF'} · charge ${fmt(p.F, 0)} t/h`;
     case 'T-1102': return `Kero T-1102 ${fmt(p.Lk, 0)} % · LGO T-1103 ${fmt(p.Ll, 0)} % · HGO T-1104 ${fmt(p.Lh, 0)} % · kero ${fmt(p.Fkero, 0)} t/h · LGO ${fmt(p.Flgo, 0)} t/h`;
@@ -813,8 +835,23 @@ function liveSummary(id) {
 
 const SAMPLE_TESTS = ['C5', 'C4N', 'KFL', 'FRZ', 'SMK', 'GNK', 'LFL', 'POUR', 'GKL', 'OLH', 'CCR', 'R360'];
 
+const shiftPanel = createShiftPanel({
+  CDU, getState: S, getContext: shiftWorkContext, sendWork: sendShiftWork,
+  openTrend: () => {
+    fieldReport.close();
+    if (sceneCtrl.canUseDcs()) openDcs('trends#chargepump');
+  },
+  operatePump: () => {
+    const near = sceneCtrl.getNearbyEquipment();
+    if (near?.kind !== 'pump_lcs' || near.pump !== stationUnit || !fieldAllowed()) return;
+    fieldReport.close();
+    operateLocalPump(near.pump, near.target);
+  },
+});
+
 function showFieldReport(kind) {
   reportKind = kind;
+  shiftPanel.reset();
   setShiftMenu(false);
   sceneCtrl?.releaseMouseLook();
   if (!fieldReport.open) fieldReport.showModal();
@@ -823,10 +860,12 @@ function showFieldReport(kind) {
 }
 
 function debriefEntries() {
-  const process = (S()?.journal ?? []).map((entry) => ({
-    time: entry.t, message: `${entry.src} · ${entry.msg}`,
-  }));
-  return [...process.reverse(), ...fieldEvents].sort((a, b) => a.time - b.time);
+  const s = S();
+  const unique = new Map();
+  for (const { t, src, msg } of [...(s?.gp?.shiftEvents || []), ...(s?.journal || [])]) {
+    unique.set(`${t}:${src}:${msg}`, { time: t, message: `${src} · ${msg}` });
+  }
+  return [...unique.values(), ...fieldEvents].sort((a, b) => a.time - b.time);
 }
 
 function renderFieldReport() {
@@ -834,11 +873,16 @@ function renderFieldReport() {
   const title = $('field-report-title');
   const body = $('field-report-body');
   $('export-debrief').classList.toggle('hidden', reportKind !== 'debrief');
+  if (reportKind === 'work' || reportKind === 'pump') {
+    title.textContent = reportKind === 'work' ? 'Shift work' : 'Crude charge pump local station';
+    shiftPanel.render(body, reportKind === 'pump' ? stationUnit : null);
+    return;
+  }
   if (reportKind === 'debrief') {
     title.textContent = 'Shift debrief';
-    const entries = debriefEntries().slice(-60);
-    body.innerHTML = entries.length ? `<ol>${entries.map(({ time, message }) =>
-      `<li><time>${CDU.fmtT(time)}</time> · ${escapeHtml(message)}</li>`).join('')}</ol>` : '<p>No shift events yet.</p>';
+    const entries = debriefEntries();
+    body.innerHTML = handoverDetails(shiftSummary(S())) + (entries.length ? `<h3>Shift timeline</h3><ol>${entries.map(({ time, message }) =>
+      `<li><time>${CDU.fmtT(time)}</time> · ${escapeHtml(message)}</li>`).join('')}</ol>` : '<p>No shift events yet.</p>');
     return;
   }
   title.textContent = 'LAB-101 · Spot sample';
@@ -900,7 +944,7 @@ function updateSample(s) {
     sceneCtrl?.signalSample();
     logField(`Sample #${sample.no} collected at LAB-101`);
     const field = sceneCtrl?.getFieldState();
-    if (drill && field?.step === 3) field.step = DRILL_STEPS.length;
+    if (drill && field?.step === 4) field.step = DRILL_STEPS.length;
   }
   if (s.t >= sample.due) {
     fieldToast(`Sample #${sample.no} ready · Review at the bench or in DCS Quality`);
@@ -929,13 +973,14 @@ function updateFieldHud() {
   const rescue = sceneCtrl.getRescue();
   const condition = field.health === 0
     ? (rescue.carrier ? 'Being carried to CL-101' : isSolo() ? 'Downed · Restart the shift in solo play' : 'Downed · Wait for a teammate')
-    : rescue.carry ? 'Carrying teammate · Take them to CL-101' : field.heat === 2 ? `${lastBurnLabel ? lastBurnLabel + ' · ' : 'Hot surface · '}Step back` :
+    : rescue.carry ? 'Carrying teammate · Take them to CL-101' : field.heat >= 2 ? `${lastBurnLabel ? lastBurnLabel + ' · ' : 'Hot surface · '}Step back` :
     field.heat === 1 ? 'Hot surface nearby' :
       lastBurnLabel || [
         field.attached ? 'Lifeline attached' : crouched ? 'Crouched' : field.harness ? 'Harness equipped' : '',
         field.earmuffs ? 'Earmuffs equipped' : '',
       ].filter(Boolean).join(' · ');
   if ($('field-condition').textContent !== condition) $('field-condition').textContent = condition;
+  if (drill && field.step === 0 && field.harness && heaterPermitted()) field.step = 1;
   if (drill && field.step === 1) {
     const { x, y, z } = sceneCtrl.getEngineerPose();
     if (y < 0.6 && x >= -5.1 && x <= -3.7 && z >= -0.4 && z <= 3.3) {
@@ -943,14 +988,19 @@ function updateFieldHud() {
       logField('Reached the marked H-1101 access lane');
     }
   }
-  $('drill-card').classList.toggle('hidden', !drill && !workHold);
-  $('drill-objective').textContent = drill ? DRILL_STEPS[field.step] ?? 'Round complete · Review the shift debrief' : '';
+  const pump = S()?.gp?.pumpWork;
+  if (drill && field.step === 3 && heaterPermit()?.status === 'closed') field.step = 4;
+  $('drill-card').classList.toggle('hidden', !drill && !heaterHeld() && !pump);
+  const latestRadio = pump && (S()?.gp?.shiftEvents ?? []).findLast(({ src, t }) => src === 'RADIO' && t >= pump.due);
+  const radioStatus = $('drill-radio');
+  const radioText = latestRadio?.msg || '';
+  if (radioStatus.textContent !== radioText) radioStatus.textContent = radioText;
+  radioStatus.classList.toggle('hidden', !radioText);
+  $('drill-title').textContent = drill || heaterHeld() ? 'Heater inspection' : 'Crude charge pump exercise';
+  $('drill-objective').textContent = drill ? DRILL_STEPS[field.step] ?? 'Round complete · Review the shift debrief' : pump ? PUMP_STEPS[pump.stage] : '';
   const workStatus = $('work-status');
-  workStatus.classList.toggle('hidden', !workHold);
-  workStatus.textContent = workHold ? `Stop work · ${workHold} · Descend if on the ladder` : '';
-  const safety = $('hse-control');
-  safety.classList.toggle('hidden', !isHseOfficer());
-  safety.textContent = workHold ? 'Clear heater work hold' : 'Stop heater work';
+  workStatus.classList.toggle('hidden', !heaterHeld());
+  workStatus.textContent = heaterHeld() ? `Stop work · ${heaterPermit().heldBy} · Descend if on the ladder` : '';
 }
 
 function useFieldStation(id, target) {
@@ -975,7 +1025,6 @@ function useFieldStation(id, target) {
     if (field.harness) return;
     sceneCtrl.playInteraction('harness', target);
     field.harness = true;
-    if (drill && field.step === 0) field.step = 1;
     logField('Harness checked and equipped');
     fieldToast('Harness equipped · Clip in at the ladder');
   } else if (id === 'earmuffs') {
@@ -992,10 +1041,13 @@ function useFieldStation(id, target) {
     lastBurnLabel = '';
     logField('First aid used at CR-101');
     fieldToast('First aid complete');
-  } else if (id === 'heater-platform' && !workHold) {
+  } else if (id === 'permit-board') {
+    showFieldReport('work');
+  } else if (id === 'heater-platform' && heaterPermitted()) {
     sceneCtrl.playInteraction('inspect', target);
+    sendShiftWork('permitInspect');
     const climb = sceneCtrl.getLastClimb();
-    if (drill && field.step === 2 && climb?.dir === 1 && climb.name === 'H-1101 platform 4.3 m') {
+    if (drill && field.step === 2 && workAllowed('permitInspect', shiftWorkContext()) && climb?.dir === 1 && climb.name === 'H-1101 platform 4.3 m') {
       field.step = 3;
       logField('H-1101 first platform inspected');
       fieldToast('Platform checked · Descend and collect a lab sample');
@@ -1007,7 +1059,16 @@ let inspectedPipe = null;
 
 function pipeReading(pipe) {
   const temperature = streamTemperature(S()?.p, pipe.temperaturePoint);
-  return temperature == null ? 'Stream temperature is not modeled for this run.' : `Stream temperature · ${fmt(temperature)} °C`;
+  if (temperature == null) return 'Stream temperature unavailable for this run.';
+  const state = sceneCtrl.getFieldState();
+  const finishes = {};
+  for (const surface of pipe.surfaces || []) {
+    const outer = surfaceTemperature(state, surface, S().p);
+    finishes[surface.finish] = Math.max(finishes[surface.finish] ?? -Infinity, outer);
+  }
+  const labels = { bare: 'External steel', jacket: 'Insulation jacket', flange: 'Exposed flange' };
+  return [`Fluid ${fmt(temperature)} °C`, ...Object.entries(finishes)
+    .map(([finish, outer]) => `${labels[finish]} ${fmt(outer)} °C`)].join(' · ');
 }
 
 function showPipeInspector(pipe) {
@@ -1171,8 +1232,11 @@ function updateProximityPrompt() {
     action = '';
   } else if (near.kind === 'ladder') {
     const heaterLadder = near.name.startsWith('H-1101');
-    if (near.dir > 0 && workHold && heaterLadder) text = 'Heater work stopped by HSE';
-    else if (near.dir > 0 && field.health <= 0) text = 'First aid required before climbing';
+    if (near.dir > 0 && heaterHeld() && heaterLadder) text = 'Heater work stopped by HSE';
+    else if (near.dir > 0 && heaterLadder && !heaterPermitted()) {
+      text = '[E] Active H-1101 permit required · Open permit board';
+      action = 'permit-board';
+    } else if (near.dir > 0 && field.health <= 0) text = 'First aid required before climbing';
     else if (near.requiresHarness && !field.harness) {
       text = '[E] Harness required · Check PPE at CR-101';
       action = 'ppe-notice';
@@ -1188,7 +1252,8 @@ function updateProximityPrompt() {
     const actions = {
       coffee: 'Use coffee machine', harness: 'Check and equip harness', 'first-aid': 'Use first aid',
       earmuffs: field.earmuffs ? 'Remove earmuffs' : 'Equip earmuffs',
-      'heater-platform': workHold ? 'Heater work stopped by HSE' : 'Inspect heater platform',
+      'heater-platform': !heaterPermitted() || heaterPermit()?.inspectedAt != null ? 'Review H-1101 access permit' : 'Inspect heater platform',
+      'permit-board': 'Open permit board',
       'sample-bench': selectedSample != null || sampleRequest ? 'Review spot sample' : 'Take spot sample',
     };
     if (near.id === 'computer') {
@@ -1198,7 +1263,7 @@ function updateProximityPrompt() {
       text = near.id.startsWith('chair-') ? (near.inside && sceneCtrl.canUseDcs() ? '[E] Sit down · [Q] Operate DCS' : '[E] Sit down') :
         near.id === 'clinic-rest' ? '[E] Sleep on rest bed' : near.id === 'clinic-bed' ? 'Treatment bed · CL-101' :
         near.id === 'hostel-locker' ? (sceneCtrl.atOwnLocker() ? '[E] Open locker and renovate room' : 'Assigned resident locker') : `[E] ${actions[near.id]}`;
-      action = near.id === 'clinic-bed' || (near.id === 'hostel-locker' && !sceneCtrl.atOwnLocker()) ? '' : `station:${near.id}`;
+      action = near.id === 'heater-platform' && (!heaterPermitted() || heaterPermit()?.inspectedAt != null) ? 'permit-board' : near.id === 'clinic-bed' || (near.id === 'hostel-locker' && !sceneCtrl.atOwnLocker()) ? '' : `station:${near.id}`;
     }
   } else if (near.id === 'CR-101' || near.id === 'DCS-01') {
     text = sceneCtrl.canUseDcs() ? 'Inside CR-101 · [Q] Operate DCS' : 'CR-101 door · [E] Walk inside';
@@ -1236,9 +1301,9 @@ function updateProximityPrompt() {
     text = `${near.tag} local station · ${running ? 'RUNNING' : 'STOPPED'} · PI discharge ${fmt(pi, 1)} kg/cm²g${why} · ${fieldAllowed() ? `[E] ${running ? 'STOP' : 'START'}` : 'field crew only'}`;
     action = fieldAllowed() ? `llcs:${near.eq}` : '';
   } else if (near.kind === 'pump_lcs') {
-    const running = v?.pumps[near.pump];
-    text = `P-6001${near.pump} local station · ${running ? 'RUNNING' : v?.dutyUnit === near.pump ? 'STOPPED (duty)' : 'STANDBY'} · ${fieldAllowed() ? `[E] ${running ? 'STOP' : 'START'}` : 'field crew only'}`;
-    action = fieldAllowed() ? `lcs:${near.pump}` : '';
+    const reading = CDU.pumpReadings(s, near.pump);
+    text = `P-6001${near.pump} · ${reading.running ? 'Running' : v.dutyUnit === near.pump ? 'Stopped (duty)' : 'Standby'} · PI-6001D ${fmt(reading.discharge)} bar(g) · [E] Local station`;
+    action = `pump-station:${near.pump}`;
   } else if (near.id === 'FV-092') {
     text = `FV-092 crude feed valve · PIC-011 OP ${fmt(s.ctl['PIC-011'].op, 0)} % · desalter ${fmt(s.p.Pd, 2)} kg/cm²g`;
   } else if (near.id === 'FT-069') {
@@ -1292,6 +1357,10 @@ function triggerProximityAction() {
     sceneCtrl.playInteraction('inspect');
     fieldToast('Harness required · PPE cabinet in CR-101');
     logField('Climb blocked · Harness required');
+  } else if (kind === 'permit-board') showFieldReport('work');
+  else if (kind === 'pump-station') {
+    stationUnit = arg;
+    showFieldReport('pump');
   } else if (kind === 'station') useFieldStation(arg, target);
   else if (kind === 'walk-lab') sceneCtrl?.walkToRoom('LAB-101');
   else if (kind === 'walk-clinic') sceneCtrl?.walkToRoom('CL-101');
@@ -1327,18 +1396,20 @@ function triggerProximityAction() {
     sceneCtrl.playInteraction('button', target);
     fieldCmd({ type: 'motor', eq: arg, on: !running }, `${tag} local ${running ? 'STOP' : 'START'}`);
   }
-  else if (kind === 'lcs' && s) {
-    const v = bridge.view();
-    const running = v?.pumps[arg];
-    sceneCtrl.playInteraction('button', target);
-    sceneCtrl.pressPumpButton(arg, running ? 'stop' : 'start');
-    if (running) fieldCmd({ type: 'motor', eq: 'P6001', on: false }, `P-6001${arg} STOP`);
-    else if (s.eq.P6001) fieldToast(`P-6001${v.dutyUnit} is already running — stop it first`);
-    else if (s.fail.p6001Trip && v.fv.tripped === arg) fieldToast(`P-6001${arg} is tripped (out for repair) — start the standby P-6001${arg === 'A' ? 'B' : 'A'}`);
-    else {
-      bridge.setDuty(arg);
-      fieldCmd({ type: 'motor', eq: 'P6001', on: true }, `P-6001${arg} START`);
-    }
+}
+function operateLocalPump(arg, target) {
+  const s = S();
+  if (!s) return;
+  const v = bridge.view();
+  const running = v?.pumps[arg];
+  sceneCtrl.playInteraction('button', target);
+  sceneCtrl.pressPumpButton(arg, running ? 'stop' : 'start');
+  if (running) fieldCmd({ type: 'motor', eq: 'P6001', on: false }, `P-6001${arg} STOP`);
+  else if (s.eq.P6001) fieldToast(`P-6001${v.dutyUnit} is already running — stop it first`);
+  else if (s.fail.p6001Trip && v.fv.tripped === arg) fieldToast(`P-6001${arg} is tripped (out for repair) — start the standby P-6001${arg === 'A' ? 'B' : 'A'}`);
+  else {
+    bridge.setDuty(arg);
+    fieldCmd({ type: 'motor', eq: 'P6001', on: true }, `P-6001${arg} START`);
   }
 }
 proximityHint.addEventListener('click', () => triggerProximityAction());
@@ -1349,6 +1420,7 @@ proximityHint.addEventListener('click', () => triggerProximityAction());
 const SPEEDS = [1, 2, 5, 10];
 function renderHud() {
   updateTabletButtons();
+  if (fieldReport.open && (reportKind === 'work' || reportKind === 'pump')) renderFieldReport();
   const s = S();
   if (!s) return;
   shiftTimerEl.textContent = CDU.fmtT(s.t);
@@ -1502,12 +1574,8 @@ $('export-debrief').addEventListener('click', () => {
   link.click();
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 });
-$('hse-control').addEventListener('click', () => {
-  if (!isHseOfficer()) return;
-  sceneCtrl?.playInteraction('safety');
-  if (isCoopClient) coop.sendAction('heater_work', !workHold);
-  else applyWorkHold(!workHold, coop.getSession()?.callsign ?? 'HSE');
-});
+$('btn-shift-work').addEventListener('click', () => showFieldReport('work'));
+$('field-report-body').addEventListener('click', shiftPanel.click);
 
 btnCoop.addEventListener('click', () => { setShiftMenu(false); coopOverlay.classList.toggle('hidden'); syncMovementLock(); });
 $('coop-close').addEventListener('click', () => { coopOverlay.classList.add('hidden'); syncMovementLock(); });

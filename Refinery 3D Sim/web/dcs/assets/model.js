@@ -267,7 +267,12 @@ CDU.step = function (S, dt) {
   // instructor 'fails in AUTO': the output ramps regardless of the PV (operator must take the loop to MAN)
   const failAuto = (tag, f, rate) => { if (f && C[tag].mode === 'AUTO') { C[tag].pv = tag === 'PIC-011' ? p.Pd : tag === 'LIC-003' ? p.L1 : p.P1103; C[tag].op = clamp(C[tag].op + rate * dt, 0, 100); return true; } return false; };
   if (!failAuto('PIC-011', F.pic011Fail, 0.05)) pidStep(C['PIC-011'], D['PIC-011'], p.Pd, dt);
-  const head = clamp((19 - p.Pd) / 7, 0, 2);
+  const discharge = chargePumpOutput(S);
+  const duty = S.fv?.duty || 'A';
+  if (p.pumpGaugeUnit !== duty || !Number.isFinite(p.pumpDischarge)) p.pumpDischarge = discharge.bar;
+  else p.pumpDischarge = lag(p.pumpDischarge, discharge.bar, 2.2, dt);
+  p.pumpGaugeUnit = duty;
+  const head = clamp((discharge.available - p.Pd) / 7, 0, 2);
   p.Fin = lag(p.Fin, run6001 ? C['PIC-011'].op / 100 * SPAN.FV092 * Math.sqrt(head) * (1 + N.ff) : 0, 4, dt);
   // pass flows (FCV-071…078) — pumps: P-1101 in NORMAL, P-1106 in SHORT / LONG circulation
   const suctP = p.Pd - (dsal ? p.dp1 + p.dp2 : 0.4) - 0.5;
@@ -843,6 +848,38 @@ CDU.recipeItems = function (grade) {
     ['Wash water FIC-004', 'FIC-004', r.wash, 't/h']
   ];
 };
+// Convert the pump curve's kg/cm² basis to the bar(g) scale on the instruments.
+const BAR_PER_KGF_CM2 = 0.980665;
+CDU.PUMP_LOW_BAR = 17.3;
+function chargePumpOutput(S, unit = S.fv?.duty || 'A') {
+  const running = S.eq.P6001 && unit === (S.fv?.duty || 'A');
+  const fault = S.gp?.pumpWork;
+  const loss = running && fault?.unit === unit ? fault.headLoss || 0 : 0;
+  const pct = (tag) => S.fv?.pct?.[tag] ?? 100;
+  const suctionValve = pct('SUC' + unit);
+  const dischargeValve = pct('DIS' + unit);
+  const suctionRestricted = suctionValve < 50;
+  const dischargeShut = dischargeValve < 50;
+  const suction = suctionRestricted ? 0.1 : loss && fault.variant === 'strainer' ? 0.3 : 1.2;
+  const nominal = suctionRestricted ? 2 : dischargeShut ? 22 : 19;
+  return {
+    suction, suctionValve, dischargeValve,
+    bar: running ? (nominal - loss) * BAR_PER_KGF_CM2 : suction,
+    available: running && !dischargeShut ? nominal - loss : 0,
+    running: Boolean(running),
+    clue: !loss ? 'Local indicators normal' : fault.variant === 'strainer'
+      ? 'Suction indication low · strainer differential high'
+      : 'Suction normal · recycle return flowing with valve commanded shut',
+  };
+}
+
+CDU.pumpReadings = function (S, unit = S.fv?.duty || 'A') {
+  const output = chargePumpOutput(S, unit);
+  const measured = S.p.pumpGaugeUnit === unit ? S.p.pumpDischarge : null;
+  const { suction, suctionValve, dischargeValve, running, clue } = output;
+  return { suction, discharge: measured ?? output.bar, suctionValve, dischargeValve, running, clue };
+};
+
 // normal operating SPs that do not change with the case
 CDU.NORMAL_SP = {
   'PIC-011': 12.0, 'TDIC-007': 0, 'TDIC-015': 0, 'PDIC-503': 1.2, 'PDIC-506': 1.2, 'LIC-003': 50, 'LIC-006': 50, 'AIC-063': 3.0,

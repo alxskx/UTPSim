@@ -224,6 +224,27 @@ def main() -> int:
     officer_pose = next(p["pose"] for p in safety["players"] if p["playerId"] == officer["playerId"])
     assert officer_pose["interaction"] is None
 
+    enter_plant(officer)
+    post("/api/coop/sync", {
+        "room": code, "playerId": c["playerId"],
+        "pose": {"x": -29.4, "y": 0, "z": 1.0},
+        "actions": [
+            {"type": "cdu", "payload": {"type": "shiftWork", "op": "pumpReport", "unit": "B"}},
+            {"type": "cdu", "payload": {"type": "shiftWork", "op": "pumpReport", "unit": "A", "solo": True, "by": "HSE"}},
+            {"type": "cdu", "payload": {"type": "shiftWork", "op": "permitIssue"}},
+        ],
+    })
+    post("/api/coop/sync", {
+        "room": code, "playerId": officer["playerId"],
+        "pose": {"x": 24.1, "y": 0, "z": 30.35},
+        "actions": [{"type": "cdu", "payload": {"type": "shiftWork", "op": "permitIssue"}}],
+    })
+    allowed = post("/api/coop/sync", {"room": code, "playerId": h["playerId"]})["pendingActions"]
+    assert [(a["from"], a["payload"]["op"]) for a in allowed] == [
+        (c["callsign"], "pumpReport"), (officer["callsign"], "permitIssue")
+    ]
+    assert allowed[0]["payload"]["solo"] is False and allowed[0]["payload"]["by"].startswith(c["callsign"])
+
     punch = post("/api/coop/sync", {
         "room": code,
         "playerId": c["playerId"],

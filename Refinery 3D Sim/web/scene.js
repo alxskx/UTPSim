@@ -9,7 +9,7 @@ import { GATE, HOSTEL_COUNT, ROOM_COLORS, ROOM_FLOORS, assignedRoom, carSpawn, h
 export const CAMERA_PRESETS = Object.freeze({
   overview:    { pos: [62, 52, 74], target: [0, 4, -4], label: 'Overview' },
   preheat:     { pos: [0, 15, 17], target: [-15, 3.5, -1], label: 'Preheat & desalters' },
-  pumps:       { pos: [-23, 6.5, 11], target: [-30, 1.5, 0.5], label: 'Pumps P-101' },
+  pumps:       { pos: [-23, 6.5, 11], target: [-30, 1.5, 0.5], label: 'P-6001 charge pumps' },
   furnace:     { pos: [10, 9, 13], target: [3.5, 5, -3.2], label: 'Heater H-1101' },
   column:      { pos: [27, 19, 17], target: [12, 13, -2], label: 'Tower C-101' },
   condenser:   { pos: [34, 15, 11], target: [21.8, 7, -3.2], label: 'Condenser E-102' },
@@ -89,7 +89,7 @@ function tagEquipment(group, equipId) {
 export function createRefineryScene(
   container,
   { onSelectEquipment, onOpenComputer, onOpenTablet, onEngineerModeChange, onMouseLookChange, onBurn, onSelectPipe,
-    isWorkStopped = () => false, reducedMotion = () => false, mobile = false } = {}
+    isWorkStopped = () => false, isHeaterPermitted = () => true, reducedMotion = () => false, mobile = false } = {}
 ) {
   const renderer = new THREE.WebGLRenderer({ antialias: !mobile, powerPreference: 'high-performance' });
   renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, mobile ? 1.0 : 1.25));
@@ -873,7 +873,7 @@ export function createRefineryScene(
     const ld = ladders.find((l) => l.id === id);
     const nearby = getNearbyEquipment(dir);
     if (!ld || climb || seat || field.health <= 0 || nearby?.id !== id || nearby.dir !== dir) return false;
-    if (dir > 0 && ld.name.startsWith('H-1101') && isWorkStopped()) return false;
+    if (dir > 0 && ld.name.startsWith('H-1101') && (isWorkStopped() || !isHeaterPermitted())) return false;
     if (ld.requiresHarness && (!field.harness || field.attached !== id)) return false;
     if (crouched && !toggleCrouch()) return false;
     previousClimb = null;
@@ -1210,7 +1210,7 @@ export function createRefineryScene(
     if (!best) return null;
     return {
       id: best.id, dist: best.dist, inside: false, kind: best.kind || 'equipment', pump: best.pump || null,
-      dir: best.dir, name: best.name, requiresHarness: best.requiresHarness, toY: best.toY,
+      dir: best.dir, name: best.name, eq: best.eq, tag: best.tag, requiresHarness: best.requiresHarness, toY: best.toY,
       target: best.target ?? best.pos ?? labelAnchors[best.id],
     };
   }
@@ -1746,7 +1746,7 @@ export function createRefineryScene(
     resetFieldState: () => { field = createFieldState(); previousClimb = null; climb = null; interaction = null; seat = null; crouched = false; },
     attachLifeline: (id) => {
       const near = getNearbyEquipment();
-      if (!field.harness || near?.kind !== 'ladder' || near.id !== id || (near.dir > 0 && near.name.startsWith('H-1101') && isWorkStopped())) return false;
+      if (!field.harness || near?.kind !== 'ladder' || near.id !== id || (near.dir > 0 && near.name.startsWith('H-1101') && !isHeaterPermitted())) return false;
       field.attached = id;
       return true;
     },
