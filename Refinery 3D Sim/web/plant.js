@@ -934,6 +934,12 @@ export function buildPlant(scene) {
     colliderFrom(g);
   }
 
+  /** Line leaving (or entering) the unit at grade: riser to `topY`, B/L block valve and a grade sleeve. */
+  function batteryLimit(x, z, topY, r, style) {
+    pipe([[x, topY, z], [x, 0.05, z]], r, { style, flanges: false, noSupports: true });
+    gateValve(pipeGroup, [x, 1.35, z], V(0, 1, 0), V(1, 0, 0), r);
+    cyl(pipeGroup, r + 0.14, 0.3, M.concrete, x, 0.15, z, 'y', 16);
+  }
   function tagPlate(p, text, x, y, z, rotY = 0, w = 0.5, h = 0.18) {
     const c = makeCanvas(256, 96);
     const ctx = c.getContext('2d');
@@ -1494,6 +1500,11 @@ export function buildPlant(scene) {
   gateValve(pipeGroup, [-42.0, 1.12, 6.0], V(1, 0, 0), V(0, 1, 0), 0.2, { id: 'TKB', tag: 'XV-TKB', label: 'TK-6001B outlet valve', stand: [-41.5, 4.75] });
   pipe([[-43.2, 1.12, -4.6], [-37.5, 1.12, -4.6], [-37.5, 1.12, 3.5]], 0.2, { label: 'CRUDE FROM TK-6001A', style: 'hc' });
   pipe([[-43.2, 1.12, 6.0], [-37.5, 1.12, 6.0], [-37.5, 1.12, 3.5]], 0.2, { label: 'CRUDE FROM TK-6001B', style: 'hc', flanges: false });
+  // Shell outlet nozzles (reinforcing pad + flange) where the outlet lines leave the tanks
+  for (const [nx, nz] of [[-42.9, -4.6], [-43.08, 6.0]]) {
+    cyl(pipeGroup, 0.36, 0.12, M.tank, nx + 0.02, 1.12, nz, 'x', 18);
+    cyl(pipeGroup, 0.27, 0.34, M.pipe, nx - 0.05, 1.12, nz, 'x', 16);
+  }
   crossover(-38.73, 6.0, 1.7, 1.6);   // access to the bund stair between the two tank lines
 
   // =========================================================================
@@ -1815,6 +1826,8 @@ export function buildPlant(scene) {
   proximity.push({ id: 'H-1101', pos: V(fcx, 0, fz1 + 1.6), radius: 4.5 });
 
   // Fuel gas to burners with FV-102
+  batteryLimit(52, -13.7, 5.5, 0.1, 'gas');
+  signBoard(52, -14.7, 0, ['BATTERY LIMIT', 'Fuel gas from refinery FG system'], { bg: '#1e3a8a', w: 2.6, h: 0.8 });
   pipe([[52, 5.5, -13.7], [-5.5, 5.5, -13.7], [-5.5, 5.5, -7], [-5.5, 0.9, -7], [-5.5, 0.9, -3.2], [2.0, 0.9, -3.2]], 0.1, { label: 'FUEL GAS', style: 'gas', maxLabels: 3, noCollide: true });
   controlValve(pipeGroup, [-5.5, 0.9, -5.4], V(0, 0, 1), V(0, 1, 0), 0.1, 'PV-120');
   for (const bx of [-2.1, -0.9, 0.3, 1.5]) seg(pipeGroup, [bx, 0.9, -3.2], [bx, 1.2, -3.2], 0.05, M.pipe, 8);
@@ -2093,7 +2106,7 @@ export function buildPlant(scene) {
     { label: 'ATM RESIDUE TO COOLER', style: 'hc', material: M.steel, collisionPadding: 0 }), 0.15, 'Atmospheric residue to E-1120', 'TresB');
   signBoard(19.4, 4.25, 0, ['CAUTION', 'HOT SURFACE'], { bg: '#eab308', fg: '#161616', w: 1.35, h: 0.48 });
   controlValve(pipeGroup, [16.1, 1.2, 3.2], V(1, 0, 0), V(0, 1, 0), 0.15, 'FV-027');
-  pipe([[21.35, 1.25, 5.6], [27.5, 1.25, 5.6], [27.5, 5.5, 5.6], [27.5, 5.5, -12.5], [-50, 5.5, -12.5]], 0.16, { label: 'ATM RESIDUE TO STORAGE', style: 'hc', maxLabels: 4 });
+  pipe([[21.35, 1.25, 5.6], [27.5, 1.25, 5.6], [27.5, 5.5, 5.6], [27.5, 5.5, -12.5], [-50, 5.5, -12.5], [-50, 4.6, -12.5], [-50, 4.6, -15.5]], 0.16, { label: 'ATM RESIDUE TO STORAGE', style: 'hc', maxLabels: 4 });
 
   // =========================================================================
   // E-102 OVERHEAD AIR CONDENSER + V-101 REFLUX DRUM + P-102 REFLUX PUMP
@@ -2310,13 +2323,20 @@ export function buildPlant(scene) {
   }
   pipe([[31.375, 1.0, 2.4], [31.375, 6.2, 2.4], [34.0, 6.2, 2.4], [34.0, 6.2, -6.0], [34.0, 19.0, -6.0], [TX + TR - 0.03, 19.0, -6.0]], 0.08,
     { label: 'STABILIZER REFLUX', style: 'hc', maxLabels: 1, noSupports: true });
-  pipe([[31.4, 0.9, 4.0], [31.4, 5.8, 4.0], [33.0, 5.8, 4.0], [33.0, 5.8, -12.0]], 0.1, { label: 'LPG TO STORAGE', style: 'gas', maxLabels: 2 });
+  pipe([[31.4, 0.9, 4.0], [31.4, 5.8, 4.0], [33.0, 5.8, 4.0], [33.0, 5.8, -13.35]], 0.1, { label: 'LPG TO STORAGE', style: 'gas', maxLabels: 2 });
   shellTube(stbGroup, 27.2, 29.35, 1.5, -5.0, 0.29);
   addCollider(27.2, 29.35, -5.4, -4.6, 0, 1.9);
   pipe([[TX - 1.02, 2.65, TZ], [29.65, 2.65, TZ], [29.65, 1.5, TZ], [29.65, 1.5, -5.0], [29.32, 1.5, -5.0]],
     0.12, { label: 'NAPHTHA FROM STABILIZER', style: 'hc', noSupports: true });
-  pipe([[27.22, 1.5, -5.0], [26.9, 1.5, -5.0], [26.9, 5.5, -5.0], [26.9, 5.5, -13.1], [-50, 5.5, -13.1]],
+  pipe([[27.22, 1.5, -5.0], [26.9, 1.5, -5.0], [26.9, 5.5, -5.0], [26.9, 5.5, -13.1], [-50.8, 5.5, -13.1], [-50.8, 5.5, -15.5]],
     0.13, { label: 'NAPHTHA PRODUCT', style: 'hc', maxLabels: 3 });
+  // Battery limits: the rundown lines drop to grade at a B/L block valve and leave the unit
+  // underground to offsite storage; fuel gas arrives the same way from the refinery fuel-gas system.
+  batteryLimit(-50.0, -15.5, 4.6, 0.16, 'hc');
+  batteryLimit(-50.8, -15.5, 5.5, 0.13, 'hc');
+  signBoard(-50.4, -16.6, 0, ['BATTERY LIMIT', 'Residue · Naphtha → offsite storage'], { bg: '#1e3a8a', w: 2.6, h: 0.8 });
+  batteryLimit(33.0, -13.35, 5.8, 0.1, 'gas');
+  tagPlate(pipeGroup, 'B/L · LPG TO OFFSITE', 33.0, 2.3, -13.22, 0, 0.9, 0.2);
   finishEquip(stbGroup, 'T-1107', V(TX, 22.5, TZ));
   proximity.push({ id: 'T-1107', pos: V(TX - 1.6, 0, TZ + 2.2), radius: 3.0 });
 

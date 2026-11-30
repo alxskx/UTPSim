@@ -3,7 +3,7 @@
    published version. A copy is kept in the cache so the simulator also works offline.               */
 const CACHE = 'cdudcs-101';
 const CORE = ['./', 'index.html', 'preheat.html', 'heater.html', 'fract.html', 'overhead.html', 'rundown.html',
-  'utilities.html', 'trends.html', 'alarms.html', 'quality.html', 'instructor.html', 'manual.html',
+  'utilities.html', 'trends.html', 'alarms.html', 'procedure.html', 'quality.html', 'instructor.html', 'manual.html',
   'assets/dcs.css', 'assets/model.js', 'assets/core.js', 'assets/ui.js', 'manifest.webmanifest',
   'icons/icon-192.png', 'icons/icon-512.png', 'forms/checklists.html', 'forms/logsheet.html', 'forms/forms.css'];
 

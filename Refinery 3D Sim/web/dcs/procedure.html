@@ -1,0 +1,173 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>CDU DCS — Procedure & Crew</title>
+<link rel="stylesheet" href="assets/dcs.css?v=20261119124241">
+<link rel="manifest" href="manifest.webmanifest"><meta name="theme-color" content="#9b9ea1"><link rel="icon" href="icons/icon-192.png"><link rel="apple-touch-icon" href="icons/icon-192.png">
+<style>
+  .pc-now { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+  @media (max-width: 900px) { .pc-now { grid-template-columns: 1fr; } }
+  .pc-col { border: 1px solid #b9bcbf; background: #f4f5f6; padding: 6px 8px; min-width: 0; }
+  .pc-col h4 { margin: 0 0 2px; font-size: 12px; display: flex; gap: 6px; align-items: center; }
+  .pc-who { font-size: 11px; color: #444; margin-bottom: 6px; }
+  .pc-role { display: inline-block; padding: 1px 6px; color: #fff; font-size: 10.5px; font-weight: 700; border-radius: 2px; }
+  .pc-role.board { background: #1f5fbf; } .pc-role.field { background: #2e7d32; } .pc-role.engineer { background: #d07a00; } .pc-role.hse { background: #00838f; }
+  .pc-task { border-top: 1px solid #d4d6d8; padding: 5px 0; font-size: 12px; line-height: 1.35; }
+  .pc-task:first-of-type { border-top: 0; }
+  .pc-task.done { color: #6b6f73; }
+  .pc-task.done .pc-txt { text-decoration: line-through; }
+  .pc-tag { font-weight: 700; font-family: Consolas, monospace; }
+  .pc-st { font-size: 10.5px; font-weight: 700; margin-left: 4px; }
+  .pc-st.todo { color: #b35c00; } .pc-st.ok { color: #2e7d32; } .pc-st.wait { color: #1f5fbf; } .pc-st.ahead { color: #6b6f73; }
+  .pc-task button { font-size: 10.5px; padding: 1px 6px; margin-top: 3px; }
+  .pc-sub { font-size: 10.5px; font-weight: 700; color: #555; margin: 8px 0 2px; text-transform: uppercase; letter-spacing: .03em; }
+  .pc-bar { height: 8px; background: #d4d6d8; margin: 4px 0 6px; }
+  .pc-bar > i { display: block; height: 100%; background: #2e7d32; }
+  table.pc-seq td { vertical-align: top; white-space: normal; font-size: 11.5px; }
+  table.pc-seq tr.cur td { background: #fff4d6; }
+  table.pc-seq tr.done td { color: #6b6f73; }
+  .pc-chip { display: inline-block; margin: 1px 3px 1px 0; padding: 0 5px; border: 1px solid #b9bcbf; background: #fff; font-size: 10.5px; white-space: nowrap; }
+  .pc-chip.ok { border-color: #2e7d32; color: #2e7d32; }
+  .pc-chip.todo { border-color: #b35c00; color: #b35c00; }
+  .pc-chip.eng { border-color: #d07a00; }
+  .pc-legend td { white-space: normal; font-size: 11.5px; vertical-align: top; }
+</style>
+</head>
+<body data-page="procedure">
+<div id="hdr"></div>
+<div id="main"><section id="view"></section><aside id="side"></aside></div>
+<div id="banner"></div>
+<script src="assets/model.js?v=20261119124241"></script>
+<script src="assets/core.js?v=20261119124241"></script>
+<script src="assets/ui.js?v=20261119124241"></script>
+<script>
+/* Procedure page: the running start-up / shutdown as a crew job list — what the board operator does on
+   the DCS, what the field operator and the engineer must do for the same step, which jobs run at the
+   same time, and who is in charge of each. Field tasks come from the 3D game (../procedures.js); when
+   the DCS runs on its own, only the DCS steps are shown. */
+const h = UI.h, esc = (s) => String(s == null ? '' : s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+let GP = null;   // procedures module (game build only)
+import('../procedures.js').then((m) => { GP = m; }).catch(() => { GP = false; });
+const game = () => { try { return window.parent !== window && window.parent.CDU_GAME ? window.parent.CDU_GAME : (window.opener && window.opener.CDU_GAME) || null; } catch (e) { return null; } };
+const vlabel = (k) => { const g = game(); return (g && g.valveLabel && g.valveLabel(k)) || k; };
+const vtag = (k) => { const m = /((?:HV|XV)-[\w]+)$/.exec(vlabel(k)); return m ? m[1] : k; };
+const ROLE = {
+  board: ['Board operator (DCS)', 'board'], field: ['Field operator', 'field'], engineer: ['Process engineer', 'engineer'], hse: ['HSE officer', 'hse'],
+};
+const KIND = { open: 'OPEN', close: 'CLOSE', inspect: 'INSPECT', check: 'CHECK' };
+function crewFor(role) {
+  const g = game(); if (!g || !g.crew) return '';
+  let list = []; try { list = g.crew(); } catch (e) { list = []; }
+  if (g.solo && g.solo()) return 'Solo — you do every job';
+  const names = list.filter((p) => p.roleKey === role).map((p) => esc(p.name) + (p.me ? ' (you)' : ''));
+  return names.length ? names.join(', ') : '<i>nobody on this role — another crew member must cover it</i>';
+}
+function stepCond(P, i, S) { try { return !!P.steps[i][2](S); } catch (e) { return false; } }
+function taskHtml(t, ev, { assign = true, ahead = false } = {}) {
+  const tag = t.nextTarget ? '<span class="pc-tag">' + esc(t.kind === 'inspect' ? t.nextTarget : vtag(t.nextTarget)) + '</span> ' : '';
+  const st = t.done ? '<span class="pc-st ok">✔ DONE</span>' : ahead ? '<span class="pc-st ahead">CAN START NOW</span>' : '<span class="pc-st todo">● TO DO</span>';
+  const sent = ev.crew.some((c) => !c.done && c.target === t.nextTarget && c.kind === t.kind);
+  const btn = !t.done && assign && t.role === 'field' && t.nextTarget && t.kind !== 'check'
+    ? (sent ? '<div class="hint">sent to the field ✓</div>' : '<button data-as="' + esc(t.kind) + '|' + esc(t.nextTarget) + '|' + esc(t.text) + '">Send to field operator</button>') : '';
+  return '<div class="pc-task' + (t.done ? ' done' : '') + '"><b>' + (KIND[t.kind] || '') + '</b> ' + tag + st + '<div class="pc-txt">' + esc(t.text) + '</div>' + btn + '</div>';
+}
+
+UI.page({
+  graphic: false, faceplate: false, side: ['kpi'],
+  body(view) {
+    const head = UI.card('Procedure & crew', ' <a href="#" class="chg">change session →</a>');
+    head.querySelector('.chg').addEventListener('click', (e) => { e.preventDefault(); UI.sessionMenu(true); });
+    const hb = head.querySelector('.bd');
+    const now = UI.card('Now — jobs for this step (they can be done at the same time)', '');
+    const nb = now.querySelector('.bd');
+    const seq = UI.card('Full sequence — who does what', '');
+    const sb = seq.querySelector('.bd');
+    const who = UI.card('Who is in charge', '');
+    const wb = who.querySelector('.bd');
+    const fr = UI.card('Field reports & engineer recommendations', '');
+    const fb = fr.querySelector('.bd');
+    view.append(head, now, seq, who, fr);
+
+    view.addEventListener('click', (e) => {
+      const b = e.target.closest('button[data-as]'); if (!b) return;
+      const [kind, target, text] = b.dataset.as.split('|');
+      CDU.cmd({ type: 'game', op: 'assign', kind, target, to: 'FIELD', text, by: 'DCS' });
+      b.disabled = true; b.textContent = 'sent ✓';
+    });
+
+    let sig = '';
+    UI.bind(view, (S) => {
+      const pr = S.proc, P = pr && CDU.PROCS[pr.id];
+      const ev = GP && GP.evalProcedure ? GP.evalProcedure(S, CDU) : null;
+      const k = JSON.stringify([pr && pr.id, pr && pr.i, pr && pr.complete, ev && ev.tasks.map((t) => t.done ? 1 : 0).join(''), ev && ev.crew.map((t) => t.id + (t.done ? 'd' : '')).join(','),
+        ev && ev.gp.reports.length, ev && ev.gp.recs.length, P && stepCond(P, pr.i, S), GP === null, (() => { const g = game(); try { return g && g.crew ? g.crew().map((p) => p.name + p.roleKey).join() : ''; } catch (e) { return ''; } })()]);
+      if (k === sig) return; sig = k;
+
+      // ---- who is in charge (always shown)
+      wb.innerHTML = '<table class="t pc-legend"><tr><th class="l">Role</th><th class="l">On shift</th><th class="l">In charge of</th></tr>' +
+        [['board', 'Runs each step on the DCS: starts and stops pumps from the panel, puts controllers in AUTO and sets setpoints, watches alarms and trends, and sends jobs to the field.'],
+         ['field', 'Works in the plant: opens and closes the manual valves (pump block valves, exchanger isolations, drains), does the pre-start inspections, local start / stop at the pump stations, reports leaks and noises.'],
+         ['engineer', 'Watches the heat and material balance (PFD), COT ramp, preheat recovery and product quality; gives recommendations. Can do any job.'],
+         ['hse', 'Permits, gas tests, safe access and rescue. Stops the job if it is unsafe.']]
+          .map(([r, txt]) => '<tr><td class="l"><span class="pc-role ' + r + '">' + ROLE[r][0] + '</span></td><td class="l">' + (crewFor(r) || '—') + '</td><td class="l">' + txt + '</td></tr>').join('') + '</table>' +
+        '<div class="hint" style="margin-top:4px">A DCS step only completes when the plant reaches its condition <b>and</b> the field jobs for that step are done.</div>';
+
+      if (!P) {
+        hb.innerHTML = '<div class="hint">No start-up or shutdown is running. Choose <b>Full unit start-up (cold)</b> or <b>Controlled unit shutdown</b> with “change session”.</div>';
+        nb.innerHTML = '<div class="hint">—</div>'; sb.innerHTML = ''; fb.innerHTML = '';
+        return;
+      }
+      const N = P.steps.length, cur = pr.complete != null ? N : pr.i;
+      const doneN = P.steps.filter((_, i) => pr.done[i] != null).length;
+      hb.innerHTML = '<b>' + esc(P.title) + '</b> — step ' + Math.min(cur + 1, N) + ' of ' + N +
+        '<div class="pc-bar"><i style="width:' + Math.round(100 * doneN / N) + '%"></i></div>' +
+        (pr.complete != null ? '<div class="state" style="background:var(--ok);color:#fff">COMPLETE in ' + CDU.fmtT(pr.complete - pr.t0) + '</div>' : '') +
+        (ev ? '' : GP === null ? '<div class="hint">Loading field tasks…</div>' : '<div class="hint">Field tasks are shown when the DCS runs inside the 3D game.</div>');
+
+      // ---- now: three columns
+      const tasks = ev ? ev.tasks : [];
+      const stepTasks = (i, role) => tasks.filter((t) => t.step === i && t.role === role);
+      const late = (role) => tasks.filter((t) => t.step < cur && t.role === role && !t.done);
+      if (pr.complete != null) { nb.innerHTML = '<div class="hint">Procedure complete.</div>'; }
+      else {
+        const st = P.steps[cur], cond = stepCond(P, cur, S);
+        const fieldOpen = tasks.filter((t) => t.step === cur && t.gate && !t.done);
+        const boardState = cond && fieldOpen.length ? '<span class="pc-st wait">PLANT READY — WAITING FOR ' + fieldOpen.length + ' FIELD JOB(S)</span>'
+          : cond ? '<span class="pc-st ok">✔ CONDITION MET</span>' : '<span class="pc-st todo">● TO DO ON DCS</span>';
+        const col = (role, inner) => '<div class="pc-col"><h4><span class="pc-role ' + role + '">' + ROLE[role][0] + '</span></h4><div class="pc-who">' + (crewFor(role) || '') + '</div>' + inner + '</div>';
+        const board = '<div class="pc-task"><b>STEP ' + (cur + 1) + '</b> ' + boardState + '<div class="pc-txt">' + esc(st[0]) + '</div><button data-go="' + esc(st[1]) + '">Open DCS page</button></div>' +
+          (fieldOpen.length ? '<div class="hint">Tip: press “Send to field operator” on the field jobs so they appear in the field operator’s task list.</div>' : '');
+        const fNow = stepTasks(cur, 'field'), fLate = late('field'), fNext = stepTasks(cur + 1, 'field').filter((t) => !t.done);
+        const field = (fLate.length ? '<div class="pc-sub">Still open from earlier steps</div>' + fLate.map((t) => taskHtml(t, ev)).join('') : '') +
+          (fNow.length ? '<div class="pc-sub">This step</div>' + fNow.map((t) => taskHtml(t, ev)).join('') : '<div class="hint">No field job for this step.</div>') +
+          (fNext.length ? '<div class="pc-sub">Next step — can be prepared now</div>' + fNext.map((t) => taskHtml(t, ev, { ahead: true })).join('') : '') +
+          (ev && ev.crew.filter((c) => !c.done).length ? '<div class="pc-sub">Jobs sent to the field</div>' + ev.crew.filter((c) => !c.done).map((c) => '<div class="pc-task"><b>' + (KIND[c.kind] || '') + '</b> <span class="pc-tag">' + esc(c.kind === 'inspect' || c.kind === 'check' ? c.target : vtag(c.target)) + '</span> <span class="pc-st todo">● ' + esc(c.to) + '</span><div class="pc-txt">' + esc(c.text) + ' <span class="hint">from ' + esc(c.by) + '</span></div></div>').join('') : '');
+        const eNow = tasks.filter((t) => t.role === 'engineer' && t.step <= cur && t.step >= cur - 2);
+        const eng = (eNow.length ? eNow.map((t) => taskHtml(t, ev, { assign: false })).join('') : '<div class="hint">Monitor the trends and the PFD (heat and material balance). No special check for this step.</div>');
+        nb.innerHTML = (ev ? '<div class="pc-now">' + col('board', board) + col('field', field) + col('engineer', eng) + '</div>'
+          : '<div class="pc-now" style="grid-template-columns:1fr">' + col('board', board) + '</div>');
+      }
+
+      // ---- full sequence
+      sb.innerHTML = '<table class="t pc-seq"><tr><th>#</th><th class="l"><span class="pc-role board">Board (DCS)</span></th><th class="l"><span class="pc-role field">Field</span></th><th class="l"><span class="pc-role engineer">Engineer</span></th><th>Status</th></tr>' +
+        P.steps.map((st, i) => {
+          const chips = (role) => tasks.filter((t) => t.step === i && t.role === role).map((t) => '<span class="pc-chip ' + (t.done ? 'ok' : i <= cur ? 'todo' : '') + (role === 'engineer' ? ' eng' : '') + '" title="' + esc(t.text) + '">' + (t.done ? '✔ ' : '') + (KIND[t.kind] || '') + ' ' + esc(t.kind === 'inspect' || t.kind === 'check' ? (t.targets[0] || '') : t.targets.map(vtag).join(' + ')) + '</span>').join('') || '<span class="hint">—</span>';
+          const status = pr.done[i] != null ? '✔ ' + CDU.fmtT(pr.done[i]) : i === cur ? '<b>NOW</b>' : '';
+          return '<tr class="' + (pr.done[i] != null ? 'done' : i === cur ? 'cur' : '') + '"><td>' + (i + 1) + '</td><td class="l"><a href="' + UI.href(st[1]) + '">' + esc(st[0]) + '</a></td><td class="l">' + chips('field') + '</td><td class="l">' + chips('engineer') + '</td><td>' + status + '</td></tr>';
+        }).join('') + '</table>';
+
+      // ---- reports / recommendations
+      if (ev) {
+        const rows = [...ev.gp.reports.map((r) => ['FIELD REPORT', r]), ...ev.gp.recs.map((r) => ['ENGINEER', r])].sort((a, b) => b[1].t - a[1].t).slice(0, 12);
+        fb.innerHTML = rows.length ? '<table class="t"><tr><th>Time</th><th class="l">From</th><th class="l">Message</th></tr>' + rows.map(([kind, r]) => '<tr><td>' + CDU.fmtT(r.t) + '</td><td class="l">' + kind + ' · ' + esc(r.by) + '</td><td class="l" style="white-space:normal">' + (r.tag ? '<b>' + esc(r.tag) + '</b> — ' : '') + esc(r.text) + '</td></tr>').join('') + '</table>'
+          : '<div class="hint">No reports yet. The field operator reports from the T panel in the plant; the engineer sends recommendations from the same panel.</div>';
+      } else fb.innerHTML = '';
+    });
+    view.addEventListener('click', (e) => { const b = e.target.closest('button[data-go]'); if (b) location.href = UI.href(b.dataset.go); });
+  }
+});
+</script>
+</body>
+</html>

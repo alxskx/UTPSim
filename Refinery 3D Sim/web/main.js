@@ -662,6 +662,18 @@ try {
     toast: (t) => fieldToast(t), sendChat: (t) => { if (coop.isConnected()) coop.sendChat(t); },
     equipmentIds: Object.keys(EQUIPMENT_META).filter((k) => !['OP-01', 'DCS-01'].includes(k)),
   });
+  // read by the DCS Procedure page (dcs/procedure.html) inside the DCS iframe: valve tags and the crew on shift
+  window.CDU_GAME = {
+    valveLabel: (k) => bridge.valveLabel(k),
+    solo: isSolo,
+    crew: () => {
+      const me = { name: crewName(), roleKey: profile.role, me: true };
+      const s = coop.getSession();
+      if (!s) return [me];
+      return [me, ...(s.players || []).filter((p) => p.playerId !== s.playerId)
+        .map((p) => ({ name: `${p.callsign || ''} ${p.name}`.trim(), roleKey: p.roleKey }))];
+    },
+  };
   plantDocs = createPlantDocs({
     bridge, sceneCtrl, equipment: EQUIPMENT_META,
     getPlayers: () => { const s = coop.getSession(); return s ? (s.players || []).filter((p) => p.playerId !== s.playerId) : []; },

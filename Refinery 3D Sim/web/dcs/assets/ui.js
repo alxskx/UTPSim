@@ -16,7 +16,7 @@ UI.h = h; UI.fx = fx; UI.$ = $;
 /* ---------------- 1. PAGES ---------------- */
 UI.PAGES = [
   ['index', 'Overview'], ['preheat', '100 Preheat & Desalting'], ['heater', '200 Crude Heater'], ['fract', '300 Main Fractionator'], ['overhead', '400 Overhead & Stabilizer'],
-  ['rundown', '500 Rundown & Dryers'], ['utilities', '900 Utilities & Flare'], ['trends', 'Trends'], ['alarms', 'Alarms & Journal'], ['quality', 'Quality / Products'], ['instructor', 'Instructor'], ['manual', 'Manual']
+  ['rundown', '500 Rundown & Dryers'], ['utilities', '900 Utilities & Flare'], ['trends', 'Trends'], ['procedure', 'Procedure & Crew'], ['alarms', 'Alarms & Journal'], ['quality', 'Quality / Products'], ['instructor', 'Instructor'], ['manual', 'Manual']
 ];
 // Page addresses. In the single-file offline version (window.CDU_SINGLE) every page lives in one HTML file
 // and is chosen with ?p=<page>; documents (PDFs, printable forms) then open from the online site.
@@ -488,6 +488,7 @@ UI.sessionCard = function () {
       }).join('') + '</ol>';
       html += pr.complete != null ? '<div class="state" style="background:var(--ok);color:#fff;border-color:var(--ok)">COMPLETE in ' + CDU.fmtT(pr.complete - pr.t0) + '</div><div class="hint">Off-spec ' + fx(S.tons.off, 0) + ' t · SIS trips ' + (pr.trips || 0) + ' · ' + (pr.easyUsed || S.level !== 'hard' ? 'EASY' : '<b>HARD</b>') + '</div>'
         : '<div class="hint">Step ' + (pr.i + 1) + ' of ' + P.steps.length + ' · steps tick in order when the plant reaches them</div>';
+      html += '<div style="margin-top:4px"><a href="' + UI.href('procedure') + '"><b>▶ Procedure &amp; crew jobs</b></a> <span class="hint">— who does what now (DCS · field · engineer)</span></div>';
     }
     bd.innerHTML = html;
   });
