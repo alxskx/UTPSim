@@ -1109,6 +1109,7 @@ function showPipeInspector(pipe) {
   inspTags.replaceChildren();
   inspActions.classList.add('hidden');
   inspectorToast.classList.remove('hidden');
+  placeInspector();
 }
 
 function showInspector(equipId) {
@@ -1137,6 +1138,7 @@ function showInspector(equipId) {
   if (equipId === 'OP-01') addBtn('Walk mode (WASD)', () => { sceneCtrl?.setEngineerMode(true); updateCamButtons(true); }, true);
   inspActions.classList.toggle('hidden', inspActions.children.length === 0);
   inspectorToast.classList.remove('hidden');
+  placeInspector();
 }
 $('insp-close').addEventListener('click', () => inspectorToast.classList.add('hidden'));
 
@@ -1515,6 +1517,19 @@ function renderHud() {
 
 /** Field line-up checklist: trace the line tank → pump → FV-092 before starting P-6001. */
 function renderLineup(s) {
+  renderLineupPanel(s);
+  placeInspector();
+}
+/** The info card sits top-right like the line-up checklist: stack it below the checklist so both stay readable. */
+function placeInspector() {
+  const lp = $('lineup-panel');
+  if (!lp || lp.classList.contains('hidden')) { inspectorToast.style.top = ''; inspectorToast.style.maxHeight = ''; return; }
+  const top = Math.round(lp.getBoundingClientRect().bottom + 8);
+  inspectorToast.style.top = `${top}px`;
+  inspectorToast.style.maxHeight = `calc(100% - ${top + 10}px)`;
+  inspectorToast.style.overflowY = 'auto';
+}
+function renderLineupPanel(s) {
   const panel = $('lineup-panel');
   const v = bridge.view();
   if (!v || dcsOpen) { panel.classList.add('hidden'); return; }
