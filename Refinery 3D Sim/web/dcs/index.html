@@ -59,7 +59,7 @@ UI.page({
     d.column(650, 70, 50, 520, '', [[0.15, ''], [0.36, ''], [0.6, ''], [0.8, '']]);
     d.label(675, 610, 'T-1101', 'lbl', 'middle');
     d.level(654, 550, 42, 36, S => S.p.Lbot);
-    d.pipe([[675, 70], [675, 56], [960, 56], [960, 90]], 'gas');
+    d.pipe([[675, 70], [675, 63], [960, 63], [960, 90]], 'gas');
     const draw = (y, lbl, fn, pr, tag) => { d.pipe([[700, y], [760, y]], 'hc'); d.ind(762, y - 16, lbl, fn, 't/h', 1, 92, tag); d.ind(762, y + 18, '', q(pr), '', 0, 92, 'LAB'); };
     draw(160, 'Kerosene', S => S.p.Fkero, 'KERO', 'FQIC-033');
     draw(270, 'LGO', S => S.p.Flgo, 'LGO', 'FQIC-020');

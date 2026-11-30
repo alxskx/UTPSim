@@ -62,23 +62,23 @@ UI.page({
     d.ind(450, 276, 'Coke index', S => S.p.coke || 0, '', 3, 96);
     d.ind(618, 276, 'Max skin', S => S.p.skinMax, '°C', 0, 96, 'TI-SKIN');
     // ---- outlet header → T-1101
-    d.pipe([[744, 128], [790, 128], [790, 40], [1120, 40]], 'crude');
-    d.link(1080, 62, 'TO T-1101 FLASH ZONE', 'fract.html#TIC-076');
+    d.pipe([[744, 128], [790, 128], [790, 40], [1036, 40]], 'crude');
+    d.link(1040, 40, 'TO T-1101 FLASH ZONE', 'fract.html#TIC-076');
     d.tag(800, 56, 'TIC-066');
     d.ind(930, 50, 'Flash zone', S => S.p.Tfz, '°C', 1, 96);
     d.ind(930, 86, 'Vaporised', S => S.p.yv * 100, '% wt', 1, 96);
     // ---- superheater: LP steam → stripping steam
     d.link(1090, 130, 'LP STEAM 3.5', 'utilities.html#PI-LPS', 'l');
-    d.pipe([[1090, 130], [760, 130], [760, 116], [744, 116]], 'steam');
+    d.pipe([[1090, 130], [806, 130], [806, 116], [744, 116]], 'steam');
     d.motor(870, 130, 'SHSTM', 'sw', ''); d.label(870, 156, 'SL-1101 coil steam', 'lbl s', 'middle');
     d.pipe([[420, 104], [404, 104], [404, 66], [500, 66]], 'steam');
     d.label(408, 60, 'superheated steam → stripping', 'lbl s');
-    d.psv(1040, 118, 'PSV-085', 'l');
+    d.pipe([[1040, 130], [1040, 112]], 'steam', { noArrow: true }); d.psv(1040, 100, 'PSV-085', 'r');
     d.ind(820, 168, 'TI superheated steam', S => S.p.Tsh, '°C', 0, 130, 'TI-SH');
     d.link(1078, 196, 'STRIPPING STEAM', 'fract.html#FIC-051');
     // ---- fuel gas, pilots, burners
-    d.link(1090, 560, 'FUEL GAS D-1114', 'utilities.html#PI-FG', 'l');
-    d.pipe([[1090, 560], [900, 560]], 'fg', { noArrow: true });
+    d.link(1070, 560, 'FUEL GAS D-1114', 'utilities.html#PI-FG', 'l');
+    d.pipe([[1070, 560], [900, 560]], 'fg', { noArrow: true });
     d.valve(870, 560, 'TIC-066', false, 'PV-120');
     d.pipe([[860, 560], [800, 560], [800, 500], [498, 500], [498, 458]], 'fg');
     d.pipe([[666, 500], [666, 458]], 'fg');

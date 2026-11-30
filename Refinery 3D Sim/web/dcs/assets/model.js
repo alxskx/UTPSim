@@ -669,7 +669,7 @@ CDU.PSV = {
 CDU.PSV_STATIC = {
   'PSV-172': ['Desalter A-1101-D-02 relief (pilot) to T-1101', 'preheat', '13.8 kg/cm²g'],
   'PSV-085': ['H-1101 superheated steam coil relief PSV-085/086', 'heater', '6.3 kg/cm²g'],
-  'PSV-170': ['D-1106 sour-water / oil separator relief PSV-170/171 to flare', 'overhead', '11 kg/cm²g'],
+  'PSV-170': ['D-1106 sour-water / oil separator relief PSV-170/171 to flare', 'rundown', '11 kg/cm²g'],
   'PSV-021': ['T-1105 LGO dryer relief to flare', 'rundown', '3.5 kg/cm²g'],
   'PSV-106': ['T-1106 HGO dryer relief PSV-106/107 to flare', 'rundown', '3.5 kg/cm²g'],
   'PSV-131': ['D-1114 fuel-gas drum relief PSV-131/132 to flare', 'utilities', '6.7 kg/cm²g'],

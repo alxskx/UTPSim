@@ -25,8 +25,8 @@ UI.page({
     d.label(20, 52, 'FLARE — relief valves and pressure-control vents discharge into the closed flare header', 'lbl area');
     // ---- sources into the flare header
     const src = [
-      ['PSV-161', 'T-1101', S => S.psv && S.psv['PSV-161'] && S.psv['PSV-161'].open ? 'RELIEVING ' + fx(S.psv['PSV-161'].f, 1) : 'closed · set 3.5', 't/h', 90],
-      ['PSV-237', 'T-1107', S => S.psv && S.psv['PSV-237'] && S.psv['PSV-237'].open ? 'RELIEVING ' + fx(S.psv['PSV-237'].f, 1) : 'closed · set 9.6', 't/h', 215],
+      ['PSV-161', 'T-1101', S => S.psv && S.psv['PSV-161'] && S.psv['PSV-161'].open ? 'RELIEF ' + fx(S.psv['PSV-161'].f, 1) + ' t/h' : 'closed · set 3.5', '', 90],
+      ['PSV-237', 'T-1107', S => S.psv && S.psv['PSV-237'] && S.psv['PSV-237'].open ? 'RELIEF ' + fx(S.psv['PSV-237'].f, 1) + ' t/h' : 'closed · set 9.6', '', 215],
       ['PIC-064', 'PV-064C', S => fx(S.p.og64F || 0, 1), 't/h', 340],
       ['PIC-068', 'PV-068C', S => fx(S.p.og68F || 0, 1), 't/h', 465],
       ['PSV-170', 'D-1106', () => 'closed · set 11', '', 590]
@@ -78,7 +78,7 @@ UI.page({
       d.ind(30, y - 35, name, valFn, '', 2, 200, failTag);
       users.forEach(([t, x]) => { d.pipe([[x, y], [x, y + 18]], cls); d.label(x + 5, y + 16, t, 'lbl s'); });
     };
-    hdrRow(340, 'cw', 'Cooling water supply', S => fx(S.p.cwS, 1) + ' °C' + (S.p.cwS > 40 ? ' FAILED' : ''), [['E-1115 kero', 260], ['E-1122 stabilizer cond.', 420], ['E-1127 naphtha', 620], ['E-1119 HGO', 780], ['E-1128 / E-1129 desalter', 920]], 'TI-CW');
+    hdrRow(340, 'cw', 'Cooling water supply', S => fx(S.p.cwS, 1) + ' °C' + (S.p.cwS > 40 ? ' FAILED' : ''), [['E-1115 kero', 260], ['E-1122 stabilizer cond.', 420], ['E-1127 naphtha', 620], ['E-1119 HGO', 780], ['E-1128/29', 880]], 'TI-CW');
     hdrRow(400, 'steam', 'LP steam 3.5 kg/cm²g', S => fx(S.p.lpP, 2) + ' kg/cm²g', [['H-1101 superheater → stripping', 260], ['T-1102/3/4 strippers', 500], ['tracing / snuffing', 720]], 'PI-LPS');
     hdrRow(460, 'steam', 'MP steam 10 kg/cm²g', S => fx(S.p.mpP, 1) + ' kg/cm²g', [['A-1102 ejectors (dryer vacuum)', 260], ['heater atomising / decoking', 560]], 'PI-MPS');
     hdrRow(520, 'steam', 'HP steam 40 kg/cm²g', S => fx(S.p.hpP, 1) + ' kg/cm²g', [['DS-1101 desuperheater → E-1121 reboiler', 260], ['PSV-175/176 HP steam relief', 640]], 'PI-HPS');
@@ -86,7 +86,7 @@ UI.page({
     hdrRow(580, 'fg', 'Fuel gas D-1114', S => fx(S.p.fgH, 2) + ' kg/cm²g', [['H-1101 burners / pilots', 260], ['D-1103 pressure make-up PV-064A', 520], ['flare purge', 800]], 'PI-FG');
     d.psv(1000, 566, 'PSV-131', 'r');
     d.pipe([[30, 632], [1150, 632]], 'n2', { noArrow: true }); d.label(34, 626, 'N2 7 kg/cm²g — blanketing D-1115, flare header purge · instrument air 7 kg/cm²g — all control valves (fail-safe on air loss)', 'lbl s');
-    d.psv(1120, 392, 'TSV-319', 'r');
+    d.psv(1146, 392, 'TSV-319', 'l');
   }
 });
 </script>

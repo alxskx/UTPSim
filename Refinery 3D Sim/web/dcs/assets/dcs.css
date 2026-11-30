@@ -45,7 +45,7 @@ nav.pages a .dot.p1{background:var(--p1)} nav.pages a .dot.p2{background:var(--p
 .card{background:var(--panel);border:1px solid var(--line);border-radius:2px}
 .card h3{margin:0;padding:4px 8px;font-size:11.5px;letter-spacing:.05em;text-transform:uppercase;background:#c3c5c7;border-bottom:1px solid var(--line);display:flex;justify-content:space-between;align-items:center}
 .card h3 a{font-weight:400;text-transform:none;letter-spacing:0}
-.card .bd{padding:6px 8px}
+.card .bd{padding:6px 8px;overflow-x:auto}   /* wide tables scroll inside their card instead of spilling over the next one */
 .gfxwrap{background:var(--panel);border:1px solid var(--line);position:relative}
 svg.gfx{display:block;width:100%;height:auto;user-select:none}
 .panels{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:8px}
@@ -131,7 +131,7 @@ svg.gfx text.lbl{paint-order:stroke;stroke:var(--panel);stroke-width:3px;stroke-
 /* ---------- tables ---------- */
 table.t{width:100%;border-collapse:collapse;font-size:11.5px}
 table.t th,table.t td{border:1px solid #b9bcbf;padding:3px 6px;text-align:right;white-space:nowrap}
-table.t th{background:#cfd1d3;font-weight:600;text-align:center}
+table.t th{background:#cfd1d3;font-weight:600;text-align:center;white-space:normal;min-width:44px}
 table.t td.l,table.t th.l{text-align:left}
 table.t tr:nth-child(even) td{background:#e1e2e3}
 table.t td.bad{background:var(--p1)!important;color:#fff;font-weight:600}

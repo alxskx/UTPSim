@@ -47,13 +47,12 @@ UI.page({
     d.valve(470, 120, 'PIC-064', false, 'PV-064C FLARE', S => Math.max(0, (S.ctl['PIC-064'].op - 67) / 33 * 100));
     d.label(520, 114, '→ flare', 'lbl s');
     d.tag(80, 220, 'PIC-064');
-    d.ind(560, 174, 'Off gas RFCC / flare', S => fx(S.p.ogRFCC, 2) + ' / ' + fx(S.p.og64F, 1), 't/h', 1, 150, 'PIC-064');
+    d.ind(546, 174, 'Off gas RFCC / flare', S => fx(S.p.ogRFCC, 2) + ' / ' + fx(S.p.og64F, 1), 't/h', 1, 150, 'PIC-064');
     // boot water
     d.pipe([[392, 278], [392, 320], [300, 320]], 'water');
     d.valve(340, 320, 'LIC-040');
     d.label(296, 324, 'sour water → D-1106 → SWS', 'lbl s', 'end');
     d.tag(20, 300, 'LIC-040', 112);
-    d.psv(110, 360, 'PSV-170', 'r');
     d.ind(20, 410, 'Boot water pH', S => S.p.pH, '', 2, 112, 'AI-PH');
     d.ind(140, 410, 'Chloride', S => S.p.Cl, 'ppm', 1, 112, 'AI-CL');
     d.ind(20, 450, 'Corrosion index', S => S.p.corr, '', 2, 112);
@@ -67,7 +66,7 @@ UI.page({
     d.hx(616, 360, ''); d.label(616, 392, 'E-1118 A/B', 'lbl s', 'middle');
     d.pipe([[632, 360], [700, 360]], 'hc');
     d.tag(380, 400, 'LIC-038', 112);
-    d.ind(520, 430, 'Stab. feed FI-032', S => S.p.Fsf, 't/h', 1, 120);
+    d.ind(494, 456, 'Stab. feed FI-032', S => S.p.Fsf, 't/h', 1, 114);
     // ---- stabilizer T-1107
     d.column(700, 90, 54, 460, '', [[0.05, ''], [0.5, ''], [0.93, '']]);
     d.label(727, 84, 'T-1107', 'lbl', 'middle');
@@ -121,7 +120,7 @@ UI.page({
     d.ind(1082, 518, 'Reflux FI-036', S => S.p.Rst, 't/h', 1, 96);
     d.ind(980, 556, 'Lab LPG C5+', S => S.p.lab.C5, 'mol%', 2, 96, 'LAB');
     d.ind(1082, 556, 'Lab nap. C4', S => S.p.lab.C4N, 'wt%', 2, 96, 'LAB');
-    d.ind(560, 470, 'Stab. pressure', S => S.p.Pst, 'kg/cm²g', 2, 120, 'PIC-068');
+    d.ind(494, 494, 'Stab. pressure', S => S.p.Pst, 'kg/cm²g', 2, 114, 'PIC-068');
   }
 });
 </script>

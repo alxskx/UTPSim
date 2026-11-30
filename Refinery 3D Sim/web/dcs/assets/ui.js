@@ -191,8 +191,9 @@ function kit(svg) {
     sv('path', { d: `M${x},${y - 1} L${x + ox},${y - 7} L${x + ox},${y + 5} Z`, class: 'pv' }, g);
     sv('polyline', { points: `${x - 3},${y - 3} ${x + 3},${y - 6} ${x - 3},${y - 9} ${x + 3},${y - 12} ${x - 3},${y - 15}`, fill: 'none', stroke: '#45494e', 'stroke-width': 1.1 }, g);
     sv('rect', { x: x - 4, y: y - 18, width: 8, height: 3, fill: '#45494e' }, g);
-    const t = sv('text', { x: x + (dir === 'l' ? -12 : 12), y: y + 15, class: 'lbl s', 'text-anchor': dir === 'l' ? 'end' : 'start' }, g); t.textContent = tag;
-    const v = sv('text', { x: x + (dir === 'l' ? -12 : 12), y: y + 27, class: 'lbl s', 'text-anchor': dir === 'l' ? 'end' : 'start' }, g);
+    // tag and set pressure beside the bonnet, above the inlet line, so the line the valve sits on never runs through them
+    const t = sv('text', { x: x + (dir === 'l' ? -12 : 12), y: y - 7, class: 'lbl s', 'text-anchor': dir === 'l' ? 'end' : 'start' }, g); t.textContent = tag;
+    const v = sv('text', { x: x + (dir === 'l' ? -12 : 12), y: y + 5, class: 'lbl s', 'text-anchor': dir === 'l' ? 'end' : 'start' }, g);
     g.addEventListener('click', () => UI.select(tag));
     UI.bind(g, (S) => {
       const st = live && S.psv && S.psv[tag], open = !!(st && st.open);
@@ -281,6 +282,8 @@ function kit(svg) {
     const p = dir === 'l' ? `M${x},${y} L${x + 10},${y - 11} L${x + w},${y - 11} L${x + w},${y + 11} L${x + 10},${y + 11} Z` : `M${x},${y - 11} L${x + w - 10},${y - 11} L${x + w},${y} L${x + w - 10},${y + 11} L${x},${y + 11} Z`;
     sv('path', { d: p }, g);
     const t = sv('text', { x: x + w / 2 + (dir === 'l' ? 4 : -4), y: y + 3.5, 'text-anchor': 'middle' }, g); t.textContent = text;
+    // widen the box when the real text is wider than the estimate (keeps the arrow tip where it was drawn)
+    try { const tw = t.getComputedTextLength() + 22; if (tw > w) { const W = tw, X = dir === 'l' ? x : x - (W - w); g.querySelector('path').setAttribute('d', dir === 'l' ? `M${X},${y} L${X + 10},${y - 11} L${X + W},${y - 11} L${X + W},${y + 11} L${X + 10},${y + 11} Z` : `M${X},${y - 11} L${X + W - 10},${y - 11} L${X + W},${y} L${X + W - 10},${y + 11} L${X},${y + 11} Z`); t.setAttribute('x', X + W / 2 + (dir === 'l' ? 4 : -4)); } } catch (e) { }
     g.addEventListener('click', () => location.href = UI.resolve(href));
     return g;
   };
