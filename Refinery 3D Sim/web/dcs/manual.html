@@ -121,7 +121,7 @@
 <tr><td class="l">Circulation rate (flushing oil)</td><td class="l">FIC-069 ≈ 400 t/h — not the design 810 t/h</td></tr>
 <tr><td class="l">COT before crude</td><td class="l">250–270 °C, never above 270 °C · heat-up ≈ 30–50 °C/h</td></tr>
 <tr><td class="l">Dewatering hold</td><td class="l">100–150 °C — drain water from T-1101 bottom and the D-1103 boot</td></tr>
-<tr><td class="l">Flue O₂ / CO</td><td class="l">O₂ ≈ 3 % (AIC-063 SP 3.00) · CO below ≈ 100 ppm</td></tr>
+<tr><td class="l">Flue O₂ / CO</td><td class="l">O₂ ≈ 3 % (AIC-063 SP 3.00) · CO below ≈ 100 ppm · cross-limit keeps at least 10 % excess air (O₂ ≈ 1.7 %)</td></tr>
 <tr><td class="l">Desalters in service</td><td class="l">Desalter inlet ≥ 120 °C</td></tr>
 <tr><td class="l">Stripping steam</td><td class="l">Only with T-1101 bottom ≥ 300 °C (below 150 °C it condenses: pressure surge)</td></tr>
 <tr><td class="l">Design charge</td><td class="l">≥ 790 t/h (810 t/h) with every product on spec</td></tr></table>
@@ -130,7 +130,9 @@
 <tr><td class="l">Purge timer shows <i>start B-1101</i></td><td class="l">The FD fan is stopped.</td><td class="l">Start B-1101 on page 200.</td></tr>
 <tr><td class="l">Burners START refused</td><td class="l">One permissive missing (table 0.3) — usually no pass flow or no superheater steam.</td><td class="l">Read the reason in Alarms &amp; Journal; finish steps 2–4 first.</td></tr>
 <tr><td class="l">After MAN → AUTO the SP is a strange value</td><td class="l">In MAN the SP tracks the PV (bumpless transfer). The old PV became the SP.</td><td class="l">Always type the SP again after switching to AUTO (e.g. AIC-063 = 3.00 %).</td></tr>
-<tr><td class="l">O₂ below 1 %, CO in the thousands, TIC-066 OP 100 %</td><td class="l"><b>Fuel-rich firing</b>: COT SP far above the COT (e.g. the 358 °C recipe before crude) or too much circulation; the fan cannot burn all the gas.</td><td class="l">Lower the fuel first (TIC-066 SP 260 °C or MAN lower OP), then let O₂ recover slowly. Never add a lot of air quickly into unburnt gas.</td></tr>
+<tr><td class="l">O₂ below 1 %, CO in the thousands, TIC-066 OP 100 %</td><td class="l"><b>Fuel-rich firing</b>: COT SP far above the COT (e.g. the 358 °C recipe before crude) or too much circulation; the fan cannot burn all the gas.</td><td class="l">Lower the fuel first (TIC-066 SP 260 °C or MAN lower OP), then let O₂ recover slowly. Never add a lot of air quickly into unburnt gas. Since 1.1 the fuel/air cross-limit stops most of this (next row).</td></tr>
+<tr><td class="l">Alarm <i>XLIM</i> · page 200 shows <i>FUEL LIMITED BY AIR</i></td><td class="l"><b>Cross-limiting</b>: the burner management lets the fuel rise only as far as the measured air can burn with 10 % excess, and raises the air before the fuel. Fuel demand is higher than the fan gives.</td><td class="l">Lower the TIC-066 SP or the charge. If the fan is at 100 %, the heater is at its firing limit.</td></tr>
+<tr><td class="l">Alarm <i>COTSP</i></td><td class="l">TIC-066 SP above 270 °C while still on flushing oil.</td><td class="l">Set the SP to 250–270 °C until crude is in (step 10).</td></tr>
 <tr><td class="l">COT keeps falling</td><td class="l">The TIC-066 SP is below the COT, so the fuel valve closes.</td><td class="l">Set the SP inside the step range (e.g. 260 °C).</td></tr>
 <tr><td class="l">Step tracker says <i>waiting for n field task(s)</i></td><td class="l">The DCS part is done; field jobs are still open.</td><td class="l">Open the T panel (field) or <i>Procedure &amp; Crew</i> (DCS) — the yellow tag shows where to go; M opens the plant map.</td></tr>
 <tr><td class="l">Pump START refused — <i>field line-up incomplete</i></td><td class="l">A block valve is still shut.</td><td class="l">Field operator opens the valves named in the message (E). High preheat valves are worked from the structure decks.</td></tr>
@@ -335,7 +337,7 @@
 <h3>A.4 Limitations</h3>
 <ul><li>Lumped model: no tray-by-tray calculation, no rigorous thermodynamics; product properties come from correlations on effective cut points and section reflux.</li><li>Pumps have a single motor symbol per A/B pair (START after a trip = start the spare).</li><li>Vacuum distillation, the kerosene treater and the RFCC are outside the battery limit.</li><li>Cascades are simplified; fuel oil firing and the off-gas trip UX-005C/D are not simulated.</li></ul>
 <h3>A.5 Revision history</h3>
-<table class="t"><tr><th>Edition</th><th>Date</th><th class="l">Changes</th></tr><tr><td>1.0</td><td>2026-11-19</td><td class="l">First edition: five cases, cold start-up, shutdown, 12 upset drills, 4 crude-switch exercises.</td></tr><tr><td>1.1</td><td>2026-11-30</td><td class="l">Chapter 0 quick reference (roles, start-up with field and engineer jobs, permissives, key numbers, troubleshooting, keys); purge by burner management; fuel-rich firing, dewatering and SP-tracking traps.</td></tr></table>
+<table class="t"><tr><th>Edition</th><th>Date</th><th class="l">Changes</th></tr><tr><td>1.0</td><td>2026-11-19</td><td class="l">First edition: five cases, cold start-up, shutdown, 12 upset drills, 4 crude-switch exercises.</td></tr><tr><td>1.1</td><td>2026-11-30</td><td class="l">Chapter 0 quick reference (roles, start-up with field and engineer jobs, permissives, key numbers, troubleshooting, keys); purge by burner management; fuel/air cross-limiting with alarms XLIM and COTSP; fuel-rich firing, dewatering and SP-tracking traps.</td></tr></table>
 </div>
 </template>
 

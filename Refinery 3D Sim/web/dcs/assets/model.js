@@ -221,7 +221,7 @@ function pidStep(c, def, pv, dt) {
     const f1 = c.f1 == null ? c.ef : c.f1, f2 = c.f2 == null ? f1 : c.f2;
     const dP = def.ppv ? y - c.y1 : e - c.e1;
     const dOP = def.kc * (dP + dt / ti * e + td / dt * (c.ef - 2 * f1 + f2));
-    c.op = clamp(c.op + dOP, c.opMin || 0, 100);
+    c.op = clamp(c.op + dOP, c.opMin || 0, c.opMax != null ? Math.max(c.opMin || 0, c.opMax) : 100);
     c.f2 = f1; c.f1 = c.ef;
   } else {
     c.sp = pv;
@@ -396,19 +396,31 @@ CDU.step = function (S, dt) {
   const burnOn = E.BURN && E.PILOT && E.B1101;
   if (E.BURN && !burnOn) { E.BURN = false; }
   C['TIC-066'].opMin = burnOn ? 3 : 0;
+  // fuel / air CROSS-LIMITING (burner management): fuel may not exceed what the measured air can burn with
+  // 10 % excess air; the air is raised to match the fuel (air leads on increase, fuel leads on decrease)
+  const offgas = burnOn && E.EJ ? 0.3 : 0, pilotFuel = E.PILOT ? 0.1 : 0;
+  const AIRFUEL = 16 * 1.1;
+  const fgGain = SPAN.PV120 * Math.sqrt(fgAvail);
+  const fgMax = Math.max(0.03 * fgGain, (p.air || 0) / AIRFUEL - offgas - pilotFuel);      // t/h the air can burn
+  const xlimOP = fgGain > 0 ? fgMax / fgGain * 100 : 0;
+  // anti-windup: in AUTO the controller output is held near the limit instead of running to 100 %
+  C['TIC-066'].opMax = burnOn && C['TIC-066'].mode === 'AUTO' ? Math.min(100, xlimOP + 4) : null;
   pidStep(C['TIC-066'], D['TIC-066'], p.COT, dt);
   if (!burnOn && C['TIC-066'].mode === 'AUTO') C['TIC-066'].op = Math.min(C['TIC-066'].op, 10);
   const fgOP = burnOn ? Math.max(3, C['TIC-066'].op) : 0;
-  p.FG = lag(p.FG, fgOP / 100 * SPAN.PV120 * Math.sqrt(fgAvail), 6, dt);
+  const fgWant = fgOP / 100 * fgGain;
+  p.xlim = burnOn && fgWant > fgMax * 1.02;
+  p.FG = lag(p.FG, Math.min(fgWant, fgMax), 6, dt);
   p.Pburn = burnOn ? (0.12 + 1.5 * p.FG / SPAN.PV120) * Math.min(1, fgAvail) : 0;
   p.pilotP = E.PILOT ? (F.pilotFail ? 0.05 : 1.0 * fgAvail) : 0;
-  const offgas = burnOn && E.EJ ? 0.3 : 0;
-  const fuel = p.FG + offgas + (E.PILOT ? 0.1 : 0);
+  const fuel = p.FG + offgas + pilotFuel;
   pidStep(C['AIC-063'], D['AIC-063'], p.O2, dt);
   // burner management: with the fan running and no flame, the BMS holds the vanes at the purge position (≥ 35 %),
   // whatever AIC-063 asks (O2 control means nothing without a fire, and in AUTO it would close the vanes)
   const purgePos = E.B1101 && !E.BURN && !E.PILOT ? 35 : 0;
-  p.air = lag(p.air, E.B1101 ? Math.max(C['AIC-063'].op, purgePos) / 100 * SPAN.AIR : 0.05 * SPAN.AIR, 10, dt);
+  // air floor from the cross-limit: never less air than the fuel being fired needs (+10 %)
+  const airFloor = E.BURN || E.PILOT ? fuel * AIRFUEL / SPAN.AIR * 100 : 0;
+  p.air = lag(p.air, E.B1101 ? Math.min(100, Math.max(C['AIC-063'].op, purgePos, airFloor)) / 100 * SPAN.AIR : 0.05 * SPAN.AIR, 10, dt);
   const stoich = 16 * Math.max(fuel, 0.01), EA = p.air / stoich - 1;
   p.O2 = lag(p.O2, clamp(21 * EA / (1 + EA) * 0.9, 0, 20.5), 20, dt);
   const burnt = Math.min(fuel, p.air / 16);

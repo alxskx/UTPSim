@@ -53,6 +53,8 @@ const ALM = [
   ['SKINHH', 'TI-SKIN', 1, 'Tube skin temperature HH ≥ 540 °C — coking / tube damage', 'heater', (S) => S.p.skinMax >= 540],
   ['PASSL', 'FI-PASS', 2, 'Pass flow imbalance > 15 % (one pass low)', 'heater', (S) => S.p.F > 200 && Math.min(...S.p.pass) < 0.85 * S.p.F / 8],
   ['O2L', 'AIC-063', 2, 'Flue gas O2 low < 1.5 % (CO, afterburning)', 'heater', (S) => S.eq.BURN && S.p.O2 < 1.5],
+  ['XLIM', 'TIC-066', 3, 'Fuel limited by combustion air (cross-limit) — fan at its limit or COT SP too high', 'heater', (S) => !!S.p.xlim],
+  ['COTSP', 'TIC-066', 3, 'COT set point above 270 °C before crude is in — lower TIC-066 SP', 'heater', (S) => S.feedSrc === 'FLUSH' && S.eq.BURN && S.ctl['TIC-066'].mode === 'AUTO' && S.ctl['TIC-066'].sp > 272],
   ['O2H', 'AIC-063', 3, 'Flue gas O2 high > 6 % (efficiency loss)', 'heater', (S) => S.eq.BURN && S.p.O2 > 6],
   ['PBL', 'PI-123', 2, 'Burner fuel-gas pressure low < 0.3 kg/cm²g', 'heater', (S) => S.eq.BURN && S.p.Pburn < 0.3],
   ['FGH', 'PI-FG', 2, 'Fuel-gas header pressure low < 3.5 kg/cm²g', 'utilities', (S) => S.p.fgH < 3.5],
