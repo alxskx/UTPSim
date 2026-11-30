@@ -2275,9 +2275,12 @@ export function buildPlant(scene) {
   proximity.push({ id: 'P-1110', pos: V(23.2, 0, 3.2), radius: 2.0 });
   pipe([[20.2, 5.0, CZ], [20.2, p102.suction.y, CZ], [20.2, p102.suction.y, 1.8], [p102.suction.x, p102.suction.y, 1.8]], 0.13, { label: 'STABILIZER FEED', style: 'hc', noSupports: true });
   const pd = p102.discharge;
-  pipe([[pd.x, pd.y, 1.8], [pd.x, 4.6, 1.8], [28.45, 4.6, 1.8], [28.45, 4.6, -6.0],
+  // Cross the aisle in front of the E-1111 stair foot, clear of the flight and its rails.
+  const feedCrossingZ = 4.25;
+  pipe([[pd.x, pd.y, pd.z], [pd.x, 4.6, pd.z], [pd.x, 4.6, feedCrossingZ],
+    [28.45, 4.6, feedCrossingZ], [28.45, 4.6, -6.0],
     [28.45, 10.5, -6.0], [29.98, 10.5, -6.0]], 0.13, { label: 'STABILIZER FEED', style: 'hc', maxLabels: 3 });
-  controlValve(pipeGroup, [26.15, 4.6, 1.8], V(1, 0, 0), V(0, 1, 0), 0.13, 'FV-032');
+  controlValve(pipeGroup, [26.15, 4.6, feedCrossingZ], V(1, 0, 0), V(0, 1, 0), 0.13, 'FV-032');
   gateValve(pipeGroup, [21.15, p102.suction.y, 1.8], V(1, 0, 0), V(0, 1, 0), 0.13, { id: 'P1110S', tag: 'HV-1110S', label: 'P-1110 suction', stand: [21.15, 3.1] });
   gateValve(pipeGroup, [pd.x, 2.35, 1.8], V(0, 1, 0), V(0, 0, 1), 0.13, { id: 'P1110D', tag: 'HV-1110D', label: 'P-1110 discharge', stand: [pd.x, 3.1] });
   localStation(p102Group, 24.6, 2.9, 0, 'P1110', 'P-1110', [24.6, 3.55]);
