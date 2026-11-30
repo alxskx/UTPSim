@@ -219,15 +219,15 @@ def _allows_shift_work(player: dict, command: dict) -> bool:
     field = role in ("field", "engineer", "hse")
     at_heater = field and pose.get("harness") and abs(y - 4.3) < 0.5 and (x + 1.6) ** 2 + (z + 0.1) ** 2 <= 0.85 ** 2
     op = command.get("op")
-    if op in ("pumpStart", "pumpDispatch", "pumpAuthorize", "pumpVerify", "pumpCancel"):
+    if op in ("pumpStart", "pumpDispatch", "pumpAuthorize", "pumpVerify", "pumpCancel", "pumpChangeover", "watchStart"):
         return in_control and role in ("board", "engineer")
-    if op in ("pumpReport", "pumpRepair"):
+    if op in ("pumpReport", "pumpRepair", "pumpMotor", "pumpReset", "pumpCheckStandby"):
         unit = command.get("unit")
         if not field or y >= 0.6 or unit not in ("A", "B"):
             return False
         station_z = 1.0 if unit == "A" else 5.5
         return (x + 29.4) ** 2 + (z - station_z) ** 2 <= 1.65 ** 2
-    if op == "permitRequest":
+    if op in ("permitRequest", "permitJoin"):
         return field
     if op in ("permitIssue", "permitResume"):
         return in_control and role == "hse"
@@ -592,7 +592,10 @@ def coop_sync(payload: dict) -> tuple[int, dict]:
                             continue
                         command = act.get("payload")
                         if act["type"] == "cdu" and command["type"] == "shiftWork":
-                            command = {**command, "solo": False, "by": f"{player['callsign']} {player['name']}"}
+                            command = {**command, "solo": False, "crewId": player["callsign"],
+                                       "fromControl": command["op"] == "permitClose" and player["roleKey"] == "hse"
+                                       and player["pose"]["y"] <= 0.55,
+                                       "by": f"{player['callsign']} {player['name']}"}
                         room["pendingActions"].append({
                             "from": player["callsign"],
                             "type": act["type"],

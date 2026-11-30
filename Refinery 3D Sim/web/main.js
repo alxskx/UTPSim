@@ -12,7 +12,7 @@ import { createCoopClient } from './coop.js';
 import { createCrewComms } from './crewchat.js';
 import { createCduBridge } from './cdubridge.js';
 import { createTaskPanel } from './taskpanel.js';
-import { PUMP_STEPS, shiftSummary, workAllowed } from './shiftwork.js';
+import { PUMP_STEPS, canUseHeaterPermit, shiftSummary, workAllowed } from './shiftwork.js';
 import { createShiftPanel, handoverDetails } from './shiftpanel.js';
 import { createPlantDocs } from './plantdocs.js';
 import { GATE } from './site.js';
@@ -108,8 +108,9 @@ let shiftId = '';
 let previousHandover = null;
 let stationUnit = null;
 const heaterPermit = () => S()?.gp?.heaterPermit;
-const heaterHeld = () => heaterPermit()?.status === 'held';
-const heaterPermitted = () => heaterPermit()?.status === 'active';
+const heaterHeld = () => ['held', 'expired'].includes(heaterPermit()?.status);
+const crewId = () => coop.getSession()?.callsign || 'SOLO';
+const heaterPermitted = () => canUseHeaterPermit(heaterPermit(), crewId(), S()?.t ?? 0);
 let fieldEvents = [];
 let sampleRequest = null;
 let selectedSample = null;
@@ -160,7 +161,7 @@ function shiftWorkContext() {
   const field = sceneCtrl?.getFieldState();
   const available = sceneCtrl?.getEngineerMode() && field?.health > 0 && !pose?.vehicle?.driving && pose?.seat !== 'clinic-rest' && !sceneCtrl.getRescue().carry;
   return {
-    role: dcsRole(), solo: isSolo(), inPlant: available && pose.z < GATE.z,
+    role: dcsRole(), crewId: crewId(), solo: isSolo(), inPlant: available && pose.z < GATE.z,
     inControl: available && sceneCtrl.canUseDcs(),
     pump: available && near?.kind === 'pump_lcs' ? near.pump : null,
     atHeater: available && near?.id === 'heater-platform',
@@ -172,7 +173,7 @@ function sendShiftWork(op, data = {}) {
   const context = shiftWorkContext();
   if (!workAllowed(op, context)) return;
   const callsign = coop.getSession()?.callsign;
-  bridge.shiftWork(op, { ...data, unit: context.pump, solo: context.solo, by: callsign ? `${callsign} ${profile.name}` : profile.name });
+  bridge.shiftWork(op, { ...data, unit: context.pump, fromControl: context.inControl && (context.solo || context.role === 'hse'), crewId: context.crewId, solo: context.solo, by: callsign ? `${callsign} ${profile.name}` : profile.name });
 }
 
 // ---------------------------------------------------------------------------
@@ -283,9 +284,12 @@ function plantNoiseInput(ctx) {
     const filter = ctx.createBiquadFilter();
     filter.type = 'highshelf';
     filter.frequency.value = 650;
+    const room = ctx.createBiquadFilter();
+    room.type = 'lowpass';
+    room.frequency.value = 16000;
     const volume = ctx.createGain();
-    filter.connect(volume).connect(ctx.destination);
-    plantNoise = { filter, volume, protected: false };
+    filter.connect(room).connect(volume).connect(ctx.destination);
+    plantNoise = { filter, room, volume, protected: false, indoors: false };
   }
   return plantNoise.filter;
 }
@@ -337,16 +341,19 @@ function playExplosion(dist) {
 }
 let fireSnd = null;
 let flareSnd = null;
-const FLARE_GAIN = { 'PILOT ONLY': 0.0, 'SMALL FLARE': 0.05, FLARING: 0.14, 'HEAVY FLARING': 0.32, 'MAJOR FLARING': 0.6 };
+let fanSnd = null;
+const FLARE_GAIN = { 'PILOT ONLY': 0.012, 'SMALL FLARE': 0.05, FLARING: 0.14, 'HEAVY FLARING': 0.32, 'MAJOR FLARING': 0.6 };
 function updateHazardSounds(v) {
   if (!audioCtx || audioCtx.state !== 'running' || !sceneCtrl || !v) return;
   if (!fireSnd) {
     fireSnd = { roar: loopNoise(audioCtx, 'lowpass', 520), crackle: loopNoise(audioCtx, 'bandpass', 2600, 1.4) };
+    fanSnd = { air: loopNoise(audioCtx, 'bandpass', 300, 0.7), blade: loopNoise(audioCtx, 'bandpass', 950, 1.8) };
     flareSnd = { roar: loopNoise(audioCtx, 'bandpass', 380, 0.7), jet: loopNoise(audioCtx, 'bandpass', 1500, 2.0) };
   }
   const cam = sceneCtrl.getCameraPosition();
   const ep = sceneCtrl.getEngineerPosition();
-  const near = (p) => Math.min(Math.hypot(p.x - ep.x, p.z - ep.z), Math.hypot(p.x - cam.x, p.z - cam.z));
+  const listener = sceneCtrl.getEngineerMode() ? ep : cam;
+  const near = (p) => Math.hypot(p.x - listener.x, p.z - listener.z);
   let fire = 0;
   for (const f of sceneCtrl.getFireSources()) fire = Math.max(fire, Math.min(1, f.level) * Math.max(0, 1 - near(f) / 90));
   const now = audioCtx.currentTime;
@@ -355,7 +362,14 @@ function updateHazardSounds(v) {
   const tip = sceneCtrl.getFlareTip();
   const dFlare = near(tip);
   const lvl = FLARE_GAIN[v.flareLevel] ?? 0;
-  const atten = Math.max(0.12, 1 - dFlare / 130);
+  const fanLevel = Math.max(
+    v.fanPct / 100 * Math.max(0, 1 - near({ x: 21.8, z: -3.2 }) / 27),
+    Number(v.S.eq.E1112) * Math.max(0, 1 - near({ x: 4, z: -14 }) / 22),
+    Number(v.cwRunning) * Math.max(0, 1 - near({ x: 50, z: -27 }) / 25),
+  );
+  fanSnd.air.g.gain.setTargetAtTime(0.14 * fanLevel * fanLevel, now, 0.25);
+  fanSnd.blade.g.gain.setTargetAtTime(0.045 * fanLevel, now, 0.25);
+  const atten = Math.max(0, 1 - dFlare / 130) ** 1.3;
   flareSnd.roar.g.gain.setTargetAtTime(lvl * atten * (v.flareSmoking ? 1.15 : 1), now, 0.4);
   flareSnd.jet.g.gain.setTargetAtTime((v.flareSmoking ? 0.02 : 0.08) * lvl * atten, now, 0.4);   // steam-assist hiss
   for (const ex of sceneCtrl.consumeExplosions()) {
@@ -392,11 +406,14 @@ function updatePumpHum() {
     pumpHum = { gain };
   }
   const wearingEarmuffs = sceneCtrl.getEngineerMode() && sceneCtrl.getFieldState().earmuffs;
-  if (wearingEarmuffs !== plantNoise.protected) {
+  const indoors = sceneCtrl.getEngineerMode() && Boolean(sceneCtrl.getActiveRoom());
+  if (wearingEarmuffs !== plantNoise.protected || indoors !== plantNoise.indoors) {
     plantNoise.protected = wearingEarmuffs;
+    plantNoise.indoors = indoors;
     const now = audioCtx.currentTime;
     plantNoise.filter.gain.setTargetAtTime(wearingEarmuffs ? -18 : 0, now, 0.1);
-    plantNoise.volume.gain.setTargetAtTime(wearingEarmuffs ? 0.45 : 1, now, 0.1);
+    plantNoise.room.frequency.setTargetAtTime(indoors ? 760 : 16000, now, 0.18);
+    plantNoise.volume.gain.setTargetAtTime((wearingEarmuffs ? 0.45 : 1) * (indoors ? 0.32 : 1), now, 0.18);
   }
   const ep = sceneCtrl.getEngineerPosition();
   let level = 0;
@@ -404,7 +421,7 @@ function updatePumpHum() {
     const d = Math.hypot(ep.x - p.x, ep.z - p.z);
     level = Math.max(level, p.spin * Math.max(0, 1 - d / 18));
   }
-  pumpHum.gain.gain.setTargetAtTime((sceneCtrl.getActiveRoom() ? 0.012 : 0.05) * level * level, audioCtx.currentTime, 0.15);
+  pumpHum.gain.gain.setTargetAtTime(0.05 * level * level, audioCtx.currentTime, 0.15);
 }
 
 function pumpLoudness(pumpId) {
@@ -421,7 +438,14 @@ function pumpLoudness(pumpId) {
 const bridge = await createCduBridge();
 const CDU = bridge.CDU;
 const S = () => bridge.getS();
-/** Co-op: one shared live plant — nobody can freeze it (RUN is always allowed). */
+CDU.heaterOccupants = () => {
+  const here = sceneCtrl?.getEngineerPose();
+  const session = coop.getSession();
+  const elevated = p => p && p.y > 0.42 && p.x >= -4.85 && p.x <= 3.6 && p.z >= -1.45 && p.z <= 0.85;
+  const others = (session?.players || []).filter(player => player.playerId !== session.playerId && elevated(player.pose));
+  return [...others.map(player => player.callsign), ...(elevated(here) ? [crewId()] : [])];
+};
+/** Co-op: one shared live plant. Any crew member can return a frozen plant to RUN. */
 function coopAllows(c) {
   if (isSolo() || !c || c.type !== 'freeze' || !c.on) return true;
   fieldToast('Freeze is off in co-op — the plant runs live for the whole crew.');
@@ -781,8 +805,11 @@ function showBriefingModal() {
       'Open Shift work & permits from CR-101 to start the pump exercise.',
       'Restart tripped motors from the MCC-101 substation, check samples in LAB-101',
     ];
-  const snapshot = previousHandover ?? shiftSummary(s);
-  $('shift-handover').innerHTML = `<strong>${previousHandover ? 'Previous shift at ' + CDU.fmtT(snapshot.t) : 'Current shift handover'}</strong>${handoverDetails(snapshot)}`;
+  const watch = s?.gp?.watch;
+  const snapshot = watch?.previous ?? previousHandover;
+  const outgoing = snapshot ? `<details><summary>Outgoing watch at ${CDU.fmtT(snapshot.t)}</summary>${handoverDetails(snapshot)}
+    ${snapshot.events?.length ? '<ul>' + snapshot.events.map(event => '<li>' + escapeHtml(event.msg) + '</li>').join('') + '</ul>' : ''}</details>` : '';
+  $('shift-handover').innerHTML = `<strong>Watch ${watch?.number ?? 1} · Current plant state</strong>${handoverDetails(shiftSummary(s))}${outgoing}`;
   modalList.innerHTML = (drill ? DRILL_STEPS : items).map((o) => `<li>${escapeHtml(o)}</li>`).join('');
   modalOverlay.classList.remove('hidden');
   syncMovementLock();
@@ -837,10 +864,12 @@ const SAMPLE_TESTS = ['C5', 'C4N', 'KFL', 'FRZ', 'SMK', 'GNK', 'LFL', 'POUR', 'G
 
 const shiftPanel = createShiftPanel({
   CDU, getState: S, getContext: shiftWorkContext, sendWork: sendShiftWork,
-  openTrend: () => {
+  openTrend: (fromField) => {
     fieldReport.close();
-    if (sceneCtrl.canUseDcs()) openDcs('trends#chargepump');
+    if (fromField) openTablet('trends#chargepump');
+    else if (sceneCtrl.canUseDcs()) openDcs('trends#chargepump');
   },
+  openBriefing: () => { fieldReport.close(); showBriefingModal(); },
   operatePump: () => {
     const near = sceneCtrl.getNearbyEquipment();
     if (near?.kind !== 'pump_lcs' || near.pump !== stationUnit || !fieldAllowed()) return;
@@ -1232,9 +1261,9 @@ function updateProximityPrompt() {
     action = '';
   } else if (near.kind === 'ladder') {
     const heaterLadder = near.name.startsWith('H-1101');
-    if (near.dir > 0 && heaterHeld() && heaterLadder) text = 'Heater work stopped by HSE';
+    if (near.dir > 0 && heaterHeld() && heaterLadder) text = 'Heater work suspended or permit expired';
     else if (near.dir > 0 && heaterLadder && !heaterPermitted()) {
-      text = '[E] Active H-1101 permit required · Open permit board';
+      text = '[E] H-1101 permit and crew assignment required · Open permit board';
       action = 'permit-board';
     } else if (near.dir > 0 && field.health <= 0) text = 'First aid required before climbing';
     else if (near.requiresHarness && !field.harness) {
@@ -1302,7 +1331,7 @@ function updateProximityPrompt() {
     action = fieldAllowed() ? `llcs:${near.eq}` : '';
   } else if (near.kind === 'pump_lcs') {
     const reading = CDU.pumpReadings(s, near.pump);
-    text = `P-6001${near.pump} · ${reading.running ? 'Running' : v.dutyUnit === near.pump ? 'Stopped (duty)' : 'Standby'} · PI-6001D ${fmt(reading.discharge)} bar(g) · [E] Local station`;
+    text = `P-6001${near.pump} · ${reading.state} · PI-6001D ${fmt(reading.discharge)} bar(g) · [E] Local station`;
     action = `pump-station:${near.pump}`;
   } else if (near.id === 'FV-092') {
     text = `FV-092 crude feed valve · PIC-011 OP ${fmt(s.ctl['PIC-011'].op, 0)} % · desalter ${fmt(s.p.Pd, 2)} kg/cm²g`;
@@ -1404,13 +1433,10 @@ function operateLocalPump(arg, target) {
   const running = v?.pumps[arg];
   sceneCtrl.playInteraction('button', target);
   sceneCtrl.pressPumpButton(arg, running ? 'stop' : 'start');
-  if (running) fieldCmd({ type: 'motor', eq: 'P6001', on: false }, `P-6001${arg} STOP`);
-  else if (s.eq.P6001) fieldToast(`P-6001${v.dutyUnit} is already running — stop it first`);
-  else if (s.fail.p6001Trip && v.fv.tripped === arg) fieldToast(`P-6001${arg} is tripped (out for repair) — start the standby P-6001${arg === 'A' ? 'B' : 'A'}`);
-  else {
-    bridge.setDuty(arg);
-    fieldCmd({ type: 'motor', eq: 'P6001', on: true }, `P-6001${arg} START`);
-  }
+  if (running) sendShiftWork('pumpMotor', { on: false });
+  else if (s.eq.P6001) fieldToast(`P-6001${v.dutyUnit} is on duty · Verify standby here, then transfer from CR-101`);
+  else if (v.pumpReadings[arg].state === 'Tripped') fieldToast(`P-6001${arg} is tripped (out for repair) — start the standby P-6001${arg === 'A' ? 'B' : 'A'}`);
+  else sendShiftWork('pumpMotor', { on: true });
 }
 proximityHint.addEventListener('click', () => triggerProximityAction());
 

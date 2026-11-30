@@ -15,7 +15,8 @@ CDU.log = function (S, src, msg) { S.journal.unshift({ t: S.t, src, msg }); if (
 const dev = (S, t, f) => S.ctl[t].mode === 'AUTO' && Math.abs(S.ctl[t].pv - S.ctl[t].sp) > f;
 const trendInterval = (S) => {
   const stage = S.gp?.pumpWork?.stage;
-  return stage && stage !== 'complete' && stage !== 'cancelled' ? 5 : 30;
+  const inExercise = stage && stage !== 'complete' && stage !== 'cancelled';
+  return inExercise || S.gp?.shortTrendUntil > S.t ? 5 : 30;
 };
 const run = (S) => S.p.F > 300 && S.circ === 'NORMAL';
 const lab = (S, k) => S.p.lab && S.p.lab[k];
@@ -40,8 +41,8 @@ const ALM = [
   ['DP506', 'PDIC-506', 3, 'Mixing valve ΔP outside 0.8–1.8 kg/cm²', 'preheat', (S) => S.eq.DSAL && run(S) && (S.p.dp2 < 0.8 || S.p.dp2 > 1.8 || S.p.dp1 < 0.8 || S.p.dp1 > 1.8)],
   ['TDI007', 'TDIC-007', 3, 'Cold train branch ΔT > 8 °C', 'preheat', (S) => run(S) && Math.abs(S.ctl['TDIC-007'].pv) > 8],
   ['TDI015', 'TDIC-015', 3, 'Hot train branch ΔT > 8 °C', 'preheat', (S) => run(S) && Math.abs(S.ctl['TDIC-015'].pv) > 8],
-  ['PAL6001', 'PI-6001D', 2, 'Duty crude charge pump discharge low < ' + CDU.PUMP_LOW_BAR + ' bar(g)', 'preheat',
-    (S) => S.eq.P6001 && CDU.pumpReadings(S).discharge < CDU.PUMP_LOW_BAR],
+  ['PAL6001', 'PT-6001D', 2, 'Duty crude charge pump discharge low < ' + CDU.PUMP_LOW_BAR + ' bar(g)', 'preheat',
+    (S) => S.eq.P6001 && CDU.pumpPanelPressure(S) < CDU.PUMP_LOW_BAR],
   ['P6001', 'P-6001', 1, 'Crude charge pumps P-6001 STOPPED', 'preheat', (S) => !S.eq.P6001 && S.circ === 'NORMAL' && S.eq.BURN],
   ['P1101', 'P-1101', 1, 'Crude booster pumps P-1101 STOPPED', 'preheat', (S) => !S.eq.P1101 && S.circ === 'NORMAL' && S.eq.BURN],
   // 200 heater
@@ -157,7 +158,7 @@ CDU.HV = {
   Flgo: ['LGO FQIC-020', 't/h', S => S.p.Flgo], Fhgo: ['HGO FQIC-024', 't/h', S => S.p.Fhgo], Fres: ['Residue rundown', 't/h', S => S.p.FresProd], Flpg: ['LPG FQIC-037', 't/h', S => S.p.Flpg],
   OF: ['Overflash', '% feed', S => S.p.OF], Qabs: ['Heater absorbed duty', 'MW', S => S.p.Qabs], FG: ['Fuel gas', 't/h', S => S.p.FG], O2: ['Flue gas O2', '%', S => S.p.O2], skin: ['Max tube skin', '°C', S => S.p.skinMax],
   Qtpa: ['Top PA duty E-1112', 'MW', S => S.p.Qtpa], QkPA: ['Kero PA UIC-029', 'MW', S => S.p.QkPA], QlPA: ['LGO PA UIC-032', 'MW', S => S.p.QlPA], QhPA: ['HGO PA UIC-031', 'MW', S => S.p.QhPA],
-  pumpD: ['PI-6001D discharge', 'bar(g)', S => CDU.pumpReadings(S).discharge],
+  pumpD: ['PT-6001D discharge', 'bar(g)', S => CDU.pumpPanelPressure(S)],
   pumpS: ['PI-6001S suction', 'bar(g)', S => CDU.pumpReadings(S).suction],
   Ptop: ['T-1101 top pressure', 'kg/cm²g', S => S.p.Ptop], P1103: ['D-1103 PIC-064', 'kg/cm²g', S => S.p.P1103], Pd: ['Desalter PIC-011', 'kg/cm²g', S => S.p.Pd], P1104: ['D-1104 PIC-068', 'kg/cm²g', S => S.p.P1104],
   Lbot: ['T-1101 bottoms LIC-007', '%', S => S.p.Lbot], L1103: ['D-1103 naphtha LIC-038', '%', S => S.p.L1103], L1: ['D-01 interface LIC-003', '%', S => S.p.L1], L2: ['D-02 interface LIC-006', '%', S => S.p.L2],
@@ -261,7 +262,8 @@ CDU.exec = function (S, c) {
       C[c.tag].mode = c.m; C[c.tag].e1 = C[c.tag].e2 = 0; L(c.tag + ' mode → ' + c.m); break; }
     case 'nudge': { const x = C[c.tag]; if (!x) return; if (x.mode === 'AUTO' && !def.hand) { x.sp = CDU.clamp(x.sp + c.dir * (def.hi - def.lo) * 0.005, def.lo, def.hi); L(c.tag + ' SP nudge → ' + n(x.sp, def.dec)); }
       else { x.op = CDU.clamp(x.op + c.dir, def.hand ? def.lo : 0, def.hand ? def.hi : 100); L(c.tag + ' OP nudge → ' + n(x.op, 1)); } break; }
-    case 'motor': { const nm = CDU.EQ[c.eq].d, why = CDU.permit(S, c.eq, c.on);
+    case 'motor': { if (c.eq === 'P6001' && CDU.chargePumpMotorHook?.(S, c, L)) break;
+      const nm = CDU.EQ[c.eq].d, why = CDU.permit(S, c.eq, c.on);
       if (why) { L(nm + ' START refused — ' + why); return; }
       const f = MOTOR_FAIL[c.eq];
       if (c.on && f && S.fail[f]) { L(nm + ': standby pump / spare started (the tripped unit stays out for repair)'); S.fail[f] = false; }
@@ -275,7 +277,7 @@ CDU.exec = function (S, c) {
       S.circ = v; L('HS-100 heater suction / circulation → ' + (v === 'NORMAL' ? 'NORMAL (once-through crude)' : v + ' PATH circulation')); break; }
     case 'src': S.feedSrc = c.v === 'FLUSH' ? 'FLUSH' : 'CRUDE'; L('HS-003 charge source → ' + (S.feedSrc === 'FLUSH' ? 'SR FLUSHING OIL' : 'CRUDE OIL')); break;
     case 'route': { if (!S.route[c.k]) return; S.route[c.k] = c.v === 'SLOPS' ? 'SLOPS' : 'PRODUCT'; L(CDU.ROUTES[c.k][0] + ' routed to ' + (S.route[c.k] === 'SLOPS' ? 'SLOPS (rerun via crude tankage)' : CDU.ROUTES[c.k][1])); break; }
-    case 'esd': { if (c.on) { S.sis.esd = true; CDU.log(S, 'SIS', 'UX-007 CDU EMERGENCY SHUTDOWN initiated by ' + src);
+    case 'esd': { if (c.on) { if (S.gp) delete S.gp.pumpTransfer; S.sis.esd = true; CDU.log(S, 'SIS', 'UX-007 CDU EMERGENCY SHUTDOWN initiated by ' + src);
         for (const k of ['P6001', 'P1101', 'XFMR', 'P1118', 'P1119']) S.eq[k] = false;
         CDU.heaterTrip(S, 'UX-007', 'UX-007 CDU emergency shutdown');
         for (const t of ['FIC-051', 'FIC-052', 'FIC-053']) { C[t].mode = 'MAN'; C[t].op = 0; }
@@ -653,7 +655,11 @@ function onState(m) {
   if (LR.hist.t.length && S.t < LR.hist.t[LR.hist.t.length - 1]) { LR.hist = { t: [], d: {} }; histNext = 0; }
   for (const t in S.ctl) Object.assign(S.ctl[t], { e1: 0, e2: 0 });
   S.hist = LR.hist; rt.S = S;
-  if (S.t >= histNext) { sampleHist(S); histNext = S.t + trendInterval(S); }
+  const interval = trendInterval(S);
+  if (S.t >= histNext || S.t - (LR.hist.t.at(-1) ?? 0) >= interval) {
+    sampleHist(S);
+    histNext = S.t + interval;
+  }
   CDU.render();
 }
 async function nameOf(m) {

@@ -168,6 +168,61 @@ export async function createCduBridge() {
     if (coldPath(S) < 0.05) miss.push('cold preheat train flow path (both branches isolated, bypass HV-1101C shut)');
     return miss;
   }
+  function chargePumpTrips(S) {
+    const f = ensureFv(S);
+    const previousTrip = f.tripped || (S.fail.p6001Trip && (f.duty || 'A'));
+    f.pumpTrips ??= previousTrip ? { [previousTrip]: 'Previous protective trip' } : {};
+    return f.pumpTrips;
+  }
+
+  CDU.chargePumpTripHook = (S, why) => {
+    chargePumpTrips(S)[ensureFv(S).duty || 'A'] = why;
+    if (S.gp) delete S.gp.standbyChecked;
+  };
+
+  CDU.chargePumpAvailable = (S, unit) => {
+    if (chargePumpTrips(S)[unit]) return 'pump tripped · inspect and reset locally';
+    if (S.fail.power || S.sis.esd) return 'power unavailable or ESD active';
+    return lineupMissing(S, unit).join(', ');
+  };
+
+  CDU.chargePumpReset = (S, unit) => {
+    if (!chargePumpTrips(S)[unit] || lineupMissing(S, unit).length || S.fail.power || S.sis.esd) return false;
+    delete S.fv.pumpTrips[unit];
+    if (S.fv.tripped === unit) delete S.fv.tripped;
+    return true;
+  };
+
+  CDU.chargePumpMotorHook = (S, c, log) => {
+    const f = ensureFv(S);
+    const gp = ensureGp(S);
+    if (gp.pumpTransfer) {
+      if (c.on) { log('P-6001 changeover is already in progress'); return true; }
+      delete gp.pumpTransfer;
+    }
+    const current = f.duty || 'A';
+    const spare = current === 'A' ? 'B' : 'A';
+    const unit = c.unit || (c.on && CDU.chargePumpAvailable(S, current) ? spare : current);
+    if (c.on) {
+      if (S.eq.P6001 && unit !== current) { log('Use the verified standby changeover from CR-101'); return true; }
+      const reason = CDU.chargePumpAvailable(S, unit);
+      if (reason) { log(`P-6001${unit} start refused · ${reason}`); return true; }
+      f.duty = unit;
+      S.eq.P6001 = true;
+      S.fail.p6001Trip = false;
+      delete S.trip?.P6001;
+      log(`P-6001${unit} started`);
+    } else if (unit === current && S.eq.P6001) {
+      S.eq.P6001 = false;
+      log(`P-6001${unit} stopped`);
+    }
+    const exercise = gp.pumpWork;
+    if (exercise && !exercise.report && !['complete', 'cancelled'].includes(exercise.stage) &&
+        (c.on ? unit !== current : unit === current)) exercise.intervened = true;
+    delete gp.standbyChecked;
+    return true;
+  };
+
   CDU.permitHook = (S, eq) => {
     if (PUMP_LINEUPS[eq]) {
       const miss = pumpMissing(S, eq);
@@ -188,7 +243,7 @@ export async function createCduBridge() {
     if (c.type !== 'fieldValve') return;
     const f = ensureFv(S);
     if (c.k === 'duty') {
-      if (c.v === 'A' || c.v === 'B') { f.duty = c.v; L(`P-6001${c.v} selected as duty pump`); }
+      if (!S.eq.P6001 && !S.gp?.pumpTransfer && (c.v === 'A' || c.v === 'B')) { f.duty = c.v; L(`P-6001${c.v} selected as duty pump`); }
       return;
     }
     if (!(c.k in FV)) return;
@@ -306,8 +361,7 @@ export async function createCduBridge() {
     }
   }
 
-  // Plant owner (solo / host): broken line-up trips a running P-6001; spare start swaps duty
-  let lastFailP = false;
+  // Plant owner (solo / host): trips a running pump on a sustained bad line-up.
   setInterval(() => {
     const rt = CDU.rt;
     const S = rt.S;
@@ -315,13 +369,6 @@ export async function createCduBridge() {
     checkIncidents(S);
     advanceShiftWork(S, CDU);
     const f = ensureFv(S);
-    if (!lastFailP && S.fail.p6001Trip) f.tripped = f.duty;
-    if (lastFailP && !S.fail.p6001Trip && S.eq.P6001 && f.duty === f.tripped) {
-      f.duty = f.duty === 'A' ? 'B' : 'A';      // DCS START after a trip brings in the spare
-      CDU.log(S, 'FIELD', `Standby P-6001${f.duty} now in service`);
-    }
-    if (!S.fail.p6001Trip) f.tripped = null;
-    lastFailP = !!S.fail.p6001Trip;
     if (S.eq.P6001 && lineupMissing(S).length) {
       f.bad = (f.bad || 0) + 1;
       if (f.bad === 1) CDU.log(S, 'FIELD', `P-6001${f.duty} running against a closed valve — ${lineupMissing(S).join(', ')}`);
@@ -485,7 +532,6 @@ export async function createCduBridge() {
     setNames: (map) => { names = map || {}; },
     sessionOptions,
     startSession,
-    setDuty: (unit) => { if (unit === 'A' || unit === 'B') sendGameCommand({ type: 'fieldValve', k: 'duty', v: unit, src: 'FIELD' }); },
     setValve: (k, open) => sendGameCommand({ type: 'fieldValve', k, open: !!open, src: 'FIELD' }),
     valveLabel: (k) => FV[k] || k,
     valveKeys: () => Object.keys(FV),

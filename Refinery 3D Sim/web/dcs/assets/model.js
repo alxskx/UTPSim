@@ -145,7 +145,7 @@ CDU.FCE = {
 };
 /* motors, drives and hand switches. spare: a standby pump B exists (START after a trip starts the spare) */
 CDU.EQ = {
-  P6001: { d: 'Crude charge pumps P-6001 A/B/C (tankage)', page: 'preheat', tag: 'P-6001', spare: true },
+  P6001: { d: 'Crude charge pumps P-6001 A/B (tankage)', page: 'preheat', tag: 'P-6001', spare: true },
   P1101: { d: 'Crude booster pumps P-1101 A/B (desalter outlet → hot train)', page: 'preheat', tag: 'P-1101', spare: true },
   P1118: { d: 'Desalter recycle water pumps P-1118 A/B (D-02 → D-01)', page: 'preheat', tag: 'P-1118', spare: true },
   P1119: { d: 'Desalter wash water charge pumps P-1119 A/B (D-1109 → E-1128)', page: 'preheat', tag: 'P-1119', spare: true },
@@ -269,8 +269,15 @@ CDU.step = function (S, dt) {
   if (!failAuto('PIC-011', F.pic011Fail, 0.05)) pidStep(C['PIC-011'], D['PIC-011'], p.Pd, dt);
   const discharge = chargePumpOutput(S);
   const duty = S.fv?.duty || 'A';
-  if (p.pumpGaugeUnit !== duty || !Number.isFinite(p.pumpDischarge)) p.pumpDischarge = discharge.bar;
-  else p.pumpDischarge = lag(p.pumpDischarge, discharge.bar, 2.2, dt);
+  const gauges = p.pumpGauges ??= {};
+  for (const unit of ['A', 'B']) {
+    const output = unit === duty ? discharge : chargePumpOutput(S, unit);
+    const old = gauges[unit];
+    gauges[unit] = Number.isFinite(old) ? lag(old, output.bar, 2.2, dt) : output.bar;
+  }
+  const transmitter = gauges[duty] + (S.gp?.pumpWork?.unit === duty ? S.gp.pumpWork.transmitterBias || 0 : 0);
+  if (p.pumpGaugeUnit !== duty || !Number.isFinite(p.pumpPanelDischarge)) p.pumpPanelDischarge = gauges[duty];
+  p.pumpPanelDischarge = lag(p.pumpPanelDischarge, transmitter, 1.7, dt);
   p.pumpGaugeUnit = duty;
   const head = clamp((discharge.available - p.Pd) / 7, 0, 2);
   p.Fin = lag(p.Fin, run6001 ? C['PIC-011'].op / 100 * SPAN.FV092 * Math.sqrt(head) * (1 + N.ff) : 0, 4, dt);
@@ -690,6 +697,7 @@ CDU.alert = function (S, kind, tag, title, msg) {
 };
 CDU.tripEq = function (S, eq, why) {
   if (!S.eq[eq] && S.trip && S.trip[eq]) return;
+  if (eq === 'P6001' && S.eq.P6001) CDU.chargePumpTripHook?.(S, why);
   S.eq[eq] = false; S.trip = S.trip || {}; S.trip[eq] = { t: S.t, why };
   const nm = (CDU.EQ[eq] && CDU.EQ[eq].d) || eq;
   CDU.alert(S, 'trip', eq, 'TRIP — ' + nm, why);
@@ -875,9 +883,15 @@ function chargePumpOutput(S, unit = S.fv?.duty || 'A') {
 
 CDU.pumpReadings = function (S, unit = S.fv?.duty || 'A') {
   const output = chargePumpOutput(S, unit);
-  const measured = S.p.pumpGaugeUnit === unit ? S.p.pumpDischarge : null;
+  const measured = S.p.pumpGauges?.[unit] ?? (S.p.pumpGaugeUnit === unit ? S.p.pumpDischarge : null);
   const { suction, suctionValve, dischargeValve, running, clue } = output;
-  return { suction, discharge: measured ?? output.bar, suctionValve, dischargeValve, running, clue };
+  const state = running ? 'Running' : S.fv?.pumpTrips?.[unit] || S.fv?.tripped === unit ? 'Tripped' :
+    S.gp?.pumpTransfer?.to === unit ? 'Starting' : 'Standby';
+  return { suction, discharge: measured ?? output.bar, suctionValve, dischargeValve, running, state, clue };
+};
+
+CDU.pumpPanelPressure = function (S) {
+  return S.p.pumpPanelDischarge ?? CDU.pumpReadings(S).discharge;
 };
 
 // normal operating SPs that do not change with the case

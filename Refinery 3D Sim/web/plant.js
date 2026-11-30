@@ -631,6 +631,7 @@ export function buildPlant(scene) {
   signBoard(41.5, 4.0, 0, ['UTILITY AREA', 'Cooling water · Steam · Boiler'], { bg: '#14532d' });
   signBoard(6, 22.6, 0, ['ADMIN & CONTROL', 'CR-101 · LAB-101 · CL-101'], { bg: '#334155' });
   signBoard(14.4, 22.6, 0, ['← CRUDE CHARGE', 'P-6001 A/B · west service road'], { bg: '#294057', w: 2.4, h: 0.65 });
+  signBoard(4.6, 22.5, 0, ['← WEST PROCESS WALKWAY', 'P-6001 charge pumps'], { bg: '#294057', w: 2.7, h: 0.65 });
   signBoard(-25.0, 10.1, 0, ['P-6001 A/B', 'Local stations ahead · hearing protection'], { bg: '#294057', w: 2.7, h: 0.65 });
   signBoard(-44, -23.5, 0, ['FLARE ZONE', 'Authorised entry only'], { bg: '#991b1b' });
   // Emergency assembly points (same positions as the plant map, plantdocs.js ASSEMBLY_POINTS)
@@ -1555,6 +1556,7 @@ export function buildPlant(scene) {
     gateValve(pumpGroup, [d.x, 3.2, pz], V(0, 1, 0), V(0, 0, 1), 0.15, { id: `DIS${pid}`, tag: `HV-${pid}2`, label: `P-6001${pid} discharge block valve`, stand: [d.x, pz + 1.25] });
     const gD = pressureGauge(pumpGroup, d.x + 0.22, 2.15, pz + 0.05, Math.PI / 2, 25);
     const lcs = buildLCS(pumpGroup, PX + 1.6, pz + 1.3, 0, `P-6001${pid}`);
+    tagPlate(pumpGroup, `P-6001${pid} · LOCAL STATION`, PX + 1.6, 1.55, pz + 1.49, 0, 0.95, 0.19);
     tagPlate(pumpGroup, 'PI-6001S · SUCTION', -33.5, 1.8, pz + 0.24, 0, 0.70, 0.14);
     tagPlate(pumpGroup, 'PI-6001D · DISCHARGE', d.x + 0.28, 2.4, pz + 0.05, Math.PI / 2, 0.78, 0.14);
     addCollider(PX + 1.45, PX + 1.75, pz + 1.15, pz + 1.45);
@@ -3213,7 +3215,8 @@ export function buildPlant(scene) {
       p.spin += (target - p.spin) * Math.min(1, dt * rate * 2);
       if (Math.abs(target - p.spin) < 0.002) p.spin = target;
       p.fan.rotation.x += dt * p.spin * 45;
-      const lampCol = running ? '#22c55e' : (v.dutyUnit === pid ? '#ef4444' : '#f59e0b');
+      const state = v.pumpReadings[pid].state;
+      const lampCol = ({ Running: '#22c55e', Tripped: '#ef4444', Starting: '#f59e0b', Standby: '#60a5fa' })[state];
       p.lcs.lampMat.color.set(lampCol);
       p.lcs.lampMat.emissive.set(lampCol);
       for (const which of ['start', 'stop']) {
