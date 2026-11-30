@@ -17,8 +17,10 @@ const inspected = (id) => (S) => !!S.gp?.insp?.[id];
 function valve(id, step, text, keys, want = 'open', role = 'field') {
   return { id, step, role, kind: want, text, targets: keys, check: want === 'open' ? allOpen(keys) : allShut(keys), gate: true };
 }
-function inspect(id, step, text, equip) {
-  return { id, step, role: 'field', kind: 'inspect', text, targets: [equip], check: inspected(equip), gate: true };
+function inspect(id, step, text, equip, { fresh = false } = {}) {
+  // fresh: the check only counts if it was done after the previous step latched (e.g. flames after light-off)
+  const check = fresh ? (S) => (S.gp?.insp?.[equip] ?? -1) >= (S.proc?.done?.[step - 1] ?? 0) : inspected(equip);
+  return { id, step, role: 'field', kind: 'inspect', text, targets: [equip], check, gate: true, fresh };
 }
 function advise(id, step, text, check) {
   return { id, step, role: 'engineer', kind: 'check', text, targets: [], check, gate: false };
@@ -36,7 +38,7 @@ export const GAME_PROCS = {
     valve('su-drn', 0, 'Verify the preheat drains and vent are SHUT (HV-1101DR, HV-1105DR, HV-1134V)', ['CDR', 'HDR', 'VNT'], 'close'),
     // step 2 — charge T-1101 with P-6001 and P-1101
     inspect('su-p6001i', 1, 'Pre-start check P-6001A: oil level, seal flush, coupling guard', 'P-6001'),
-    valve('su-tko', 1, 'Open the tank outlet XV-TKA', ['TKA']),
+    valve('su-tko', 1, 'Open the TK-6001A outlet XV-TKA (TK-6001A holds the SR flushing oil for the start-up)', ['TKA']),
     valve('su-p6001', 1, 'Line up P-6001A: suction HV-A1 and discharge HV-A2', ['SUCA', 'DISA']),
     valve('su-fv092', 1, 'Open the FV-092 isolations HV-092A / HV-092B (bypass HV-092C stays shut)', ['FVIN', 'FVOUT']),
     valve('su-cold', 1, 'Line up the cold preheat train: branch A + B inlet and outlet valves', ['CAI', 'CAO', 'CBI', 'CBO']),
@@ -46,6 +48,11 @@ export const GAME_PROCS = {
     lineup('P1106', 'residue pump P-1106A', 2),
     // step 4 — before the FD fan and purge
     inspect('su-h1101', 3, 'Walk round H-1101 before light-off: burner valves shut, peepholes clear, damper open', 'H-1101'),
+    // step 5 — light-off: flames are always confirmed locally
+    inspect('su-flame', 4, 'Look through the H-1101 peepholes: pilots and burners lit, stable flames, no flame on the tubes', 'H-1101', { fresh: true }),
+    // step 6 — heat-up: water left in the system must be drained before it flashes to steam
+    inspect('su-dewater', 5, 'Dewatering: drain free water from the T-1101 bottom and the D-1103 boot while the oil heats through 100–150 °C — drain until only oil comes', 'T-1101'),
+    advise('su-eng-heat', 5, 'Engineer: heat up slowly (≈ 30–50 °C/h) through 100–150 °C so the water boils off without a pressure surge', (S) => S.p.Ttrain >= 90),
     advise('su-eng-cot', 6, 'Engineer: watch the COT ramp — stay ≤ 270 °C before crude, O₂ ≈ 3 %', (S) => S.p.COT <= 275),
     // step 8 — pumparounds + tempered water
     lineup('P1122', 'tempered water P-1122', 7),
@@ -56,10 +63,17 @@ export const GAME_PROCS = {
     inspect('su-e1112', 7, 'Check the E-1112 fin-fan cooler on the rack (fans free, louvres open)', 'E-1112'),
     // step 9 — overhead ready before crude
     inspect('su-e1111', 8, 'Check E-1111 fans and the D-1103 level glass before crude', 'E-1111'),
+    // step 10 — crude in: swing the charge from flushing oil to crude
+    valve('su-crude', 9, 'Swing the charge to crude: open XV-TKB (crude tank TK-6001B) first …', ['TKB']),
+    valve('su-flush', 9, '… then close XV-TKA (flushing oil) — never close the old tank before the new one is open', ['TKA'], 'close'),
+    inspect('su-leak', 9, 'Walk the preheat train as it heats up: check exchanger flanges and channel heads for leaks', 'E-1101'),
     // step 11 — desalters
     inspect('su-d1101', 10, 'Inspect the desalters: transformers, mixing valves PDV-503/506, interface try-cocks', 'D-1101'),
     lineup('P1119', 'wash water P-1119', 10),
     lineup('P1118', 'recycle water P-1118', 10),
+    advise('su-eng-dsal', 10, 'Engineer: put the desalters in only once the desalter inlet is ≥ 120 °C (good water separation)', (S) => S.p.Tdes >= 120),
+    // step 12 — stripping steam: condensate in the lines would hit the hot tower as a water slug
+    inspect('su-steam', 11, 'Drain condensate from the stripping-steam lines to T-1101 and the side strippers before FIC-051/052/053 open', 'T-1102'),
     advise('su-eng-pre', 11, 'Engineer: confirm preheat recovery and heater efficiency on the PFD before raising the COT', (S) => (S.p.Qcold + S.p.Qhot) > 40),
     // step 13 — side draws
     lineup('P1107', 'kero product P-1107A', 12),
