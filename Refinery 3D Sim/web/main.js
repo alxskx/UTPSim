@@ -40,6 +40,8 @@ const btnSound = $('btn-sound');
 const btnBriefing = $('btn-briefing');
 const btnReset = $('btn-reset');
 const btnOpenDcs = $('btn-open-dcs');
+const btnViewTablet = $('btn-view-tablet');
+const btnStowTablet = $('btn-stow-tablet');
 const btnCloseDcs = $('btn-close-dcs');
 const btnWalk = $('btn-walk');
 const dcsOverlay = $('dcs-overlay');
@@ -516,6 +518,7 @@ function dcsRole() {
   return session?.players.find((player) => player.playerId === session.playerId)?.roleKey ?? profile.role;
 }
 bridge.setRoleFilter((c) => {
+  if (dcsFrame.dataset.mode === 'tablet') return false;
   if (c?.type === 'spot' && c.src === 'LAB-101') return true;
   if (['fieldValve', 'motor'].includes(c?.type) && String(c.src).startsWith('FIELD')) return true;
   if (!dcsOpen || !sceneCtrl?.canUseDcs()) return false;
@@ -543,8 +546,8 @@ function openDcsFromField(page, target) {
   if (!sceneCtrl?.playInteraction('terminal', target, open)) open();
 }
 
-function openDcs(page = 'index') {
-  if (!sceneCtrl?.canUseDcs()) {
+function openDcs(page = 'index', mode = 'console') {
+  if (mode === 'console' && !sceneCtrl?.canUseDcs()) {
     fieldToast('DCS access requires an operator inside CR-101');
     return;
   }
@@ -553,12 +556,17 @@ function openDcs(page = 'index') {
   sceneCtrl?.releaseMouseLook();
   document.body.classList.add('dcs-open');
   const url = bridge.dcsUrl(page);
-  if (!dcsFrame.src.endsWith(url)) dcsFrame.src = url;
+  const changeMode = dcsFrame.dataset.mode !== mode;
+  dcsFrame.dataset.mode = mode;
+  if (changeMode || !dcsFrame.src.endsWith(url)) dcsFrame.src = url;
   dcsOverlay.classList.remove('hidden');
-  btnOpenDcs.classList.add('active');
+  btnOpenDcs.classList.toggle('active', mode === 'console');
+  btnViewTablet.classList.toggle('active', mode === 'tablet');
   walkHint.classList.add('hidden');
+  $('dcs-title').textContent = mode === 'tablet' ? 'HANDHELD TABLET · CDU UNIT 11' : 'CR-101 · DCS-01 — CDU UNIT 11';
   const r = ROLES[dcsRole()];
-  dcsRoleEl.textContent = isSolo() ? '' : `${r.short}${r.dcs ? '' : ' · VIEW ONLY'}${isCoopClient ? ' · host runs the plant' : ''}`;
+  dcsRoleEl.textContent = mode === 'tablet' ? 'READ ONLY' :
+    isSolo() ? '' : `${r.short}${r.dcs ? '' : ' · VIEW ONLY'}${isCoopClient ? ' · host runs the plant' : ''}`;
   syncMovementLock();
   setTimeout(() => dcsFrame.focus(), 50);
 }
@@ -568,13 +576,49 @@ function closeDcs() {
   document.body.classList.remove('dcs-open');
   dcsOverlay.classList.add('hidden');
   btnOpenDcs.classList.remove('active');
+  btnViewTablet.classList.remove('active');
   dcsFrame.src = 'about:blank';   // unload: saves CPU/GPU, especially on phones
+  delete dcsFrame.dataset.mode;
   walkHint.classList.toggle('hidden', IS_TOUCH || !(sceneCtrl?.getEngineerMode() ?? false));
   syncMovementLock();
   window.focus();
 }
 
-const toggleDcs = () => (dcsOpen ? closeDcs() : openDcs());
+function openTablet(page = 'index') {
+  if (backpack.open || fieldReport.open || !modalOverlay.classList.contains('hidden') ||
+      !coopOverlay.classList.contains('hidden') || !$('crew-overlay').classList.contains('hidden')) return;
+  if (!sceneCtrl?.canHoldTablet()) {
+    fieldToast('Stop and free your hands to use the tablet');
+  } else if (sceneCtrl.isTabletStowed()) {
+    fieldToast('Draw your tablet first [Z]');
+  } else {
+    openDcs(page, 'tablet');
+  }
+}
+
+function openDcsAccess(page = 'index') {
+  if (sceneCtrl?.canUseDcs()) openDcs(page);
+  else openTablet(page);
+}
+
+const toggleDcs = () => (dcsOpen ? closeDcs() : openDcsAccess());
+
+function updateTabletButtons() {
+  const stowed = sceneCtrl?.isTabletStowed() ?? false;
+  const unavailable = !sceneCtrl?.canHoldTablet();
+  btnViewTablet.disabled = unavailable || stowed;
+  btnStowTablet.disabled = unavailable;
+  btnStowTablet.setAttribute('aria-pressed', String(stowed));
+  $('tablet-stow-label').textContent = stowed ? 'Draw tablet' : 'Stow tablet';
+}
+
+function toggleTablet() {
+  if (dcsOpen || backpack.open || fieldReport.open || !modalOverlay.classList.contains('hidden') ||
+      !coopOverlay.classList.contains('hidden') || !$('crew-overlay').classList.contains('hidden')) return;
+  if (!sceneCtrl?.toggleTablet()) return;
+  updateTabletButtons();
+  coop.pushPose();
+}
 
 function refreshBackpack() {
   const pack = sceneCtrl.getBackpack();
@@ -640,6 +684,7 @@ try {
     },
     onSelectPipe: (pipe) => showPipeInspector(pipe),
     onOpenComputer: (target) => openDcsFromField('index', target),
+    onOpenTablet: () => openTablet(),
     onEngineerModeChange: (active) => updateCamButtons(active),
     onMouseLookChange: (on) => {
       $('crosshair').classList.toggle('hidden', !on);
@@ -820,7 +865,7 @@ function renderFieldReport() {
     tests.map(({ property, value, spec, failed, verdict }) =>
       `<tr${failed ? ' class="off-spec"' : ''}><td>${escapeHtml(property.label)}</td><td>${fmt(value, property.dec)}</td><td>${spec ? spec.join(' to ') : '—'}</td><td>${verdict}</td></tr>`).join('') +
     '</tbody></table><button class="btn" id="sample-quality">Open DCS Quality</button>';
-  $('sample-quality').onclick = () => { fieldReport.close(); openDcs('quality'); };
+  $('sample-quality').onclick = () => { fieldReport.close(); openDcsAccess('quality'); };
   if (!sampleRequest && sceneCtrl?.getNearbyEquipment()?.id === 'sample-bench') {
     const newSample = document.createElement('button');
     newSample.className = 'btn';
@@ -998,6 +1043,7 @@ function showInspector(equipId) {
   }
   if (equipId === 'LAB-101' && selectedSample != null) addBtn('View spot sample', () => showFieldReport('sample'));
   if (meta.dcsPage && sceneCtrl?.canUseDcs()) addBtn(`DCS: ${meta.dcsPage}`, () => openDcs(meta.dcsPage), !['CR-101', 'MCC-101', 'LAB-101'].includes(equipId));
+  else if (meta.dcsPage && sceneCtrl?.canHoldTablet() && !sceneCtrl.isTabletStowed()) addBtn('View on tablet', () => openTablet(meta.dcsPage));
   if (equipId === 'OP-01') addBtn('Walk mode (WASD)', () => { sceneCtrl?.setEngineerMode(true); updateCamButtons(true); }, true);
   inspActions.classList.toggle('hidden', inspActions.children.length === 0);
   inspectorToast.classList.remove('hidden');
@@ -1302,6 +1348,7 @@ proximityHint.addEventListener('click', () => triggerProximityAction());
 // ---------------------------------------------------------------------------
 const SPEEDS = [1, 2, 5, 10];
 function renderHud() {
+  updateTabletButtons();
   const s = S();
   if (!s) return;
   shiftTimerEl.textContent = CDU.fmtT(s.t);
@@ -1423,6 +1470,8 @@ btnSound.addEventListener('click', () => {
 btnBriefing.addEventListener('click', () => { setShiftMenu(false); showBriefingModal(); });
 btnReset.addEventListener('click', () => startShift(drill ? HEATER_DRILL : bridge.currentSessionValue()));
 btnOpenDcs.addEventListener('click', () => toggleDcs());
+btnViewTablet.addEventListener('click', () => openTablet());
+btnStowTablet.addEventListener('click', toggleTablet);
 $('btn-backpack').addEventListener('click', openBackpack);
 $('btn-exit-car').addEventListener('click', exitAssignedCar);
 backpack.addEventListener('close', syncMovementLock);
@@ -1437,7 +1486,7 @@ $('hostel-decor').addEventListener('change', () => {
   $('hostel-save').textContent = saved ? 'Room saved on this device' : 'Room updated for this session';
   coop.pushPose();
 });
-btnAlarmPill.addEventListener('click', () => openDcs('alarms'));
+btnAlarmPill.addEventListener('click', () => openDcsAccess('alarms'));
 btnCloseDcs.addEventListener('click', () => closeDcs());
 $('btn-more').addEventListener('click', () => setShiftMenu(shiftMenu.classList.contains('hidden')));
 $('close-shift').addEventListener('click', () => setShiftMenu(false));
@@ -1607,6 +1656,8 @@ window.addEventListener('keydown', (e) => {
     if (e.code === 'KeyC' && !rescuePending) sceneCtrl?.toggleCrouch();
     if (e.code === 'KeyF') sceneCtrl?.punch();
     if (e.code === 'KeyB') openBackpack();
+    if (e.code === 'KeyR') openTablet();
+    if (e.code === 'KeyZ') toggleTablet();
     if (e.code === 'KeyX' && sceneCtrl?.isDriving()) exitAssignedCar();
   }
   if (e.code === 'KeyV') {
@@ -1760,7 +1811,12 @@ function animate(now) {
   plantDocs?.update();
 
   if (!sceneCtrl) return;
-  if (dcsOpen && !sceneCtrl.canUseDcs()) closeDcs();
+  if (dcsOpen) {
+    const available = dcsFrame.dataset.mode === 'tablet'
+      ? sceneCtrl.canHoldTablet() && !sceneCtrl.isTabletStowed()
+      : sceneCtrl.canUseDcs();
+    if (!available) closeDcs();
+  }
   // While the DCS covers the screen the 3D plant is not visible: skip rendering
   sceneAccum += dtReal;
   if (dcsOpen) {

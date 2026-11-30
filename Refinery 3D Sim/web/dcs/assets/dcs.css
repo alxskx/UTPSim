@@ -291,3 +291,7 @@ a.popa{text-decoration:none;margin-left:8px;font-weight:600}
   #szalert{padding-top:8vh}
   .popmenu{right:auto;left:0}
 }
+.dcs-tablet [data-console-only],
+.dcs-tablet .fp .row,
+.dcs-tablet .chg,
+.dcs-tablet .popa { display: none !important; }

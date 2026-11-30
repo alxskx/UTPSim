@@ -421,7 +421,7 @@ function applyInteraction(pose, name, progress) {
  * @param {*} av avatar from buildEngineerAvatar
  * @param {{ moving: boolean, running?: boolean, talking?: boolean, dt: number }} st
  */
-export function animateAvatar(av, { moving, running = false, talking = false, climbing = false, interaction = null, downed = false, carried = false, carrying = false, seated = false, sleeping = false, crouched = false, firstPerson = false, narrowView = false, dt }) {
+export function animateAvatar(av, { moving, running = false, talking = false, climbing = false, interaction = null, downed = false, carried = false, carrying = false, seated = false, sleeping = false, crouched = false, firstPerson = false, narrowView = false, tabletStowed = false, dt }) {
   const j = av.joints;
   const k = Math.min(1, dt * 12);
   av.idleT += dt;
@@ -482,7 +482,7 @@ export function animateAvatar(av, { moving, running = false, talking = false, cl
       t.spineX = 0.38;
       t.bob = -0.42 + (moving ? Math.abs(c) * 0.018 : 0);
     }
-    if (firstPerson) {
+    if (firstPerson && !tabletStowed) {
       const sway = moving ? s * 0.10 : 0;
       t.shoulderL = -1.10 - sway;
       t.elbowL = -1.30;
@@ -527,7 +527,7 @@ export function animateAvatar(av, { moving, running = false, talking = false, cl
   const holdsRadio = talking && !action && !climbing && !downed && !carrying;
   av.handRadio.visible = holdsRadio;
   av.chestRadio.visible = !holdsRadio;
-  av.tablet.visible = !climbing && !downed && !carrying && !seated && (!action || action === 'inspect');
+  av.tablet.visible = !tabletStowed && !climbing && !downed && !carrying && !sleeping && (!action || action === 'inspect');
   for (const [name, prop] of Object.entries(av.props)) {
     prop.visible = action === name && interaction.progress >= 0.22 && interaction.progress <= 0.85;
   }

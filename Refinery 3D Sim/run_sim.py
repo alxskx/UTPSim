@@ -458,6 +458,7 @@ def coop_sync(payload: dict) -> tuple[int, dict]:
                 "y": y,
                 "climbing": bool(pose.get("climbing", False)),
                 "crouched": pose.get("crouched") is True,
+                "tabletStowed": pose.get("tabletStowed") is True,
                 "activeRoom": pose.get("activeRoom"),
                 "health": _pose_health(pose.get("health")),
                 "interaction": _pose_interaction(pose.get("interaction")),

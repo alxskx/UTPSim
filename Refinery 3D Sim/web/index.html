@@ -52,6 +52,8 @@
     <div class="top-controls" id="top-controls">
       <button class="btn alarm-pill" id="btn-alarm-pill" title="Open alarms">Alarms <span id="top-alarm-count">0</span><span id="top-alarm-detail"></span></button>
       <button class="btn" id="btn-open-dcs" title="Open the CDU DCS (Q)">DCS <kbd>Q</kbd></button>
+      <button class="btn" id="btn-view-tablet" title="View the live DCS on your tablet (R)">Tablet <kbd>R</kbd></button>
+      <button class="btn" id="btn-stow-tablet" aria-pressed="false"><span id="tablet-stow-label">Stow tablet</span> <kbd>Z</kbd></button>
       <button class="btn" id="btn-backpack">Backpack <kbd>B</kbd></button>
       <button class="btn hidden" id="btn-exit-car">Exit car <kbd>X</kbd></button>
       <button class="btn" id="btn-more" aria-controls="shift-menu" aria-expanded="false">Shift <kbd>Esc</kbd></button>
@@ -161,7 +163,7 @@
   <div id="dcs-overlay" class="dcs-overlay hidden">
     <div class="dcs-frame-bar">
       <span class="dcs-led"></span>
-      <span class="dcs-title">CR-101 · DCS-01 — CDU UNIT 11</span>
+      <span class="dcs-title" id="dcs-title">CR-101 · DCS-01 — CDU UNIT 11</span>
       <span class="dcs-role" id="dcs-role"></span>
       <button class="btn btn-primary" id="btn-close-dcs">Back to plant [Q]</button>
     </div>

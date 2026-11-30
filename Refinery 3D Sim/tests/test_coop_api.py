@@ -227,10 +227,11 @@ def main() -> int:
     punch = post("/api/coop/sync", {
         "room": code,
         "playerId": c["playerId"],
-        "pose": {"crouched": True, "interaction": {"name": "punch", "progress": 0.48}},
+        "pose": {"crouched": True, "tabletStowed": True, "interaction": {"name": "punch", "progress": 0.48}},
     })
     crouched_pose = next(p["pose"] for p in punch["players"] if p["playerId"] == c["playerId"])
     assert crouched_pose["crouched"] is True
+    assert crouched_pose["tabletStowed"] is True
     assert crouched_pose["interaction"] == {"name": "punch", "progress": 0.48}
     post("/api/coop/leave", {"room": code, "playerId": officer["playerId"]})
 

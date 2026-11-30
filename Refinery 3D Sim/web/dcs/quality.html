@@ -47,8 +47,8 @@ UI.page({
     const bd = rc.querySelector('.bd');
     const sel = UI.h('select'); for (const g in CDU.GRADES) sel.append(UI.h('option', { value: g }, g + ' — ' + CDU.GRADES[g].desc));
     sel.addEventListener('change', () => pick = sel.value);
-    const bT = UI.h('button', { on: { click: () => CDU.cmd({ type: 'target', grade: sel.value }) } }, 'Set as target');
-    const bA = UI.h('button', { class: 'warn', on: { click: () => CDU.cmd({ type: 'recipe', grade: sel.value }) } }, 'Apply recipe SPs');
+    const bT = UI.h('button', { 'data-console-only': '', on: { click: () => CDU.cmd({ type: 'target', grade: sel.value }) } }, 'Set as target');
+    const bA = UI.h('button', { 'data-console-only': '', class: 'warn', on: { click: () => CDU.cmd({ type: 'recipe', grade: sel.value }) } }, 'Apply recipe SPs');
     const row = UI.h('div', { class: 'tabs' }); row.append(sel, bT, bA);
     const tb = UI.h('table', { class: 't', style: 'margin-top:6px' });
     bd.append(row, tb, UI.h('div', { class: 'hint' }, 'The recipe solver works from the crude TBP curve: top temperature for the naphtha/kero cut, product draws for the side cuts, COT for 2.5 % overflash, stripping steam in proportion to the product. Highlighted rows differ from the current SP. Click a row to open the tag. Pumparound duties, levels and pressures stay at their normal SPs (manual §6).'));
@@ -105,7 +105,7 @@ UI.page({
 
     // ---- lab results
     const lab = UI.card('Quality lab — routine and spot samples', '');
-    const sp = UI.h('button', { on: { click: () => CDU.cmd({ type: 'spot' }) } }, 'Take spot samples');
+    const sp = UI.h('button', { 'data-console-only': '', on: { click: () => CDU.cmd({ type: 'spot' }) } }, 'Take spot samples');
     const lt = UI.h('table', { class: 't', style: 'margin-top:6px' });
     lab.querySelector('.bd').append(UI.h('div', { class: 'tabs' }), lt);
     lab.querySelector('.tabs').append(sp, UI.h('span', { class: 'hint', style: 'align-self:center' }, 'Routine samples every 60 sim-min · results 15 min after sampling · red = out of spec for the case sampled'));

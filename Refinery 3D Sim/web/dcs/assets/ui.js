@@ -43,6 +43,7 @@ for (const t in CDU.PSV_STATIC) UI.TAGPAGE[t] = CDU.PSV_STATIC[t][1];
 const EQTAG = CDU.EQTAG;
 const TAGEQ = {}; for (const k in EQTAG) TAGEQ[EQTAG[k]] = k;
 UI.go = (tag) => { const pg = UI.TAGPAGE[tag];
+  if (CDU.tabletView && pg === 'instructor') { UI.select(tag); return; }
   if (UI.isPop && pg) {   // from a pop-out: show the tag in the main window
     try { if (window.opener && !window.opener.closed) { window.opener.location.href = UI.href(pg, tag); window.opener.focus(); return; } } catch (e) { }
     window.open(UI.href(pg, tag), 'cdu_main'); return;
@@ -61,7 +62,7 @@ function buildHeader() {
   r1.append(h('div', { class: 'brand' }, 'CDU UNIT 11 · DCS<small>Crude distillation unit training simulator</small>'));
   const grade = h('div', { class: 'chip', title: 'Target operating case (set on Quality / Products)' });
   UI.bind(grade, (S) => { const n = Object.values(S.p.ok || {}).filter(v => !v).length; grade.innerHTML = 'Case <b>' + S.target + '</b> · ' + fx(S.p.F, 0) + ' t/h · products ' + (S.p.allOk ? '<b style="color:var(--ok)">ON-SPEC</b>' : '<b style="color:var(--p1)">' + (S.p.F > 100 ? n + ' OFF-SPEC' : 'NO PRODUCTION') + '</b>'); });
-  r1.append(h('a', { class: 'chip np', href: 'https://azhartheking.github.io/plant-simulators/', title: 'Back to the plant selection page (Alkylation · Spherizone PP · CDU)', style: 'text-decoration:none;color:inherit' }, '⌂ All plants'));
+  if (!CDU.tabletView) r1.append(h('a', { class: 'chip np', href: 'https://azhartheking.github.io/plant-simulators/', title: 'Back to the plant selection page (Alkylation · Spherizone PP · CDU)', style: 'text-decoration:none;color:inherit' }, '⌂ All plants'));
   r1.append(grade, h('div', { class: 'spacer' }));
   const role = h('div', { class: 'chip', title: 'Only one open page integrates the model; other open tabs follow it' });
   UI.bind(role, () => { const o = CDU.rt.outdated; role.textContent = CDU.rt.remote ? 'SIM ◉ live' : o ? '⚠ OLD VERSION — press Ctrl+F5' : CDU.rt.leader ? 'SIM ●' : 'SIM ○ follower'; role.style.background = o ? 'var(--p2)' : ''; role.style.fontWeight = o ? '700' : ''; });
@@ -108,9 +109,11 @@ function buildHeader() {
   });
   UI.bind(lvl, (S) => { const hard = S.level === 'hard'; lvl.textContent = hard ? '◆ HARD' : '◇ EASY'; lvl.classList.toggle('on', hard); });
   ses.classList.add('np'); lvl.classList.add('np');   // not shown in pop-out windows
-  r1.append(ses, lvl, live, role, clk, fr, sp, ab, ack, sil, snd);
+  if (CDU.tabletView) r1.append(h('strong', { class: 'chip' }, 'LIVE · READ ONLY'), clk, ab);
+  else r1.append(ses, lvl, live, role, clk, fr, sp, ab, ack, sil, snd);
   const nav = h('nav', { class: 'pages' });
   UI.PAGES.forEach(([id, label], i) => {
+    if (CDU.tabletView && id === 'instructor') return;
     const l = h('a', { href: UI.href(id), title: label + ' (Alt+' + ((i + 1) % 10) + ')' }, label);
     if (id === UI.pageId) l.classList.add('cur');
     const dot = h('span', { class: 'dot' }); l.append(dot);
@@ -263,10 +266,12 @@ function kit(svg) {
   d.hlevel = (x, y, w, hh, fn) => d.level(x, y, w, hh, fn);
   // selector switch shown as a two-state button (e.g. HS-100 SHORT / LONG / NORMAL)
   d.sel = (x, y, label, opts, cur, onPick) => {
-    const g = sv('g', { class: 'link sel' }, L.fg); const t = sv('text', { x, y: y - 4, class: 'lbl s' }, g); t.textContent = label;
+    const g = sv('g', { class: CDU.tabletView ? 'sel' : 'link sel' }, L.fg); const t = sv('text', { x, y: y - 4, class: 'lbl s' }, g); t.textContent = label;
     let xx = x; for (const o of opts) {
       const w = Math.max(44, o.length * 6.4 + 12), bg = sv('g', { class: 'link' }, g), r = sv('path', { d: `M${xx},${y} h${w} v20 h${-w} Z` }, bg), tt = sv('text', { x: xx + w / 2, y: y + 14, 'text-anchor': 'middle' }, bg); tt.textContent = o;
-      bg.addEventListener('click', () => onPick(o)); UI.bind(bg, (S) => { const on = cur(S) === o; r.style.fill = on ? '#5b5f64' : ''; tt.style.fill = on ? '#fff' : ''; }); xx += w + 2;
+      if (CDU.tabletView) bg.style.cursor = 'default';
+      else bg.addEventListener('click', () => onPick(o));
+      UI.bind(bg, (S) => { const on = cur(S) === o; r.style.fill = on ? '#5b5f64' : ''; tt.style.fill = on ? '#fff' : ''; }); xx += w + 2;
     }
     return g;
   };
@@ -286,6 +291,7 @@ function kit(svg) {
     return r;
   };
   d.btn = (x, y, w, fnText, onClick, fnOn) => {
+    if (CDU.tabletView) return null;
     const g = sv('g', { class: 'link' }, L.fg);
     const r = sv('path', { d: `M${x},${y} h${w} v22 h${-w} Z` }, g);
     const t = sv('text', { x: x + w / 2, y: y + 15, 'text-anchor': 'middle' }, g);
@@ -357,7 +363,7 @@ function buildFaceplate() {
   const own = UI.TAGPAGE[tag];
   const head = h('div', { class: 'fp' });
   head.append(h('div', { class: 'tag' }, tag));
-  if (own && own !== UI.pageId) head.append(h('div', {}, '<a href="' + UI.href(own, tag) + '">→ open on ' + UI.PAGES.find(p => p[0] === own)[1] + ' page</a>'));
+  if (own && own !== UI.pageId && !(CDU.tabletView && own === 'instructor')) head.append(h('div', {}, '<a href="' + UI.href(own, tag) + '">→ open on ' + UI.PAGES.find(p => p[0] === own)[1] + ' page</a>'));
   bd.append(head);
   const def = CDU.CTL[tag];
   if (def) {
@@ -497,6 +503,7 @@ UI.sessionCard = function () {
 
 /* shift-handover / session menu (modal) */
 UI.sessionMenu = function (manual) {
+  if (CDU.tabletView) return;
   if ($('#sesdlg')) return;
   const S = CDU.rt.S;
   const ov = h('div', { id: 'sesdlg', class: 'modal' }), box = h('div', { class: 'mbox' });
@@ -689,6 +696,7 @@ UI.audio = (function () {
    that follows the same live simulation — put alarms or trends on a second screen.   */
 UI.isPop = new URLSearchParams(location.search).has('pop');
 UI.popout = function (page, hash, w, hh) {
+  if (CDU.tabletView) return;
   const url = UI.resolve(page + '.html?pop=1' + (hash ? '#' + hash : ''));
   const win = window.open(url, 'cdu_pop_' + page + (hash || ''), 'popup=yes,width=' + (w || 980) + ',height=' + (hh || 640));
   if (win) win.focus(); else location.href = url;   // pop-ups blocked → open here
@@ -799,10 +807,15 @@ UI.appInit = function () {
 
 UI.page = function (cfg) {
   UI.pageId = document.body.dataset.page;
+  if (CDU.tabletView && UI.pageId === 'instructor') {
+    location.replace(UI.href('index'));
+    return;
+  }
+  document.documentElement.classList.toggle('dcs-tablet', CDU.tabletView);
   if (UI.isPop) { document.body.classList.add('pop'); document.title = '⧉ ' + document.title; }
   CDU.start();       // loads / initialises shared simulation state
   buildHeader();
-  if (!UI.isPop) $('#hdr .hrow').append(popMenuButton());
+  if (!UI.isPop && !CDU.tabletView) $('#hdr .hrow').append(popMenuButton());
   UI.appInit();
   const view = $('#view'), side = $('#side');
   if (cfg.graphic !== false) {
@@ -828,7 +841,10 @@ UI.page = function (cfg) {
   buildFaceplate();
   const foot = h('div', { class: 'disclaimer' }, 'Training-grade dynamic model built from public training material (Unit 11 CDU training module, textbook CDU theory) — lumped mass and energy balances tuned for operator training. NOT design data; never use it to operate a real unit. Independent project, not affiliated with any refinery, licensor or vendor.');
   document.body.append(foot);
-  CDU.onRender((S) => { UI.audio.update(S); UI.alertUpdate(S); renderBinds(S); for (const [el, fn] of fpBinds) fn(S, el); });
+  CDU.onRender((S) => {
+    if (!CDU.tabletView) { UI.audio.update(S); UI.alertUpdate(S); }
+    renderBinds(S); for (const [el, fn] of fpBinds) fn(S, el);
+  });
   CDU.render();
   // first page opened in this browser session (and this tab runs the model) → ask for the plant condition
   let asked = null; try { asked = sessionStorage.getItem('cdusession'); } catch (e) { asked = '1'; }

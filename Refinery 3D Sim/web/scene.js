@@ -88,7 +88,7 @@ function tagEquipment(group, equipId) {
 
 export function createRefineryScene(
   container,
-  { onSelectEquipment, onOpenComputer, onEngineerModeChange, onMouseLookChange, onBurn, onSelectPipe,
+  { onSelectEquipment, onOpenComputer, onOpenTablet, onEngineerModeChange, onMouseLookChange, onBurn, onSelectPipe,
     isWorkStopped = () => false, reducedMotion = () => false, mobile = false } = {}
 ) {
   const renderer = new THREE.WebGLRenderer({ antialias: !mobile, powerPreference: 'high-performance' });
@@ -288,6 +288,7 @@ export function createRefineryScene(
         entry.carried = Boolean(p.carrier);
         entry.carrying = Boolean(p.carry);
         entry.crouched = p.pose.crouched === true;
+        entry.tabletStowed = p.pose.tabletStowed === true;
         entry.seat = p.pose.seat ?? null;
         entry.driving = p.pose.vehicle?.driving === true;
         entry.gatePermit = p.pose.gatePermit === true;
@@ -612,6 +613,7 @@ export function createRefineryScene(
   let interaction = null;
   let ladderIntent = 0;
   let seat = null;
+  let tabletStowed = false;
   let crouched = false;
   let localCrewId = null;
   let rescue = { carry: null, carrier: null, recovery: 0 };
@@ -620,6 +622,10 @@ export function createRefineryScene(
   let gatePass = false;
   let gateHint = '';
   let driving = false;
+
+  function canHoldTablet() {
+    return field.health > 0 && !driving && !climb && !seat?.sleeping && !rescue.carry;
+  }
   let carSpeed = 0;
   let inventory = { id: false, water: false };
 
@@ -1323,6 +1329,14 @@ export function createRefineryScene(
       .intersectObjects([...Object.values(equipGroups), plant.pipeGroup], true)
       .filter((h) => isObjectActuallyVisible(h.object) && !(isEyeView() && h.object.userData.equipId === 'OP-01'));
 
+    if (engineerMode && movementEnabled && !tabletStowed && canHoldTablet() && isObjectActuallyVisible(localAvatar.tablet)) {
+      const [hit] = raycaster.intersectObject(localAvatar.tablet, true);
+      if (hit && hit.distance <= (hits[0]?.distance ?? Infinity)) {
+        onOpenTablet?.();
+        return;
+      }
+    }
+
     if (hits.length > 0) {
       const hitObj = hits[0].object;
       const id = hitObj.userData.equipId;
@@ -1563,6 +1577,7 @@ export function createRefineryScene(
       downed: field.health <= 0, carried: Boolean(rescue.carrier), carrying: Boolean(rescue.carry), seated: Boolean(seat),
       sleeping: seat?.sleeping === true,
       firstPerson: eyeView,
+      tabletStowed,
       narrowView: camera.aspect < 1,
     });
     if (field.attached && !climb && ![1, -1].some((dir) => getNearbyEquipment(dir)?.id === field.attached)) field.attached = null;
@@ -1589,6 +1604,7 @@ export function createRefineryScene(
         interaction: progress < 1 ? { name: r.interaction.name, progress } : null, dt: dtReal,
         downed: r.downed, carried: r.carried, carrying: r.carrying, seated: Boolean(r.seat),
         sleeping: r.seat === 'clinic-rest',
+        tabletStowed: r.tabletStowed,
       });
     }
 
@@ -1754,6 +1770,7 @@ export function createRefineryScene(
       y: Number(engineerGroup.position.y.toFixed(2)),
       climbing: !!climb,
       crouched,
+      tabletStowed,
       talking: localTalking,
       seat: seat?.id ?? null,
       siteId: inventory.id,
@@ -1777,6 +1794,13 @@ export function createRefineryScene(
     getRescue: () => rescue,
     nearbyPatient,
     canUseDcs: () => field.health > 0 && !driving && !seat?.sleeping && !rescue.carry && isInControlRoom(engineerGroup.position),
+    canHoldTablet,
+    isTabletStowed: () => tabletStowed,
+    toggleTablet: () => {
+      if (!canHoldTablet()) return false;
+      tabletStowed = !tabletStowed;
+      return true;
+    },
     isDriving: () => driving,
     enterCar,
     exitCar,

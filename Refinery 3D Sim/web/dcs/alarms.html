@@ -22,11 +22,11 @@ UI.page({
   body(view) {
     const c = UI.card('Alarm summary', ' <span class="hint">P1 red · P2 amber · P3 magenta · blinking = unacknowledged · click a row to go to the tag</span>');
     const tb = UI.h('table', { class: 't' }); c.querySelector('.bd').append(tb);
-    if (!UI.isPop) c.querySelector('h3').append(UI.h('button', { title: 'Open the alarm list in its own window (second screen / split screen)', on: { click: () => UI.popout('alarms', '', 1000, 620) } }, '⧉ Pop out'));
+    if (!UI.isPop && !CDU.tabletView) c.querySelector('h3').append(UI.h('button', { title: 'Open the alarm list in its own window (second screen / split screen)', on: { click: () => UI.popout('alarms', '', 1000, 620) } }, '⧉ Pop out'));
     UI.bind(tb, (S) => {
       const list = S.alarms.slice().sort((a, b) => (a.prio - b.prio) || (b.t - a.t));
       tb.innerHTML = '<tr><th>Pri</th><th>Time</th><th class="l">Tag</th><th class="l">Message</th><th>State</th><th>Area</th><th></th></tr>' +
-        (list.length ? list.map(a => `<tr class="alm-row clk p${a.prio}${a.acked ? '' : ' unack'}${a.active ? '' : ' rtn'}" data-tag="${a.tag}" data-id="${a.id}"><td>P${a.prio}</td><td>${CDU.fmtT(a.t)}</td><td class="l"><b>${a.tag}</b></td><td class="l" style="white-space:normal">${a.msg}</td><td>${a.active ? (a.acked ? 'ACK' : 'UNACK') : 'RTN-UNACK'}</td><td>${(UI.PAGES.find(p => p[0] === a.page) || ['', ''])[1]}</td><td><button data-ack="${a.id}">ACK</button></td></tr>`).join('')
+        (list.length ? list.map(a => `<tr class="alm-row clk p${a.prio}${a.acked ? '' : ' unack'}${a.active ? '' : ' rtn'}" data-tag="${a.tag}" data-id="${a.id}"><td>P${a.prio}</td><td>${CDU.fmtT(a.t)}</td><td class="l"><b>${a.tag}</b></td><td class="l" style="white-space:normal">${a.msg}</td><td>${a.active ? (a.acked ? 'ACK' : 'UNACK') : 'RTN-UNACK'}</td><td>${(UI.PAGES.find(p => p[0] === a.page) || ['', ''])[1]}</td><td><button data-console-only data-ack="${a.id}">ACK</button></td></tr>`).join('')
           : '<tr><td colspan="7" class="l hint">No alarms.</td></tr>');
     });
     tb.addEventListener('click', (e) => { const b = e.target.closest('button[data-ack]'); if (b) { CDU.cmd({ type: 'ack', id: b.dataset.ack }); e.stopPropagation(); return; }

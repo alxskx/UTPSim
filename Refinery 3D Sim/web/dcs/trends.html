@@ -33,7 +33,7 @@ UI.page({
     const ch = single ? Math.max(220, window.innerHeight - 230) : 340;
     const cv = UI.h('canvas', { class: 'trend', height: ch, style: 'height:' + ch + 'px;margin-top:6px' }), lg = UI.h('div', { class: 'legend' });
     if (single) { bar.style.display = 'none'; window.addEventListener('resize', () => { const n = Math.max(220, window.innerHeight - 230); cv.style.height = n + 'px'; cv.setAttribute('height', n); cv.width = 0; }); }
-    const pb = UI.h('button', { style: 'margin-left:6px', title: 'Open this trend in its own window', on: { click: () => UI.popout('trends', group, 760, 460) } }, '⧉ Pop out this trend');
+    const pb = UI.h('button', { 'data-console-only': '', style: 'margin-left:6px', title: 'Open this trend in its own window', on: { click: () => UI.popout('trends', group, 760, 460) } }, '⧉ Pop out this trend');
     if (!UI.isPop) ws.append(pb);
     bd.append(bar, ws, cv, lg);
     UI.bind(cv, (S) => { for (const k in btns) btns[k].classList.toggle('on', k === group); top.querySelector('h3').firstChild.textContent = 'Trend — ' + CDU.TRENDS[group][0]; UI.drawTrend(cv, lg, S, CDU.TRENDS[group][1], win); });

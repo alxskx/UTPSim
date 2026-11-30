@@ -491,6 +491,11 @@ CDU.startSession = function (c, prev) {
 const NS = (function () { try { if (G.CDU_NS) return G.CDU_NS; if (G.parent && G.parent !== G && G.parent.CDU_NS) return G.parent.CDU_NS; } catch (e) { } return 'cdusim'; })();
 const KEY = NS + '.state', LKEY = NS + '.leader', QKEY = NS + '.cmdq', SNAP = NS + '.snap';
 CDU.NS_KEYS = { KEY, LKEY, QKEY, SNAP };
+const tabletView = (() => {
+  try { return G.frameElement?.id === 'dcs-frame' && G.frameElement.dataset.mode === 'tablet'; }
+  catch { return false; }
+})();
+CDU.tabletView = tabletView;
 const rt = CDU.rt = { id: Math.random().toString(36).slice(2), leader: false, S: null, last: Date.now(), lastSave: 0, lastLoad: 0, ls: true, listeners: [] };
 function lsGet(k) { try { return localStorage.getItem(k); } catch (e) { rt.ls = false; return null; } }
 function lsSet(k, v) { try { localStorage.setItem(k, v); return true; } catch (e) { rt.ls = false; return false; } }
@@ -503,6 +508,7 @@ function loadState() {
   return null;
 }
 function saveState() {
+  if (tabletView) return;
   const S = rt.S; if (!S) return; S.savedAt = Date.now();
   const j = JSON.stringify(S); lsSet(KEY, j);
   try { window.name = 'CDUSIM:' + j; } catch (e) { }
@@ -542,11 +548,17 @@ function runCmd0(c, S) {
   CDU.exec(S, c);
 }
 CDU.cmd = function (c) {
+  if (tabletView) return;
   if (rt.remote) { roomSend(c); return; }
   if (rt.leader || !rt.ls) { runCmd(c); saveState(); CDU.render(); }
   else { const q = parse(lsGet(QKEY)) || []; q.push(c); lsSet(QKEY, JSON.stringify(q)); }
 };
 function tick() {
+  if (tabletView) {
+    rt.S = structuredClone(G.parent.CDU.rt.S);
+    CDU.render();
+    return;
+  }
   const now = Date.now();
   if (rt.remote) { if (now - LR.lastRx > 15000) roomLeave('host lost'); rt.last = now; CDU.render(); return; }
   if (!rt.leader) {
@@ -577,6 +589,11 @@ CDU.hostTxNow = () => hostTx();
 CDU.render = function () { for (const f of rt.listeners) { try { f(rt.S); } catch (e) { console.error(e); } } };
 CDU.onRender = (f) => rt.listeners.push(f);
 CDU.start = function () {
+  if (tabletView) {
+    tick();
+    setInterval(tick, 500);
+    return;
+  }
   try { if (G.claude && typeof G.claude.use === 'function') G.claude.use('room').then(r => { if (r) roomInit(r); }).catch(() => { }); } catch (e) { }
   becomeLeaderOrFollow();
   setInterval(tick, 250);

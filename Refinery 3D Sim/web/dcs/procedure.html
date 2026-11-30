@@ -69,7 +69,7 @@ function taskHtml(t, ev, { assign = true, ahead = false } = {}) {
   const tag = t.nextTarget ? '<span class="pc-tag">' + esc(t.kind === 'inspect' ? t.nextTarget : vtag(t.nextTarget)) + '</span> ' : '';
   const st = t.done ? '<span class="pc-st ok">✔ DONE</span>' : ahead ? '<span class="pc-st ahead">CAN START NOW</span>' : '<span class="pc-st todo">● TO DO</span>';
   const sent = ev.crew.some((c) => !c.done && c.target === t.nextTarget && c.kind === t.kind);
-  const btn = !t.done && assign && t.role === 'field' && t.nextTarget && t.kind !== 'check'
+  const btn = !CDU.tabletView && !t.done && assign && t.role === 'field' && t.nextTarget && t.kind !== 'check'
     ? (sent ? '<div class="hint">sent to the field ✓</div>' : '<button data-as="' + esc(t.kind) + '|' + esc(t.nextTarget) + '|' + esc(t.text) + '">Send to field operator</button>') : '';
   return '<div class="pc-task' + (t.done ? ' done' : '') + '"><b>' + (KIND[t.kind] || '') + '</b> ' + tag + st + '<div class="pc-txt">' + esc(t.text) + '</div>' + btn + '</div>';
 }
