@@ -917,7 +917,7 @@ export function buildPlant(scene) {
       plate.position.set(0, r * 3.0, r * 1.0 + 0.02);
       g.add(plate);
       fieldValves[opts.id] = { wheel, lampMat, open: true, spin: 0, label: opts.label || opts.id, tag: opts.tag || opts.id };
-      proximity.push({ id: opts.id, kind: 'valve', pos: V(opts.stand[0], 0, opts.stand[1]), target: wheel.getWorldPosition(new THREE.Vector3()), radius: 1.5 });
+      proximity.push({ id: opts.id, kind: 'valve', pos: V(opts.stand[0], opts.stand[2] || 0, opts.stand[1]), target: wheel.getWorldPosition(new THREE.Vector3()), radius: 1.5 });
     }
     return g;
   }
@@ -1729,19 +1729,19 @@ export function buildPlant(scene) {
   gateValve(pipeGroup, [-13.4, 3.2, -3.2], V(1, 0, 0), V(0, -1, 0), 0.12, { id: 'CBY', tag: 'HV-1101C', label: 'Cold train bypass (chain wheel)', stand: [-13.4, -3.0] });
   chainWheel(-13.3, 2.55, -3.2);
   // hot train: inlet on the "to hot train" line, outlet on the riser to E-1134, bypass along the north side to the preheated-crude line
-  gateValve(pipeGroup, [-16.9, 6.2, -0.4], V(0, 0, -1), V(0, 1, 0), 0.15, { id: 'HTI', tag: 'HV-1105I', label: 'Hot train inlet', stand: [-15.85, -0.65] });
-  gateValve(pipeGroup, [-9.6, 6.95, -3.2], V(0, 1, 0), V(1, 0, 0), 0.15, { id: 'HTO', tag: 'HV-1105O', label: 'Hot train outlet', stand: [-8.25, -3.2] });
+  gateValve(pipeGroup, [-16.9, 6.2, -0.4], V(0, 0, -1), V(0, 1, 0), 0.15, { id: 'HTI', tag: 'HV-1105I', label: 'Hot train inlet', stand: [-15.85, -0.6, 4.5] });   // operated from the E-1101 structure deck
+  gateValve(pipeGroup, [-9.6, 6.95, -3.2], V(0, 1, 0), V(1, 0, 0), 0.15, { id: 'HTO', tag: 'HV-1105O', label: 'Hot train outlet', stand: [-8.9, -3.2, 4.5] });
   pipe([[-16.9, 6.2, -4.8], [-16.9, 6.2, -6.95], [-7.2, 6.2, -6.95], [-7.2, 9.4, -6.95], [-7.2, 9.4, -5.4]], 0.12, { label: 'HOT TRAIN BYPASS', style: 'hc', maxLabels: 1, noSupports: true, flanges: false });
-  gateValve(pipeGroup, [-8.4, 6.2, -6.95], V(1, 0, 0), V(0, 0, 1), 0.12, { id: 'HBY', tag: 'HV-1105C', label: 'Hot train bypass', stand: [-8.05, -5.75] });
+  gateValve(pipeGroup, [-8.4, 6.2, -6.95], V(1, 0, 0), V(0, 0, 1), 0.12, { id: 'HBY', tag: 'HV-1105C', label: 'Hot train bypass', stand: [-8.4, -6.3, 4.5] });
   // drains to the closed drain hub, vent on top of E-1134
   pipe([[-13.6, 0.5, -5.4], [-13.6, 0.32, -5.4], [-13.6, 0.32, -4.4], [-13.6, 0.2, -4.4]], 0.05, { flanges: false, noSupports: true, noCollide: true });
   gateValve(pipeGroup, [-13.6, 0.32, -4.95], V(0, 0, 1), V(0, 1, 0), 0.05, { id: 'CDR', tag: 'HV-1101DR', label: 'Cold train drain', stand: [-13.6, -3.95] });
   cyl(pipeGroup, 0.16, 0.25, M.steel, -13.6, 0.12, -4.4, 'y', 12);    // drain hub
   // hot-train drain off the east head, valve kept inside the exchanger bay (clear of the aisles)
   pipe([[-9.4, 4.95, -1.6], [-9.4, 4.72, -1.6], [-8.85, 4.72, -1.6], [-8.85, -0.05, -1.6]], 0.05, { flanges: false, noSupports: true, noCollide: true });
-  gateValve(pipeGroup, [-9.1, 4.72, -1.6], V(1, 0, 0), V(0, 1, 0), 0.05, { id: 'HDR', tag: 'HV-1105DR', label: 'Hot train drain', stand: [-8.3, -1.6] });
+  gateValve(pipeGroup, [-9.1, 4.72, -1.6], V(1, 0, 0), V(0, 1, 0), 0.05, { id: 'HDR', tag: 'HV-1105DR', label: 'Hot train drain', stand: [-8.3, -1.6, 4.5] });
   pipe([[-12.5, 9.95, -2.6], [-12.5, 10.5, -2.6]], 0.05, { flanges: false, noSupports: true, noCollide: true });
-  gateValve(pipeGroup, [-12.5, 10.25, -2.6], V(0, 1, 0), V(0, 0, 1), 0.05, { id: 'VNT', tag: 'HV-1134V', label: 'E-1134 vent', stand: [-12.5, -1.0] });
+  gateValve(pipeGroup, [-12.5, 10.25, -2.6], V(0, 1, 0), V(0, 0, 1), 0.05, { id: 'VNT', tag: 'HV-1134V', label: 'E-1134 vent', stand: [-12.5, -1.6, 8.5] });
 
   const dsGroup = new THREE.Group();
   const xfmrGlow = new THREE.MeshStandardMaterial({ color: '#fde68a', emissive: '#facc15', emissiveIntensity: 0.2 });

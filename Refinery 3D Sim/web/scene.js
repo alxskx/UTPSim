@@ -1196,7 +1196,8 @@ export function createRefineryScene(
     }
     const onGround = ep.y < 0.6;
     for (const item of plant.proximity) {
-      if (!onGround) continue;
+      // ground items need the player at grade; deck-operated valves (pos.y > 0) need the player on that deck
+      if (Math.abs(ep.y - (item.pos.y || 0)) > 0.6) continue;
       const dist = Math.hypot(ep.x - item.pos.x, ep.z - item.pos.z);
       if (dist > item.radius) continue;
       const bonus = item.kind === 'pump_lcs' || item.kind === 'local_lcs' ? 20 : item.kind === 'valve' ? 15 : item.kind === 'instrument' ? 10 : 0;
