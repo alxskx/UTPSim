@@ -1943,7 +1943,8 @@ export function buildPlant(scene) {
   platformArc(colGroup, CX, CZ, 17.4, 1.45, 2.5, -Math.PI * 0.15, Math.PI * 1.2);
   platformArc(colGroup, CX, CZ, 22.0, 1.45, 2.5, -Math.PI * 0.15, Math.PI * 1.2);
   platformArc(colGroup, CX, CZ, 26.0, 0.0, 2.0, 0, Math.PI * 2);
-  ladder(colGroup, CX - 2.45, CZ + 0.0, 0, 12.6, -Math.PI / 2, true);
+  // lower ladder sits north of the feed nozzle: the bare heater transfer line enters T-1101 along z = CZ at 5 m
+  ladder(colGroup, CX - 2.25, CZ - 1.2, 0, 12.6, -Math.PI / 2, true);
   ladder(colGroup, CX - 1.95, CZ - 0.9, 12.6, 26.0, -Math.PI / 2, true);
   // Top davit
   seg(colGroup, [CX + 0.9, 26, CZ + 0.9], [CX + 0.9, 28.2, CZ + 0.9], 0.06, M.struct, 8);
@@ -1969,8 +1970,8 @@ export function buildPlant(scene) {
   addRingFloor(CX, CZ, 1.45, 2.5, arcA0, arcLen, 22.0);
   addRingFloor(CX, CZ, 0, 2.0, 0, Math.PI * 2, 26.0);
   // Step-off points on each platform are ~1.2 m apart so "up" and "down" prompts don't overlap
-  addLadder(CX - 2.45, CZ, -Math.PI / 2, 0, 7.0, [CX - 3.3, CZ], [CX - 2.55, CZ - 0.75], 'T-1101 platform 7 m');
-  addLadder(CX - 2.45, CZ, -Math.PI / 2, 7.0, 12.6, [CX - 2.65, CZ + 0.25], [CX - 2.65, CZ + 0.25], 'T-1101 platform 12.6 m');
+  addLadder(CX - 2.25, CZ - 1.2, -Math.PI / 2, 0, 7.0, [CX - 3.1, CZ - 1.2], [CX - 2.6, CZ + 0.05], 'T-1101 platform 7 m');
+  addLadder(CX - 2.25, CZ - 1.2, -Math.PI / 2, 7.0, 12.6, [CX - 1.9, CZ - 1.95], [CX - 2.65, CZ + 0.25], 'T-1101 platform 12.6 m');
   addLadder(CX - 1.95, CZ - 0.9, -Math.PI / 2, 12.6, 17.4, [CX - 2.45, CZ - 1.1], [CX - 2.1, CZ - 0.9], 'T-1101 platform 17.4 m');
   addLadder(CX - 1.95, CZ - 0.9, -Math.PI / 2, 17.4, 22.0, [CX - 2.35, CZ + 0.3], [CX - 2.35, CZ + 0.3], 'T-1101 platform 22 m');
   addLadder(CX - 1.95, CZ - 0.9, -Math.PI / 2, 22.0, 26.0, [CX - 2.1, CZ - 0.9], [CX - 1.3, CZ - 0.6], 'T-1101 top platform 26 m');
@@ -2335,6 +2336,9 @@ export function buildPlant(scene) {
   addLadder(8.5, coolerLadderZ, Math.PI / 2, 0, 8.6, [9.35, -11.0], [7.4, coolerLadderZ], 'E-1112 cooler deck 8.6 m');
   tagPlate(tpaGroup, 'E-1112 TOP PA AIR COOLER', 4, 8.42, -11.885, 0, 2.6, 0.17);
   finishEquip(tpaGroup, 'E-1112', V(4, 11.3, -14));
+  // inspect from the cooler deck (fans, louvres) or from grade beside the rack
+  proximity.push({ id: 'E-1112', pos: V(4, 8.6, -11.5), radius: 4.6 });
+  proximity.push({ id: 'E-1112', pos: V(4, 0, -8.6), radius: 2.4 });
   dyn.tpaFans = tpaFans;
   // Top pumparound loop: T-1101 draw → P-1102 (pump alley) → E-1112 → return above the draw
   pipe([[12.3, 23.0, -3.75], [12.3, 23.0, -10.7], [12.3, 4.4, -10.7], [13.0, 4.4, -10.7], [13.0, 4.4, -12.2]], 0.14, { label: 'TOP PA DRAW', style: 'hc', maxLabels: 2, flanges: false });
